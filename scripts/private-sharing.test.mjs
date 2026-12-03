@@ -492,8 +492,9 @@ test("anchor verification is read-only for viewers/public readers and read-scope
     else if (role === "outsider" && !published) await assert.rejects(verify, denied);
     else {
       const result = await verify();
-      assert.equal(typeof result.currentHash, "string");
+      assert.equal(result.currentHash, null);
       assert.equal(result.anchoredHash, "hash");
+      assert.equal(result.evidence, "unverifiable");
     }
     assert.deepEqual(ctx.rows, before, "verification cannot mutate signing/anchor or content state");
     if (role !== "anonymous") {
@@ -628,4 +629,35 @@ test("bookmark notification describes public reading without creating collaborat
   await call("publication", "bookmarkList", ctx, { listId: "L", ...credentials("outsider") });
   assert.deepEqual(ctx.rows.listGrants, before);
   assert.ok(ctx.scheduled.some(job => job.args.body === "Someone bookmarked your public list"));
+});
+
+test("owner saves a stable checklist snapshot and a stored confirmation cannot verify it", async () => {
+  const ctx = make();
+  const credentialsForOwner = credentials("owner");
+  const request = () => call("bitcoinAnchors", "anchorListState", ctx.action, { listId: "L", ...credentialsForOwner });
+  const first = await request();
+  const second = await request();
+  assert.equal(first.stateHash, second.stateHash);
+  const saved = ctx.rows.bitcoinAnchors.find(row => row._id === first.anchorId);
+  const verify = () => call("bitcoinAnchors", "verifyAnchorState", ctx.action, { anchorId: first.anchorId, ...credentialsForOwner });
+  assert.equal(digest(saved.stateSnapshot), first.stateHash);
+  assert.equal((await verify()).stateChanged, false);
+  assert.equal((await verify()).valid, false);
+
+  saved.status = "confirmed";
+  saved.txid = "ab".repeat(32);
+  saved.confirmations = 100;
+  const stored = await verify();
+  assert.equal(stored.valid, false);
+  assert.equal(stored.evidence, "unverifiable");
+
+  saved.txid = "signet:fixture:1";
+  const simulation = await verify();
+  assert.equal(simulation.valid, false);
+  assert.equal(simulation.simulated, true);
+
+  ctx.rows.items[0].checked = true;
+  assert.equal((await verify()).stateChanged, true);
+  assert.notEqual((await request()).stateHash, first.stateHash);
+  await assert.rejects(() => call("bitcoinAnchors", "anchorListState", ctx.action, { listId: "L", ...credentials("editor") }), denied);
 });

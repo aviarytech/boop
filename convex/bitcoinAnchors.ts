@@ -1,43 +1,17 @@
 import { authorizeResources } from "./lib/permissions";
 import { actorMutation, actorQuery, actorAction } from "./lib/authenticated";
-/**
- * Bitcoin Anchoring for List State
- *
- * Phase 5: Anchor list state to Bitcoin signet for immutable timestamping.
- * Uses @originals/sdk for Bitcoin integration when available.
- *
- * The anchoring process:
- * 1. Compute SHA-256 hash of list state (items, VCs, etc.)
- * 2. Inscribe hash on Bitcoin signet via Ordinals
- * 3. Store anchor proof with the list
- *
- * This provides cryptographic proof that a list existed in a specific state
- * at a specific point in time, anchored to the Bitcoin blockchain.
- */
-
 import { v } from "convex/values";
-import { buildCanonicalState, isSimulatedTxid } from "./lib/anchorSnapshot";
+import { buildAnchorSnapshot, inspectAnchorSnapshot, snapshotHash, snapshotVersion } from "./lib/anchorSnapshot";
+import { anchorEvidenceStatus, bitcoinTxid, type AnchorEvidenceStatus } from "../shared/anchorEvidence";
 
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 
 /**
  * Network configuration for Bitcoin anchoring
  */
-const BITCOIN_NETWORK = "signet" as const;
-
-/**
- * Compute SHA-256 hash of a string
- * Uses Web Crypto API available in Convex runtime
- */
-async function computeSha256(data: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const dataBuffer = encoder.encode(data);
-  const hashBuffer = await crypto.subtle.digest("SHA-256", dataBuffer);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
+const BITCOIN_NETWORK = "regtest" as const;
 
 /**
  * Internal mutation to create an anchor record.
@@ -102,39 +76,45 @@ export const { internal: updateAnchorStatusInternal } = actorMutation({
   },
 });
 
-/**
- * Get list data for anchoring (internal helper query).
- */
+async function readChecklist(ctx: QueryCtx, listId: Id<"lists">) {
+  const list = await ctx.db.get(listId);
+  if (!list) return null;
+  const items = await ctx.db.query("items").withIndex("by_list", (q) => q.eq("listId", listId)).collect();
+  return { list, items };
+}
+
+/** The existing list data endpoint returns the checklist without action-record metadata. */
 export const { public: getListDataForAnchor, internal: getListDataForAnchorInternal } = actorQuery({
   resources: args => ({ lists: [args.listId] }),
   scope: "items:read",
   args: { listId: v.id("lists") },
-  handler: async (ctx, args) => {
-    const list = await ctx.db.get(args.listId);
-    if (!list) return null;
+  handler: (ctx, { listId }) => readChecklist(ctx, listId),
+});
 
-    const items = await ctx.db
-      .query("items")
-      .withIndex("by_list", (q) => q.eq("listId", args.listId))
-      .collect();
-
-    return { list, items };
+export const { internal: getSnapshotDataInternal } = actorQuery({
+  resources: args => ({ lists: [args.listId] }),
+  scope: "items:read",
+  args: { listId: v.id("lists") },
+  handler: async (ctx, { listId }) => {
+    const checklist = await readChecklist(ctx, listId);
+    if (!checklist) return null;
+    const [actionRecords, assignments, tags] = await Promise.all([
+      ctx.db.query("actionRecords").withIndex("by_list", (q) => q.eq("listId", listId)).collect(),
+      ctx.db.query("itemAssignees").withIndex("by_list", (q) => q.eq("listId", listId)).collect(),
+      ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", listId)).collect(),
+    ]);
+    return {
+      ...checklist,
+      actionRecords: actionRecords.map(({ _id, itemId, digest, signature, verificationMethod }) =>
+        ({ _id, itemId, digest, signature, verificationMethod })),
+      assignments: assignments.map(({ itemId, assigneeDid }) => ({ itemId, assigneeDid })),
+      tags: tags.map(({ _id, name, color }) => ({ _id, name, color })),
+    };
   },
 });
 
 /**
- * Anchor list state to Bitcoin signet.
- *
- * This action:
- * 1. Fetches current list state (items)
- * 2. Computes SHA-256 hash of canonical state
- * 3. Creates anchor record with "pending" status
- * 4. Attempts Bitcoin inscription (when configured)
- * 5. Updates anchor status based on result
- *
- * @param listId - The list to anchor
- * @param userDid - DID of user requesting the anchor
- * @returns The anchor record ID
+ * Save a canonical checklist snapshot for a later Bitcoin inscription.
  */
 export const { public: anchorListState, internal: anchorListStateInternal } = actorAction({
   authority: "owner",
@@ -145,7 +125,7 @@ export const { public: anchorListState, internal: anchorListStateInternal } = ac
   },
   handler: async (ctx, args): Promise<{ anchorId: Id<"bitcoinAnchors">; stateHash: string; status: string }> => {
     // 1. Fetch list data
-    const data = await ctx.runQuery(internal.bitcoinAnchors.getListDataForAnchorInternal, {
+    const data = await ctx.runQuery(internal.bitcoinAnchors.getSnapshotDataInternal, {
       ...ctx.credentials,
       listId: args.listId,
     });
@@ -154,7 +134,7 @@ export const { public: anchorListState, internal: anchorListStateInternal } = ac
       throw new Error("List not found");
     }
 
-    const { list, items } = data;
+    const { list } = data;
 
     // 2. Verify user has access (owner)
     if (![ctx.actor.did, ctx.actor.legacyDid].includes(list.ownerDid)) {
@@ -162,8 +142,9 @@ export const { public: anchorListState, internal: anchorListStateInternal } = ac
     }
 
     // 3. Build canonical state and compute hash
-    const canonicalState = buildCanonicalState(list, items);
-    const stateHash = await computeSha256(canonicalState);
+    if (list.kind === "note") throw new Error("Only checklists support snapshots");
+    const canonicalState = buildAnchorSnapshot(data);
+    const stateHash = await snapshotHash(canonicalState);
 
     // 4. Create anchor record
     const anchorId = await ctx.runMutation(internal.bitcoinAnchors.createAnchorRecordInternal, {
@@ -173,38 +154,8 @@ export const { public: anchorListState, internal: anchorListStateInternal } = ac
       stateSnapshot: canonicalState,
     });
 
-    // 5. Attempt Bitcoin inscription
-    // NOTE: Full Bitcoin integration requires:
-    // - Configured BitcoinManager with RPC endpoint
-    // - Funded wallet for transaction fees
-    // - Network access to Bitcoin signet
-    //
-    // For now, we create the anchor record in "pending" status.
-    // A background process or manual trigger can complete the inscription.
-    //
-    // When @originals/sdk Bitcoin integration is configured:
-    // ```
-    // import { OriginalsSDK } from '@originals/sdk';
-    // const sdk = new OriginalsSDK({
-    //   network: 'signet',
-    //   bitcoinRpcUrl: process.env.BITCOIN_RPC_URL,
-    // });
-    // const inscription = await sdk.bitcoin.inscribeData(
-    //   { type: 'anchor', hash: stateHash, listDid: list.assetDid },
-    //   'application/json',
-    //   feeRate
-    // );
-    // await ctx.runMutation(internal.bitcoinAnchors.updateAnchorStatusInternal, {
-    //   ...ctx.credentials,
-    //   anchorId,
-    //   status: 'inscribed',
-    //   txid: inscription.txid,
-    //   inscriptionId: inscription.inscriptionId,
-    // });
-    // ```
-
-    // For development/demo: simulate successful inscription
-    // In production, this would be replaced with actual Bitcoin RPC calls
+    // Real submission remains a separate workflow. The explicit demo flag
+    // writes a recognizable legacy simulation marker for the provenance UI.
     if (process.env.SIMULATE_BITCOIN_ANCHOR === "true") {
       const simulatedTxid = `signet:${stateHash.substring(0, 16)}:${Date.now()}`;
       const simulatedInscriptionId = `${simulatedTxid}i0`;
@@ -217,7 +168,7 @@ export const { public: anchorListState, internal: anchorListStateInternal } = ac
         inscriptionId: simulatedInscriptionId,
       });
 
-      return { anchorId, stateHash, status: "inscribed" };
+      return { anchorId, stateHash, status: "simulated" };
     }
 
     return { anchorId, stateHash, status: "pending" };
@@ -343,7 +294,7 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
   args: {
     anchorId: v.id("bitcoinAnchors"),
   },
-  handler: async (ctx, args): Promise<{ valid: boolean; simulated: boolean; currentHash: string; anchoredHash: string; stateChanged: boolean }> => {
+  handler: async (ctx, args): Promise<{ valid: boolean; simulated: boolean; evidence: AnchorEvidenceStatus; currentHash: string | null; anchoredHash: string; stateChanged: boolean | null }> => {
     // Get the anchor
     const anchor = await ctx.runQuery(internal.bitcoinAnchors.getAnchorInternal, {
       ...ctx.credentials,
@@ -359,7 +310,7 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
     }
 
     // Get current list state
-    const data = await ctx.runQuery(internal.bitcoinAnchors.getListDataForAnchorInternal, {
+    const data = await ctx.runQuery(internal.bitcoinAnchors.getSnapshotDataInternal, {
       ...ctx.credentials,
       listId: anchor.listId,
     });
@@ -368,19 +319,19 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
       throw new Error("List not found");
     }
 
-    // Compute current state hash
-    const { list, items } = data;
-    const canonicalState = buildCanonicalState(list, items);
-    const currentHash = await computeSha256(canonicalState);
+    const version = snapshotVersion(anchor.stateSnapshot);
+    const { integrity, ...comparison } = await inspectAnchorSnapshot(anchor, data);
 
-    // A simulated anchor (SIMULATE_BITCOIN_ANCHOR) never reached Bitcoin: it is never reported valid.
-    const simulated = isSimulatedTxid(anchor.txid);
-    return {
-      valid: !simulated && (anchor.status === "inscribed" || anchor.status === "confirmed"),
-      simulated,
-      currentHash,
-      anchoredHash: anchor.contentHash,
-      stateChanged: currentHash !== anchor.contentHash,
-    };
+    let evidence = anchorEvidenceStatus(anchor);
+    if (evidence !== "simulated" && evidence !== "failed") {
+      if (!integrity) evidence = "unverifiable";
+      else if (anchor.network === "regtest" && bitcoinTxid(anchor.txid) && anchor.inscriptionId && version) {
+        evidence = await ctx.runAction(internal.anchorBitcoinEvidence.verify, {
+          txid: anchor.txid, inscriptionId: anchor.inscriptionId, hash: anchor.contentHash, version,
+        });
+      }
+    }
+
+    return { ...comparison, valid: evidence === "verified", simulated: evidence === "simulated", evidence };
   },
 });

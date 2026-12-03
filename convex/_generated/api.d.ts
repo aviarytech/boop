@@ -15,6 +15,7 @@ import type * as actorSession from "../actorSession.js";
 import type * as adminGrants from "../adminGrants.js";
 import type * as agentEnrollment from "../agentEnrollment.js";
 import type * as agentReadHttp from "../agentReadHttp.js";
+import type * as anchorBitcoinEvidence from "../anchorBitcoinEvidence.js";
 import type * as apiKeys from "../apiKeys.js";
 import type * as apiKeysHttp from "../apiKeysHttp.js";
 import type * as assignees from "../assignees.js";
@@ -122,6 +123,7 @@ declare const fullApi: ApiFromModules<{
   adminGrants: typeof adminGrants;
   agentEnrollment: typeof agentEnrollment;
   agentReadHttp: typeof agentReadHttp;
+  anchorBitcoinEvidence: typeof anchorBitcoinEvidence;
   apiKeys: typeof apiKeys;
   apiKeysHttp: typeof apiKeysHttp;
   assignees: typeof assignees;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buildCanonicalState, canonicalJson, isSimulatedTxid } from "../../convex/lib/anchorSnapshot";
+import { buildAnchorSnapshot, buildCanonicalState, canonicalJson, inspectAnchorSnapshot, isSimulatedTxid, snapshotHash } from "../../convex/lib/anchorSnapshot";
 
 const list = { _id: "l1", assetDid: "did:vh:QmList", name: "Groceries", ownerDid: "did:vh:QmOwner", createdAt: 1 } as never;
 const item = (id: string, name: string, checked = false) => ({ _id: id, name, checked, createdByDid: "did:vh:QmOwner", createdAt: 2, order: 1 }) as never;
@@ -36,5 +36,58 @@ describe("anchor snapshot (#281)", () => {
     expect(isSimulatedTxid("signet:0123456789abcdef:1700000000000")).toBe(true);
     expect(isSimulatedTxid("ab".repeat(32))).toBe(false);
     expect(isSimulatedTxid(undefined)).toBe(false);
+  });
+});
+
+describe("version 4 checklist snapshots", () => {
+  const data = {
+    list,
+    items: [item("i2", "Eggs"), item("i1", "Milk")],
+    tags: [{ _id: "tag" as never, name: "Urgent", color: "red" }],
+    assignments: [{ itemId: "i1" as never, assigneeDid: "did:example:one" }],
+    actionRecords: [{
+      _id: "record" as never, itemId: "i1" as never, digest: "digest",
+      signature: "signature", verificationMethod: "did:example:one#key",
+    }],
+  };
+
+  test("binds item content, assignments, and signed action references independent of row order", async () => {
+    const saved = buildAnchorSnapshot(data);
+    const hash = await snapshotHash(saved);
+    expect(JSON.parse(saved)).toMatchObject({
+      schema: "boop.bitcoin-snapshot", version: 4,
+      items: [{ id: "i1", name: "Milk", assignees: ["did:example:one"] }, { id: "i2" }],
+      actionRecords: [{ digest: "digest", signature: "signature" }],
+    });
+    expect(buildAnchorSnapshot({ ...data, items: [...data.items].reverse() })).toBe(saved);
+    for (const changed of [
+      { ...data, items: [item("i2", "Eggs"), item("i1", "Oat milk")] },
+      { ...data, assignments: [] },
+      { ...data, tags: [{ ...data.tags[0], name: "Renamed tag" }] },
+      { ...data, actionRecords: [{ ...data.actionRecords[0], digest: "changed" }] },
+    ]) {
+      expect(await snapshotHash(buildAnchorSnapshot(changed))).not.toBe(hash);
+    }
+  });
+
+  test("rebuilds v3 and v4 independently, and treats legacy or damaged bytes as unavailable", async () => {
+    const saved = buildAnchorSnapshot(data);
+    const previous = buildCanonicalState(data.list, data.items);
+    const legacy = '{"version":2,"list":{}}';
+    for (const bytes of [saved, previous]) {
+      const contentHash = await snapshotHash(bytes);
+      expect(await inspectAnchorSnapshot({ stateSnapshot: bytes, contentHash }, data)).toMatchObject({
+        integrity: true, stateChanged: false, currentHash: contentHash,
+      });
+      const changed = { ...data, items: [item("i1", "Milk", true)] };
+      expect(await inspectAnchorSnapshot({ stateSnapshot: bytes, contentHash }, changed)).toMatchObject({
+        integrity: true, stateChanged: true,
+      });
+    }
+    const contentHash = await snapshotHash(saved);
+    expect(await inspectAnchorSnapshot({ stateSnapshot: saved + " ", contentHash }, data))
+      .toMatchObject({ integrity: false, stateChanged: null });
+    expect(await inspectAnchorSnapshot({ stateSnapshot: legacy, contentHash: await snapshotHash(legacy) }, data))
+      .toMatchObject({ integrity: false, stateChanged: null });
   });
 });

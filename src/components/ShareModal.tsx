@@ -21,7 +21,7 @@ interface ShareModalProps {
 }
 
 export function ShareModal({ list, onClose }: ShareModalProps) {
-  const { did, subOrgId } = useCurrentUser();
+  const { did, legacyDid, subOrgId } = useCurrentUser();
   const { haptic } = useSettings();
   // List DID creation happens client-side (no server-side Turnkey needed)
   const publishListMutation = useMutation(api.publication.publishList);
@@ -304,7 +304,7 @@ export function ShareModal({ list, onClose }: ShareModalProps) {
           </div>
         )}
 
-        <ListProvenanceInfo list={list} />
+        <ListProvenanceInfo list={list} canSaveSnapshot={list.ownerDid === did || list.ownerDid === legacyDid} />
       </div>
     </Panel>
   );

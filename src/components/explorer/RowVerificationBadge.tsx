@@ -7,6 +7,9 @@ export function RowVerificationBadge({ verification }: { verification: ExplorerV
   const config = {
     verified: { icon: "checkCircle", label: "Verified", color: "text-[var(--boop-accent)]" },
     anchored: { icon: "link", label: "Anchored", color: "text-[var(--boop-accent-ink)]" },
+    simulated: { icon: "clock", label: "Simulated", color: "text-[var(--boop-dim)]" },
+    unverifiable: { icon: "clock", label: "Unverifiable", color: "text-[var(--boop-dim)]" },
+    failed: { icon: "x", label: "Failed", color: "text-[var(--boop-dim)]" },
     pending: { icon: "clock", label: "Pending", color: "text-[var(--boop-dim)]" },
   } as const;
 

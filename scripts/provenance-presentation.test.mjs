@@ -22,7 +22,7 @@ await build({
   plugins: [{ name: 'provenance-fixture', setup(b) {
     b.onResolve({ filter: /(?:lib\/(authenticatedConvex|originals)|hooks\/(useCurrentUser|useSettings|useListOriginal)|^\.\/useListOriginal)$/ }, ({ path }) => ({ path: path.split('/').pop(), namespace: 'fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: {
-      authenticatedConvex: 'export const useQuery=(ref,args)=>globalThis.__provenanceQuery?.(ref,args)??null; export const useMutation=()=>async()=>{};',
+      authenticatedConvex: 'export const useQuery=(ref,args)=>globalThis.__provenanceQuery?.(ref,args)??null; export const useMutation=()=>async()=>{}; export const useAction=()=>async()=>{};',
       useCurrentUser: 'export const useCurrentUser=()=>({did:"did:owner"});',
       useSettings: 'export const useSettings=()=>({haptic:()=>{}});',
       useListOriginal: 'export const useOriginalsClient=()=>globalThis.__originalsClient??(globalThis.__originalsClient={});',

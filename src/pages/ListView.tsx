@@ -42,7 +42,7 @@ import { CalendarView } from "../components/CalendarView";
 import { BatchOperations } from "../components/BatchOperations";
 import { HeaderActionsMenu, TOOLBAR_BUTTON } from "../components/HeaderActionsMenu";
 import { Icon } from "../components/ui/Icon";
-import { ListVerificationBadge, type VerificationState } from "../components/VerificationBadge";
+import { ListVerificationBadge } from "../components/VerificationBadge";
 import { isNote } from "../../convex/lib/noteBody";
 
 // Lazy-loaded modals for better bundle splitting
@@ -729,10 +729,8 @@ export function ListView() {
               {streak > 0 && <StreakBadge streak={streak} size="sm" />}
               {isLegacyList && <LegacyBadge />}
               <ListVerificationBadge
-                anchorStatus={(publicationStatus?.anchorStatus as VerificationState) ?? "none"}
                 did={list.assetDid}
-                anchorBlockHeight={publicationStatus?.anchorBlockHeight}
-                anchorTxId={publicationStatus?.anchorTxId}
+                anchorStatus={null}
                 signature={badgeSignature(verification)}
               />
             </div>

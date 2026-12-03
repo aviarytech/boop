@@ -13,6 +13,7 @@ export interface ScenarioOptions {
   pendingReferralCode?: string;
   authenticated?: boolean;
   onboarding?: boolean;
+  simulateAnchor?: boolean;
   inviteNudgeDone?: boolean;
   /** Status every recorded action settles to (default unsigned, as in production). */
   actionRecordStatus?: 'pending' | 'signed' | 'failed' | 'unsigned';

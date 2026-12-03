@@ -187,7 +187,7 @@ test("list with unpublished publication → treated as did:vh", () => {
 
 // Verification derivation --------------------------------------------------
 
-test("confirmed bitcoin anchor → verification 'anchored'", () => {
+test("stored confirmed status remains unverifiable", () => {
   const rows = explorer.deriveExplorerRows({
     lists: [makeList({ _id: "L" })],
     sites: [],
@@ -199,11 +199,11 @@ test("confirmed bitcoin anchor → verification 'anchored'", () => {
     activitiesByList: new Map(),
     assigneesByList: new Map(),
   });
-  assert.equal(rows[0].verification, "anchored");
-  assert.equal(rows[0].anchorTxId, "tx1");
+  assert.equal(rows[0].verification, "unverifiable");
+  assert.equal(rows[0].anchorTxId, undefined);
 });
 
-test("multiple confirmed anchors → most recent confirmedAt wins", () => {
+test("a simulated latest request stays simulated even if marked confirmed", () => {
   const rows = explorer.deriveExplorerRows({
     lists: [makeList({ _id: "L" })],
     sites: [],
@@ -212,13 +212,14 @@ test("multiple confirmed anchors → most recent confirmedAt wins", () => {
     anchorsByList: new Map([
       ["L", [
         { status: "confirmed", confirmedAt: 100, txid: "older" },
-        { status: "confirmed", confirmedAt: 500, txid: "newer" },
+        { status: "confirmed", confirmedAt: 500, txid: "signet:simulated:1700000000000" },
       ]],
     ]),
     activitiesByList: new Map(),
     assigneesByList: new Map(),
   });
-  assert.equal(rows[0].anchorTxId, "newer");
+  assert.equal(rows[0].verification, "simulated");
+  assert.equal(rows[0].anchorTxId, undefined);
 });
 
 test("pending bitcoin anchor → verification 'pending'", () => {
@@ -375,7 +376,7 @@ test("filter by layer did:webvh → excludes did:vh", () => {
   assert.equal(filtered[0].source, "site");
 });
 
-test("filter by verification 'anchored' → only anchored rows pass", () => {
+test("unverifiable filter finds a list with a historical confirmation claim", () => {
   const rows = explorer.deriveExplorerRows({
     lists: [
       makeList({ _id: "L1", name: "Anchored list" }),
@@ -389,7 +390,7 @@ test("filter by verification 'anchored' → only anchored rows pass", () => {
     assigneesByList: new Map(),
   });
   const filtered = explorer.applyExplorerFilters(rows, {
-    kind: [], layer: [], verify: ["anchored"], q: "",
+    kind: [], layer: [], verify: ["unverifiable"], q: "",
   });
   assert.equal(filtered.length, 1);
   assert.equal(filtered[0].id, "list:L1");
