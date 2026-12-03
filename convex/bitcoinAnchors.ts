@@ -16,9 +16,10 @@ import { actorMutation, actorQuery, actorAction } from "./lib/authenticated";
  */
 
 import { v } from "convex/values";
+import { buildCanonicalState, isSimulatedTxid } from "./lib/anchorSnapshot";
 
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 
 /**
  * Network configuration for Bitcoin anchoring
@@ -37,47 +38,6 @@ async function computeSha256(data: string): Promise<string> {
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/**
- * Build a canonical representation of list state for hashing.
- * Ensures consistent ordering for deterministic hashes.
- */
-function buildCanonicalState(
-  list: Doc<"lists">,
-  items: Doc<"items">[]
-): string {
-  // Sort items by ID for deterministic ordering
-  const sortedItems = [...items].sort((a, b) =>
-    a._id.toString().localeCompare(b._id.toString())
-  );
-
-  const state = {
-    version: 2, // State schema version - v2 removes collaborators
-    list: {
-      id: list._id.toString(),
-      assetDid: list.assetDid,
-      name: list.name,
-      ownerDid: list.ownerDid,
-      createdAt: list.createdAt,
-    },
-    items: sortedItems.map((item) => ({
-      id: item._id.toString(),
-      name: item.name,
-      checked: item.checked,
-      createdByDid: item.createdByDid,
-      checkedByDid: item.checkedByDid,
-      createdAt: item.createdAt,
-      checkedAt: item.checkedAt,
-      order: item.order,
-      description: item.description,
-      dueDate: item.dueDate,
-      priority: item.priority,
-    })),
-    anchoredAt: Date.now(),
-  };
-
-  // Use JSON.stringify with sorted keys for deterministic output
-  return JSON.stringify(state, Object.keys(state).sort());
-}
 
 /**
  * Internal mutation to create an anchor record.
@@ -383,7 +343,7 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
   args: {
     anchorId: v.id("bitcoinAnchors"),
   },
-  handler: async (ctx, args): Promise<{ valid: boolean; currentHash: string; anchoredHash: string; stateChanged: boolean }> => {
+  handler: async (ctx, args): Promise<{ valid: boolean; simulated: boolean; currentHash: string; anchoredHash: string; stateChanged: boolean }> => {
     // Get the anchor
     const anchor = await ctx.runQuery(internal.bitcoinAnchors.getAnchorInternal, {
       ...ctx.credentials,
@@ -413,8 +373,11 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
     const canonicalState = buildCanonicalState(list, items);
     const currentHash = await computeSha256(canonicalState);
 
+    // A simulated anchor (SIMULATE_BITCOIN_ANCHOR) never reached Bitcoin: it is never reported valid.
+    const simulated = isSimulatedTxid(anchor.txid);
     return {
-      valid: anchor.status === "inscribed" || anchor.status === "confirmed",
+      valid: !simulated && (anchor.status === "inscribed" || anchor.status === "confirmed"),
+      simulated,
       currentHash,
       anchoredHash: anchor.contentHash,
       stateChanged: currentHash !== anchor.contentHash,

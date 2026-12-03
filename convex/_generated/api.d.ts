@@ -50,6 +50,7 @@ import type * as itemsHttp from "../itemsHttp.js";
 import type * as lib_actionRecords from "../lib/actionRecords.js";
 import type * as lib_actor from "../lib/actor.js";
 import type * as lib_analytics from "../lib/analytics.js";
+import type * as lib_anchorSnapshot from "../lib/anchorSnapshot.js";
 import type * as lib_apiKeyHelpers from "../lib/apiKeyHelpers.js";
 import type * as lib_assignments from "../lib/assignments.js";
 import type * as lib_auth from "../lib/auth.js";
@@ -156,6 +157,7 @@ declare const fullApi: ApiFromModules<{
   "lib/actionRecords": typeof lib_actionRecords;
   "lib/actor": typeof lib_actor;
   "lib/analytics": typeof lib_analytics;
+  "lib/anchorSnapshot": typeof lib_anchorSnapshot;
   "lib/apiKeyHelpers": typeof lib_apiKeyHelpers;
   "lib/assignments": typeof lib_assignments;
   "lib/auth": typeof lib_auth;
