@@ -1,3 +1,4 @@
+import { isSimulatedTxid } from "../../convex/lib/anchorSnapshot";
 import { legacyActionEvidence } from "../../shared/legacyActionEvidence";
 import { Icon, type IconName } from "./ui/Icon";
 import {
@@ -303,7 +304,9 @@ function AnchorStatusBadge({ status }: { status: "pending" | "inscribed" | "conf
  * Bitcoin anchor row with link to block explorer
  */
 function BitcoinAnchorRow({ anchor }: { anchor: Doc<"bitcoinAnchors"> }) {
-  const explorerUrl = anchor.txid 
+  // A simulated anchor's txid (SIMULATE_BITCOIN_ANCHOR) is not a Bitcoin transaction: no explorer link, and say so.
+  const simulated = isSimulatedTxid(anchor.txid);
+  const explorerUrl = anchor.txid && !simulated
     ? `https://mempool.space/tx/${anchor.txid}`
     : null;
 
@@ -319,7 +322,7 @@ function BitcoinAnchorRow({ anchor }: { anchor: Doc<"bitcoinAnchors"> }) {
       {anchor.txid && (
         <div className="mb-2">
           <div className="text-xs text-[var(--boop-muted)] mb-0.5">
-            Transaction ID
+            Transaction ID{simulated && " (simulated, not on Bitcoin)"}
           </div>
           <div className="flex items-center gap-2">
             <code className="text-xs text-[var(--boop-muted)] bg-[var(--boop-panel)] px-1.5 py-0.5 rounded font-mono">
