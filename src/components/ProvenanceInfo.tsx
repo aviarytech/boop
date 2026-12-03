@@ -1,3 +1,4 @@
+import { anchorEvidenceStatus, anchorExplorerUrl, type AnchorEvidenceStatus } from "../../shared/anchorEvidence";
 import { legacyActionEvidence } from "../../shared/legacyActionEvidence";
 import { Icon, type IconName } from "./ui/Icon";
 import {
@@ -22,7 +23,7 @@ import { authorDidLogUrl } from "../lib/webvh";
  */
 
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "../lib/authenticatedConvex";
+import { useAction, useQuery } from "../lib/authenticatedConvex";
 import { api } from "../../convex/_generated/api";
 import type { Doc } from "../../convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
@@ -31,6 +32,7 @@ import { useListVerification, type ListVerificationState } from "../hooks/useLis
 
 interface ListProvenanceProps {
   list: Doc<"lists">;
+  canSaveSnapshot: boolean;
 }
 
 interface ItemProvenanceProps {
@@ -258,112 +260,91 @@ function ProvenanceSection({
   );
 }
 
-/**
- * Bitcoin anchor status badge
- */
-function AnchorStatusBadge({ status }: { status: "pending" | "inscribed" | "confirmed" | "failed" }) {
-  const statusConfig = {
-    pending: {
-      bg: "bg-yellow-100 dark:bg-yellow-900/30",
-      text: "text-yellow-700 dark:text-yellow-400",
-      icon: "clock" as IconName,
-      label: "Pending",
-    },
-    inscribed: {
-      bg: "bg-amber-100 dark:bg-amber-900/30",
-      text: "text-amber-800 dark:text-amber-400",
-      icon: "pencil" as IconName,
-      label: "Inscribed",
-    },
-    failed: {
-      bg: "bg-red-100 dark:bg-red-900/30",
-      text: "text-red-700 dark:text-red-400",
-      icon: "x" as IconName,
-      label: "Failed",
-    },
-    confirmed: {
-      bg: "bg-[var(--boop-accent-soft)]",
-      text: "text-[var(--boop-accent-ink)]",
-      icon: "check" as IconName,
-      label: "Confirmed",
-    },
-  };
+const anchorLabels: Record<AnchorEvidenceStatus, string> = {
+  pending: "Pending Bitcoin evidence",
+  simulated: "Simulated (off-chain)",
+  unverifiable: "Unverifiable Bitcoin evidence",
+  failed: "Anchor failed",
+  verified: "Verified Bitcoin evidence",
+};
 
-  const config = statusConfig[status];
+function BitcoinAnchorRow({ anchor }: { anchor: Doc<"bitcoinAnchors"> }) {
+  const checkAnchor = useAction(api.bitcoinAnchors.verifyAnchorState);
+  const [result, setResult] = useState<{
+    evidence: AnchorEvidenceStatus; stateChanged: boolean | null; checkedAt: string;
+  }>();
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState(false);
+  const explorerUrl = anchorExplorerUrl(anchor);
+
+  async function check() {
+    setChecking(true);
+    setResult(undefined);
+    setError(false);
+    try {
+      const { evidence, stateChanged } = await checkAnchor({ anchorId: anchor._id });
+      setResult({ evidence, stateChanged, checkedAt: new Date().toLocaleTimeString() });
+    } catch {
+      setError(true);
+    } finally {
+      setChecking(false);
+    }
+  }
 
   return (
-    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${config.bg} ${config.text}`}>
-      <Icon name={config.icon} className="w-3 h-3" />
-      <span>{config.label}</span>
-    </span>
+    <div className="space-y-2 py-3 text-xs text-[var(--boop-muted)]">
+      <div className="font-medium" role="status">
+        {anchorLabels[result?.evidence ?? anchorEvidenceStatus(anchor)]}
+        {result?.evidence === "verified" && ` at ${result.checkedAt}`}
+      </div>
+      <div>Snapshot SHA-256 <code className="break-all font-mono">{anchor.contentHash}</code></div>
+      {explorerUrl && (
+        <a href={explorerUrl} target="_blank" rel="noopener noreferrer" className="underline">
+          View transaction on Mempool
+        </a>
+      )}
+      <div>Requested {formatRelativeTime(anchor.createdAt)}</div>
+      {anchor.listId && (
+        <button type="button" className="underline disabled:opacity-50" disabled={checking} onClick={check}>
+          {checking ? "Checking…" : "Check snapshot and Bitcoin evidence"}
+        </button>
+      )}
+      {result && (
+        <div role="status">
+          {result.stateChanged === null ? "Snapshot comparison unavailable."
+            : result.stateChanged ? "List changed since this snapshot."
+            : "List matches this snapshot."}
+        </div>
+      )}
+      {error && <div role="alert">Could not check the snapshot. Try again.</div>}
+    </div>
   );
 }
 
-/**
- * Bitcoin anchor row with link to block explorer
- */
-function BitcoinAnchorRow({ anchor }: { anchor: Doc<"bitcoinAnchors"> }) {
-  const explorerUrl = anchor.txid 
-    ? `https://mempool.space/tx/${anchor.txid}`
-    : null;
+function SaveAnchorSnapshot({ listId }: { listId: Doc<"lists">["_id"] }) {
+  const saveSnapshot = useAction(api.bitcoinAnchors.anchorListState);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+
+  async function save() {
+    setSaving(true);
+    setError(false);
+    try {
+      await saveSnapshot({ listId });
+    } catch {
+      setError(true);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
-    <div className="py-3">
-      <div className="flex items-center justify-between mb-2">
-        <div className="text-xs font-medium text-[var(--boop-muted)]">
-          ₿ Bitcoin Anchor
-        </div>
-        <AnchorStatusBadge status={anchor.status} />
-      </div>
-      
-      {anchor.txid && (
-        <div className="mb-2">
-          <div className="text-xs text-[var(--boop-muted)] mb-0.5">
-            Transaction ID
-          </div>
-          <div className="flex items-center gap-2">
-            <code className="text-xs text-[var(--boop-muted)] bg-[var(--boop-panel)] px-1.5 py-0.5 rounded font-mono">
-              {truncateDid(anchor.txid, 12, 8)}
-            </code>
-            {explorerUrl && (
-              <a
-                href={explorerUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs text-amber-600 dark:text-amber-400 hover:underline flex items-center gap-1"
-              >
-                View on Mempool
-                <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                </svg>
-              </a>
-            )}
-          </div>
-        </div>
-      )}
-
-      {anchor.blockHeight && (
-        <div className="mb-2">
-          <div className="text-xs text-[var(--boop-muted)] mb-0.5">
-            Block Height
-          </div>
-          <div className="text-sm text-[var(--boop-ink)]">
-            #{anchor.blockHeight.toLocaleString()}
-            {anchor.confirmations !== undefined && (
-              <span className="text-xs text-[var(--boop-muted)] ml-2">
-                ({anchor.confirmations} confirmations)
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      <div className="text-xs text-[var(--boop-muted)]">
-        Requested {formatRelativeTime(anchor.createdAt)}
-        {anchor.confirmedAt && (
-          <span> • Confirmed {formatRelativeTime(anchor.confirmedAt)}</span>
-        )}
-      </div>
+    <div className="space-y-1 py-3 text-xs text-[var(--boop-muted)]">
+      <button type="button" className="underline disabled:opacity-50" disabled={saving} onClick={save}>
+        {saving ? "Saving…" : "Save Bitcoin snapshot"}
+      </button>
+      <p>Saves a fingerprint of this list. Bitcoin verification requires separate chain evidence.</p>
+      {error && <div role="alert">Could not save the snapshot. Try again.</div>}
     </div>
   );
 }
@@ -678,7 +659,7 @@ function ProvenanceTimeline({
 /**
  * Provenance info for a list - shows asset DID, owner, creation time, VCs, and Bitcoin anchors
  */
-export function ListProvenanceInfo({ list }: ListProvenanceProps) {
+export function ListProvenanceInfo({ list, canSaveSnapshot }: ListProvenanceProps) {
   const { haptic } = useSettings();
   
   const actionRecords = useQuery(api.actionRecords.getListActionRecords, { listId: list._id });
@@ -724,25 +705,6 @@ export function ListProvenanceInfo({ list }: ListProvenanceProps) {
     });
   }
 
-  // Add anchor events
-  anchors?.forEach((anchor) => {
-    if (anchor.inscribedAt) {
-      timelineEvents.push({
-        type: "anchored",
-        label: "Anchored to Bitcoin",
-        timestamp: anchor.inscribedAt,
-        actor: anchor.requestedByDid,
-      });
-    }
-    if (anchor.confirmedAt && anchor.status === "confirmed") {
-      timelineEvents.push({
-        type: "confirmed",
-        label: "Bitcoin anchor confirmed",
-        timestamp: anchor.confirmedAt,
-      });
-    }
-  });
-
   return (
     <ProvenanceSection title="Originals Provenance">
       {list.assetDid && (
@@ -777,6 +739,8 @@ export function ListProvenanceInfo({ list }: ListProvenanceProps) {
         />
       )}
 
+      {canSaveSnapshot && list.kind !== "note" && <SaveAnchorSnapshot listId={list._id} />}
+
       {/* Bitcoin Anchors */}
       {anchors && anchors.length > 0 && (
         <div className="py-2">
@@ -809,11 +773,6 @@ export function ListProvenanceInfo({ list }: ListProvenanceProps) {
             Originals Protocol
           </a>
           , for portable provenance. Verification results apply only to the evidence checked; historical attribution records may be unsigned.
-          {anchors && anchors.length > 0 && (
-            <span>
-              {" "}This list has been anchored to Bitcoin for immutable timestamping.
-            </span>
-          )}
         </p>
       </div>
     </ProvenanceSection>
@@ -905,25 +864,6 @@ export function ItemProvenanceInfo({ item }: ItemProvenanceProps) {
       actorName: checkerName,
     });
   }
-
-  // Add anchor events
-  anchors?.forEach((anchor) => {
-    if (anchor.inscribedAt) {
-      timelineEvents.push({
-        type: "anchored",
-        label: "Anchored to Bitcoin",
-        timestamp: anchor.inscribedAt,
-        actor: anchor.requestedByDid,
-      });
-    }
-    if (anchor.confirmedAt && anchor.status === "confirmed") {
-      timelineEvents.push({
-        type: "confirmed",
-        label: "Bitcoin anchor confirmed",
-        timestamp: anchor.confirmedAt,
-      });
-    }
-  });
 
   return (
     <ProvenanceSection title="Originals Provenance">
@@ -1017,11 +957,6 @@ export function ItemProvenanceInfo({ item }: ItemProvenanceProps) {
           {item.vcProofs && item.vcProofs.length > 0 && (
             <span>
               {" "}Historical action records may be unsigned. Attribution alone does not prove personal authorship.
-            </span>
-          )}
-          {anchors && anchors.length > 0 && (
-            <span>
-              {" "}This item has been anchored to Bitcoin for immutable timestamping.
             </span>
           )}
         </p>

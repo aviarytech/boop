@@ -33,8 +33,10 @@ const LAYER_OPTIONS: { value: ExplorerLayer; label: string }[] = [
 ];
 const VERIFY_OPTIONS: { value: ExplorerVerification; label: string }[] = [
   { value: "verified", label: "Verified" },
-  { value: "anchored", label: "Anchored" },
   { value: "pending", label: "Pending" },
+  { value: "simulated", label: "Simulated" },
+  { value: "unverifiable", label: "Unverifiable" },
+  { value: "failed", label: "Failed" },
 ];
 
 const COLUMN_LABELS: Record<keyof ColumnPrefs, string> = {

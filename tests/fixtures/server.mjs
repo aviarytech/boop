@@ -2,6 +2,8 @@
 // Runs beside Vite on loopback; each test owns a separate in-memory account.
 import { createServer } from 'vite';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { anchorEvidenceStatus } from '../../shared/anchorEvidence.ts';
+import { buildAnchorSnapshot, inspectAnchorSnapshot, snapshotHash } from '../../convex/lib/anchorSnapshot.ts';
 import { BUILTIN_TEMPLATES } from '../../convex/lib/templateCatalog.ts';
 import { canonical, revision, replayTargets } from '../../shared/replay.ts';
 import { getPublicKeyAsync, signAsync } from '@noble/ed25519';
@@ -80,7 +82,7 @@ async function seed(options) {
   }));
   const account = { key, token, options, lists, items, published: options.published ?? false,
     sequence: 0, receipts: [], calls: [], errors: [], nextId: 0, offline: false, dropReplayResponses: 0,
-    actionRecords: [] };
+    actionRecords: [], anchors: [] };
   for (const list of lists) await recordAction(account, { action: 'list.created', subject: { createdAt: list.createdAt },
     after: { name: list.name, kind: 'list' } }, listAttested(list));
   for (const item of items) await recordAction(account, { action: 'item.created', subject: { listId: item.listId },
@@ -151,7 +153,8 @@ function query(account, path, args) {
     case 'categories:getUserCategories':
     case 'templates:getPublicTemplates':
     case 'templates:getUserTemplates':
-    case 'bitcoinAnchors:getListAnchors':
+      return [];
+    case 'bitcoinAnchors:getListAnchors': return account.anchors.filter(a => a.listId === args.listId).toReversed();
     case 'bitcoinAnchors:getItemAnchors':
     case 'items:getSubItems':
     case 'comments:getItemComments':
@@ -174,6 +177,42 @@ class ReplayConflict extends Error {
   constructor(message) { super(message); this.errorData = { code: 'REPLAY_CONFLICT', message }; }
 }
 const findDoc = (account, id) => account.items.find(i => i._id === id) ?? account.lists.find(l => l._id === id);
+
+function snapshotInput(account, listId) {
+  const list = account.lists.find(value => value._id === listId);
+  if (!list) throw new Error('List missing from fixture');
+  return {
+    list, items: account.items.filter(item => item.listId === listId),
+    actionRecords: account.actionRecords.filter(record => record.listId === listId),
+    assignments: [], tags: [],
+  };
+}
+
+async function action(account, path, args) {
+  switch (path) {
+    case 'bitcoinAnchors:anchorListState': {
+      const stateSnapshot = buildAnchorSnapshot(snapshotInput(account, args.listId));
+      const contentHash = await snapshotHash(stateSnapshot);
+      const simulated = account.options.simulateAnchor === true;
+      const anchor = {
+        _id: `bitcoinAnchors:fixture${++account.nextId}`, listId: args.listId,
+        stateSnapshot, contentHash, createdAt: Date.now(), requestedByDid: user.did,
+        status: simulated ? 'inscribed' : 'pending', network: 'regtest',
+        ...(simulated ? { txid: 'signet:fixture:1', inscribedAt: Date.now() } : {}),
+      };
+      account.anchors.push(anchor);
+      return { anchorId: anchor._id, stateHash: contentHash, status: simulated ? 'simulated' : 'pending' };
+    }
+    case 'bitcoinAnchors:verifyAnchorState': {
+      const anchor = account.anchors.find(value => value._id === args.anchorId);
+      if (!anchor) throw new Error('Anchor missing from fixture');
+      const { integrity, ...comparison } = await inspectAnchorSnapshot(anchor, snapshotInput(account, anchor.listId));
+      const evidence = integrity ? anchorEvidenceStatus(anchor) : 'unverifiable';
+      return { ...comparison, evidence, valid: false, simulated: evidence === 'simulated' };
+    }
+    default: throw new Error(`Unimplemented fixture action: ${path}`);
+  }
+}
 
 async function mutation(account, path, args) {
   if (!args.replay) return apply(account, path.replace(/Replay$/, ''), args);
@@ -401,6 +440,19 @@ const backend = Bun.serve({
             }
           }
           transition(ws, msg.newVersion);
+          return;
+        }
+        if (msg.type === 'Action') {
+          const account = ws.data.account;
+          try {
+            if (!account) throw new Error('No seeded test account');
+            const result = await action(account, msg.udfPath, args);
+            ws.send(JSON.stringify({ type: 'ActionResponse', requestId: msg.requestId, success: true, result, logLines: [] }));
+            for (const socket of sockets) if (socket.data.account === account) transition(socket);
+          } catch (error) {
+            account?.errors.push(error.message);
+            ws.send(JSON.stringify({ type: 'ActionResponse', requestId: msg.requestId, success: false, result: error.message, logLines: [] }));
+          }
           return;
         }
         if (msg.type === 'Mutation') {

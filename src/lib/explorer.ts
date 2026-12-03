@@ -1,3 +1,5 @@
+import { anchorEvidenceStatus } from "../../shared/anchorEvidence";
+
 /**
  * Pure logic for the Originals Explorer.
  *
@@ -7,7 +9,7 @@
 
 export type ExplorerSource = "list" | "site";
 export type ExplorerLayer = "did:vh" | "did:webvh" | "did:btco";
-export type ExplorerVerification = "verified" | "anchored" | "pending" | "none";
+export type ExplorerVerification = "verified" | "anchored" | "pending" | "simulated" | "unverifiable" | "failed" | "none";
 
 export interface ExplorerRow {
   id: string;
@@ -75,9 +77,6 @@ interface RawPublication {
 
 interface RawAnchor {
   status: "pending" | "inscribed" | "confirmed" | "failed";
-  confirmedAt?: number;
-  inscribedAt?: number;
-  _creationTime?: number;
   txid?: string;
 }
 
@@ -113,17 +112,10 @@ function deriveListRow(list: RawList, input: DeriveInput): ExplorerRow {
   const pub = input.publicationsByList.get(list._id);
   const isPublished = pub?.status === "active";
 
-  const anchors = input.anchorsByList.get(list._id) ?? [];
-  const confirmed = anchors
-    .filter((a) => a.status === "confirmed")
-    .sort((a, b) => anchorSortKey(b) - anchorSortKey(a))[0];
-
-  let verification: ExplorerVerification = "none";
-  if (confirmed) {
-    verification = "anchored";
-  } else if (anchors.some((a) => a.status === "pending" || a.status === "inscribed")) {
-    verification = "pending";
-  }
+  // Convex returns anchors in creation order. Live chain checks are available
+  // from provenance; this summary only describes the latest stored request.
+  const latest = input.anchorsByList.get(list._id)?.at(-1);
+  const verification: ExplorerVerification = latest ? anchorEvidenceStatus(latest) : "none";
 
   const activity = input.activitiesByList.get(list._id);
   const updatedAt = Math.max(list._creationTime, activity?.createdAt ?? 0);
@@ -137,14 +129,9 @@ function deriveListRow(list: RawList, input: DeriveInput): ExplorerRow {
     layer: isPublished ? "did:webvh" : "did:vh",
     verification,
     collaborators: input.assigneesByList.get(list._id),
-    anchorTxId: confirmed?.txid,
     createdAt: list._creationTime,
     updatedAt,
   };
-}
-
-function anchorSortKey(a: RawAnchor): number {
-  return a.confirmedAt ?? a.inscribedAt ?? a._creationTime ?? 0;
 }
 
 function deriveSiteRow(site: RawSite, input: DeriveInput): ExplorerRow {
@@ -225,7 +212,7 @@ export function encodeFiltersToParams(f: ExplorerFilters): URLSearchParams {
 
 const VALID_KINDS = new Set<ExplorerSource>(["list", "site"]);
 const VALID_LAYERS = new Set<ExplorerLayer>(["did:vh", "did:webvh", "did:btco"]);
-const VALID_VERIFY = new Set<ExplorerVerification>(["verified", "anchored", "pending", "none"]);
+const VALID_VERIFY = new Set<ExplorerVerification>(["verified", "anchored", "pending", "simulated", "unverifiable", "failed", "none"]);
 
 export function decodeFiltersFromParams(p: URLSearchParams): ExplorerFilters {
   const split = (raw: string | null) => (raw ? raw.split(",") : []);

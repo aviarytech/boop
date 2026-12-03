@@ -114,8 +114,8 @@ test("joins all source tables and produces rows in updatedAt desc order", async 
   assert.equal(rows[0].source, "site");
   assert.equal(rows[1].source, "list");
   assert.equal(rows[1].layer, "did:webvh");
-  assert.equal(rows[1].verification, "anchored");
-  assert.equal(rows[1].anchorTxId, "tx-abc");
+  assert.equal(rows[1].verification, "unverifiable");
+  assert.equal(rows[1].anchorTxId, undefined);
   assert.equal(rows[1].collaborators, 2);
   assert.equal(rows[1].updatedAt, 500);
 });
@@ -154,7 +154,7 @@ test("a site never reports anchored", async () => {
   assert.notEqual(rows[0].verification, "anchored");
 });
 
-test("multiple confirmed anchors → most recent confirmedAt wins", async () => {
+test("the latest request is labeled simulated even with stored confirmed status", async () => {
   const ctx = {
     db: makeDb({
       lists: [{ _id: "L1", _creationTime: 100, name: "Anchored", ownerDid: "me", assetDid: "did:vh:L1" }],
@@ -163,14 +163,15 @@ test("multiple confirmed anchors → most recent confirmedAt wins", async () => 
       publications: [],
       bitcoinAnchors: [
         { _id: "A1", listId: "L1", status: "confirmed", confirmedAt: 100, txid: "older", contentHash: "h", requestedByDid: "me", createdAt: 1 },
-        { _id: "A2", listId: "L1", status: "confirmed", confirmedAt: 500, txid: "newer", contentHash: "h", requestedByDid: "me", createdAt: 2 },
+        { _id: "A2", listId: "L1", status: "confirmed", confirmedAt: 500, txid: "signet:simulated:1700000000000", contentHash: "h", requestedByDid: "me", createdAt: 2 },
       ],
       activities: [],
       itemAssignees: [],
     }),
   };
   const rows = await handler(ctx, { authToken: ownerSession.authToken });
-  assert.equal(rows[0].anchorTxId, "newer");
+  assert.equal(rows[0].verification, "simulated");
+  assert.equal(rows[0].anchorTxId, undefined);
 });
 
 await rm(outdir, { recursive: true, force: true });

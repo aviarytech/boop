@@ -128,3 +128,11 @@ test('a signed result without an identifier claims nothing', () => {
   const { getByLabelText } = render(React.createElement(ListVerificationBadge, { signature: { status: 'signed', checkpoint: '1-z' } }));
   getByLabelText('No ID · not anchored');
 });
+
+test('checklist header can defer all anchor claims to provenance', () => {
+  const { container, getByLabelText } = render(React.createElement(ListVerificationBadge, {
+    did: 'did:vh:checklist', anchorStatus: null, anchorTxId: 'historical-tx',
+  }));
+  fireEvent.mouseEnter(getByLabelText('Unverified ID').parentElement);
+  assert.doesNotMatch(container.textContent, /anchored|historical-tx/i);
+});

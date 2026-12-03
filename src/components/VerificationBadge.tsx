@@ -15,8 +15,8 @@ import { useState } from "react";
 export type VerificationState = "verified" | "pending" | "none";
 
 export interface VerificationStatus {
-  /** Anchor status: verified (confirmed on chain), pending (submitted), or none */
-  anchorStatus: VerificationState;
+  /** Null omits the anchor claim when evidence is only available in provenance. */
+  anchorStatus: VerificationState | null;
   /** Optional: An identifier associated with this data; presence is not verification */
   did?: string;
   /** Optional: Block height where anchor was confirmed */
@@ -251,21 +251,22 @@ export function VerificationBadge({
   };
 
   // In compact mode with nothing to show, return null
-  if (compact && !hasDid && status.anchorStatus === "none") {
+  if (compact && !hasDid && (!status.anchorStatus || status.anchorStatus === "none")) {
     return null;
   }
 
   const identifierLabel = signed ? "Signed" : checking ? "Checking" : hasDid ? "Unverified ID" : "No ID";
-  const anchorLabel = { verified: "anchored", pending: "anchoring", none: "not anchored" }[status.anchorStatus];
+  const anchorStatus = status.anchorStatus;
+  const anchorLabel = anchorStatus && { verified: "anchored", pending: "anchoring", none: "not anchored" }[anchorStatus];
 
   return (
     <BadgeIndicator
       icon={status.anchorStatus === "verified" ? <AnchorIcon className="w-full h-full" /> : <IdentifierIcon className="w-full h-full" />}
-      label={`${identifierLabel} · ${anchorLabel}`}
-      state={status.anchorStatus === "none" ? (hasDid ? "unverified" : "none") : status.anchorStatus}
+      label={anchorLabel ? `${identifierLabel} · ${anchorLabel}` : identifierLabel}
+      state={anchorStatus && anchorStatus !== "none" ? anchorStatus : hasDid ? "unverified" : "none"}
       compact={compact}
       size={size}
-      tooltip={<div className="space-y-2">{identifierTooltip}{anchorTooltip[status.anchorStatus]}</div>}
+      tooltip={<div className="space-y-2">{identifierTooltip}{anchorStatus && anchorTooltip[anchorStatus]}</div>}
     />
   );
 }
@@ -304,7 +305,7 @@ export function ListVerificationBadge({
   anchorTxId,
   signature,
 }: {
-  anchorStatus?: VerificationState;
+  anchorStatus?: VerificationState | null;
   did?: string;
   anchorBlockHeight?: number;
   anchorTxId?: string;
