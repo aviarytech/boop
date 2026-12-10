@@ -34,10 +34,12 @@ test.describe('Bitcoin anchors in provenance (#319)', () => {
   });
 
   test('a genuine signet anchor links to the signet explorer', async ({ screen, scenario }) => {
-    await openList(scenario, screen, { anchors: [{ txid: REAL_TXID, status: 'inscribed', network: 'signet', ...GENUINE_V3 }] });
+    await openList(scenario, screen, { anchors: [{ txid: REAL_TXID, status: 'inscribed', network: 'signet', blockHeight: 231337, confirmations: 6, ...GENUINE_V3 }] });
     await openProvenance(screen);
 
     await expect(screen.getByText('Inscribed', { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(screen.getByText('Block Height', { exact: true })).toHaveCount(1);
+    await expect(screen.getByText(/6 confirmations\)/)).toHaveCount(1);
     await screen.getByText(ANCHORED_EVENT).scrollIntoView();
     await expect(screen.getByText(ANCHORED_EVENT)).toBeVisible();
     await screen.getByText(/has been anchored to Bitcoin/).scrollIntoView();
@@ -57,6 +59,17 @@ test.describe('Bitcoin anchors in provenance (#319)', () => {
     await expect(screen.getByText(ANCHORED_EVENT)).toHaveCount(0);
     await expect(screen.getByText(/has been anchored to Bitcoin/)).toHaveCount(0);
     await expect(screen.getByRole('link', { name: /View on Mempool/i })).toHaveCount(0);
+  });
+
+  // Loupe, #321 at 2adab09: the row body still showed block height, confirmations and a "Confirmed" date from the row itself.
+  test('an unverified row shows no block height, confirmations or confirmed date', async ({ screen, scenario }) => {
+    await openList(scenario, screen, { anchors: [{ txid: REAL_TXID, status: 'confirmed', network: 'signet', blockHeight: 231337, confirmations: 6 }] });
+    await openProvenance(screen);
+
+    await expect(screen.getByText('Unverified (older format)', { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(screen.getByText('Block Height', { exact: true })).toHaveCount(0);
+    await expect(screen.getByText(/confirmations\)/)).toHaveCount(0);
+    await expect(screen.getByText(/• Confirmed /)).toHaveCount(0);
   });
 
   test('a v3 row whose snapshot does not hash to contentHash is unverified', async ({ screen, scenario }) => {

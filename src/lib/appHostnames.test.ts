@@ -24,7 +24,7 @@ describe("app hostnames", () => {
   });
 
   test("a PR environment never adds a custom or malformed domain", () => {
-    for (const domain of ["boop.ad", "evil.example.com", "up.railway.app", "a.b.up.railway.app", "", undefined]) {
+    for (const domain of ["boop.ad", "evil.example.com", "up.railway.app", "a.b.up.railway.app", "-.up.railway.app", "-boop.up.railway.app", "boop-.up.railway.app", "", undefined]) {
       expect({ domain, preview: railwayPreviewHostname({ RAILWAY_ENVIRONMENT_NAME: "boop-pr-319", RAILWAY_PUBLIC_DOMAIN: domain }) }).toEqual({ domain, preview: null });
     }
     expect(railwayPreviewHostname({ RAILWAY_ENVIRONMENT_NAME: "boop-pr-319", RAILWAY_PUBLIC_DOMAIN: "https://Boop-Boop-PR-319.up.railway.app/" })).toBe("boop-boop-pr-319.up.railway.app");

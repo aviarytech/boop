@@ -20,7 +20,7 @@ export function normalizeBaseDomain(baseDomain: string): string {
 }
 
 const PR_ENVIRONMENT = /(^|-)pr-\d+$/i;
-const RAILWAY_GENERATED_DOMAIN = /^[a-z0-9-]+\.up\.railway\.app$/;
+const RAILWAY_GENERATED_DOMAIN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.up\.railway\.app$/;
 
 /** The generated domain of a Railway pull-request environment, or null. */
 export function railwayPreviewHostname(env: HostnameEnv): string | null {

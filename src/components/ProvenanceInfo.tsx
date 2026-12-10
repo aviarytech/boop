@@ -340,7 +340,8 @@ function BitcoinAnchorRow({ anchor, state }: { anchor: Doc<"bitcoinAnchors">; st
   // Only an anchor that passed the record check links to an explorer. A simulated txid
   // (SIMULATE_BITCOIN_ANCHOR) is not a Bitcoin transaction, and an unverified row is not shown as one.
   // Links go to the anchor's own network (signet anchors go to mempool.space/signet).
-  const explorerUrl = isShownOnBitcoin(state) ? anchorExplorerUrl(anchor) : null;
+  const onBitcoin = isShownOnBitcoin(state);
+  const explorerUrl = onBitcoin ? anchorExplorerUrl(anchor) : null;
   const txidNote =
     state === "simulated" ? " (simulated, not on Bitcoin)"
     : state === "unverified" || state === "unverified-legacy" ? " (not verified)"
@@ -381,7 +382,8 @@ function BitcoinAnchorRow({ anchor, state }: { anchor: Doc<"bitcoinAnchors">; st
         </div>
       )}
 
-      {anchor.blockHeight && (
+      {/* Block height, confirmations and the confirmed date are the row's own claims: shown only once it passes the check. */}
+      {onBitcoin && anchor.blockHeight && (
         <div className="mb-2">
           <div className="text-xs text-[var(--boop-muted)] mb-0.5">
             Block Height
@@ -399,7 +401,7 @@ function BitcoinAnchorRow({ anchor, state }: { anchor: Doc<"bitcoinAnchors">; st
 
       <div className="text-xs text-[var(--boop-muted)]">
         Requested {formatRelativeTime(anchor.createdAt)}
-        {anchor.confirmedAt && (
+        {onBitcoin && anchor.confirmedAt && (
           <span> • Confirmed {formatRelativeTime(anchor.confirmedAt)}</span>
         )}
       </div>

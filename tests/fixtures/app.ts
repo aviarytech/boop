@@ -21,6 +21,7 @@ export interface ScenarioOptions {
     txid: string; status: 'pending' | 'inscribed' | 'confirmed' | 'failed'; network?: 'signet' | 'mainnet' | 'regtest';
     /** Defaults to 64 zeros. A row passes the record check only with a v3 snapshotVersion and a stateSnapshot hashing to this. */
     contentHash?: string; stateSnapshot?: string; snapshotVersion?: number;
+    blockHeight?: number; confirmations?: number;
   }[];
 }
 

@@ -6,7 +6,7 @@
  * The panel says "Inscribed", "Confirmed" or "Anchored to Bitcoin" only for a row that passes the
  * same record check verification uses (`checkAnchorRecord`).
  */
-import { checkAnchorRecord, isSimulatedTxid, type AnchorRecordCheck } from "../../convex/lib/anchorSnapshot";
+import { checkAnchorRecord, isSimulatedTxid, SNAPSHOT_VERSION, type AnchorRecordCheck } from "../../convex/lib/anchorSnapshot";
 
 export type AnchorRow = {
   status: "pending" | "inscribed" | "confirmed" | "failed";
@@ -56,8 +56,23 @@ export function anchorCheckKey(anchor: AnchorRow & { _id: string }): string {
   return JSON.stringify([anchor._id, anchor.status, anchor.txid ?? null, anchor.contentHash, anchor.snapshotVersion ?? null, anchor.stateSnapshot ?? null]);
 }
 
-/** Record checks for a set of anchor rows, keyed by `anchorCheckKey`. */
-export async function checkAnchorRows(anchors: readonly (AnchorRow & { _id: string })[]): Promise<Record<string, AnchorRecordCheck>> {
-  const entries = await Promise.all(anchors.map(async (a) => [anchorCheckKey(a), await checkAnchorRecord(a)] as const));
+/**
+ * Record checks for a set of anchor rows, keyed by `anchorCheckKey`.
+ * A check that cannot run (no `crypto.subtle` on a plain-HTTP origin) counts as failed, so the row
+ * shows as unverified instead of "checking" forever.
+ */
+export async function checkAnchorRows(
+  anchors: readonly (AnchorRow & { _id: string })[],
+  check: (anchor: AnchorRow) => Promise<AnchorRecordCheck> = checkAnchorRecord,
+): Promise<Record<string, AnchorRecordCheck>> {
+  const entries = await Promise.all(anchors.map(async (a) => {
+    let result: AnchorRecordCheck;
+    try {
+      result = await check(a);
+    } catch {
+      result = { recordValid: false, simulated: isSimulatedTxid(a.txid), legacy: a.snapshotVersion !== SNAPSHOT_VERSION, snapshotMatches: false };
+    }
+    return [anchorCheckKey(a), result] as const;
+  }));
   return Object.fromEntries(entries);
 }

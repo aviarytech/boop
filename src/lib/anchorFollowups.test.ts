@@ -73,6 +73,16 @@ describe("1: the panel shows an anchor as on Bitcoin only when its record check 
     }
   });
 
+  test("a check that cannot run (no crypto.subtle on plain HTTP) shows unverified, not 'checking' forever", async () => {
+    const row = await genuineRow();
+    const legacyRow = { ...row, _id: "a2", snapshotVersion: undefined };
+    const throws = async () => { throw new TypeError("crypto.subtle is undefined"); };
+    const checks = await checkAnchorRows([row, legacyRow], throws);
+    expect(anchorDisplayState(row, checks[anchorCheckKey(row)])).toBe("unverified");
+    expect(anchorDisplayState(legacyRow, checks[anchorCheckKey(legacyRow)])).toBe("unverified-legacy");
+    expect(anchorDisplayState({ ...row, txid: simTxid }, checks[anchorCheckKey(row)])).toBe("simulated");
+  });
+
   test("checks are keyed by the fields they depend on, so an edited row is checked again", async () => {
     const row = await genuineRow();
     const checks = await checkAnchorRows([row]);
