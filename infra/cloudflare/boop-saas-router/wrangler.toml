@@ -1,0 +1,26 @@
+# Cloudflare Worker that routes hosted sites and custom domains to Railway.
+# Name, compatibility date, route and observability mirror what Cloudflare reported for
+# boop-saas-router on 2026-12-10. Deploying from here replaces the production Worker:
+# read README.md first.
+name = "boop-saas-router"
+main = "src/index.js"
+compatibility_date = "2026-04-30"
+# No public *.workers.dev address: the Worker should only run on boop.ad.
+workers_dev = false
+
+routes = [
+  { pattern = "*/*", zone_name = "boop.ad" },
+]
+
+# ORIGIN_EDGE_SECRET is a Worker secret, set with
+#   npx wrangler secret put ORIGIN_EDGE_SECRET
+# Never add it under [vars]: vars are plain text and would land in this repo.
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
