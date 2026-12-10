@@ -55,7 +55,8 @@ const sortedUnique = (values: Iterable<string>) => [...new Set(values)].sort(com
  * `noteBodySha256` is the SHA-256 of the list's `noteBodies` text (note lists); the body itself is
  * kept out of the snapshot so its size does not grow with the note.
  * Every field a person can change on the list or an item is hashed, except the view preference
- * `itemViewMode`, bookkeeping (`updatedAt`, `assignmentsVersion`, `templateSource`, `creationKey`) and proofs (`vcProof(s)`).
+ * `itemViewMode`, bookkeeping (`updatedAt`, `noteSummary.updatedAt`, `assignmentsVersion`, `templateSource`,
+ * `creationKey`) and proofs (`vcProof(s)`).
  */
 export function buildCanonicalState(list: ListFields, items: ItemFields[], assignees: AssigneeRow[] = [], noteBodySha256?: string): string {
   const assigneesByItem = new Map<string, string[]>();
@@ -86,7 +87,9 @@ export function buildCanonicalState(list: ListFields, items: ItemFields[], assig
     version: SNAPSHOT_VERSION,
     list: {
       id: list._id.toString(), assetDid: list.assetDid, name: list.name, ownerDid: list.ownerDid, createdAt: list.createdAt,
-      kind: list.kind, categoryId: list.categoryId?.toString(), noteSummary: list.noteSummary,
+      kind: list.kind, categoryId: list.categoryId?.toString(),
+      // Not `noteSummary.updatedAt`: every save bumps it, even one that leaves the text as it was.
+      noteSummary: list.noteSummary ? { excerpt: list.noteSummary.excerpt, wordCount: list.noteSummary.wordCount } : undefined,
       customAisles: list.customAisles, itemCategories: list.itemCategories,
       noteBodySha256,
     },
@@ -152,30 +155,42 @@ export function snapshotVersion(stateSnapshot: string | undefined | null): numbe
 
 type AnchorFields = { status: string; txid?: string | null; contentHash: string; stateSnapshot?: string | null; snapshotVersion?: number | null };
 
-export type AnchorVerdict = { valid: boolean; simulated: boolean; legacy: boolean; snapshotMatches: boolean; stateChanged: boolean };
+/** What can be said about an anchor row on its own, without the list's current state. */
+export type AnchorRecordCheck = { recordValid: boolean; simulated: boolean; legacy: boolean; snapshotMatches: boolean };
+
+export type AnchorVerdict = AnchorRecordCheck & { valid: boolean; stateChanged: boolean };
 
 /**
- * How verification reports an anchor against the list's current hash.
- *   - `simulated`: the txid came from SIMULATE_BITCOIN_ANCHOR. Such an anchor is never `valid`.
+ * Whether an anchor row is a genuine, server-written, on-chain record.
+ *   - `simulated`: the txid came from SIMULATE_BITCOIN_ANCHOR. Such an anchor is never `recordValid`.
  *   - `legacy`: the row's `snapshotVersion` is not the current one. Only `createAnchorRecordInternal`
  *     writes that column, and it did not exist while anchors could be written from outside the server
  *     (2026-02-07 to 2026-10-08), so a row from then cannot claim it. The version inside the snapshot
- *     text is never trusted. A legacy anchor is never `valid`, and `stateChanged` is true.
- *   - `snapshotMatches`: SHA-256 of the stored snapshot equals `contentHash`. Required for `valid`.
- *   - `valid`: inscribed or confirmed, with a real 64-hex txid, current format, and a matching snapshot.
- * `valid` says the anchor record is internally consistent and written by this server; it does not
- * check the transaction on chain. `stateChanged` says whether the list moved on since.
+ *     text is never trusted. A legacy anchor is never `recordValid`.
+ *   - `snapshotMatches`: SHA-256 of the stored snapshot equals `contentHash`. Required for `recordValid`.
+ *   - `recordValid`: inscribed or confirmed, with a real 64-hex txid, current format, and a matching snapshot.
+ *     It does not check the transaction on chain.
+ * The provenance panel uses this to decide whether it may call an anchor "on Bitcoin".
  */
-export async function anchorVerdict(anchor: AnchorFields, currentHash: string): Promise<AnchorVerdict> {
+export async function checkAnchorRecord(anchor: AnchorFields): Promise<AnchorRecordCheck> {
   const simulated = isSimulatedTxid(anchor.txid);
   const legacy = anchor.snapshotVersion !== SNAPSHOT_VERSION;
   const snapshotMatches = !!anchor.stateSnapshot && (await sha256Hex(anchor.stateSnapshot)) === anchor.contentHash.toLowerCase();
   const onChain = (anchor.status === "inscribed" || anchor.status === "confirmed") && realTxid(anchor.txid) !== null;
-  return {
-    valid: onChain && !simulated && !legacy && snapshotMatches,
-    simulated,
-    legacy,
-    snapshotMatches,
-    stateChanged: legacy || !snapshotMatches || currentHash !== anchor.contentHash,
-  };
+  return { recordValid: onChain && !simulated && !legacy && snapshotMatches, simulated, legacy, snapshotMatches };
+}
+
+/**
+ * How verification reports an anchor against the list's current hash.
+ *   - `recordValid`, `simulated`, `legacy`, `snapshotMatches`: see `checkAnchorRecord`.
+ *   - `stateChanged`: the list no longer matches what was anchored, or the anchor has no trustworthy
+ *     snapshot to compare with (legacy, or its snapshot does not hash to `contentHash`).
+ *   - `valid`: the anchor proves the list as it is now: `recordValid` and not `stateChanged`.
+ *     `valid: true` therefore never comes with `stateChanged: true`. A genuine anchor of an earlier
+ *     state is `recordValid: true, valid: false, stateChanged: true`.
+ */
+export async function anchorVerdict(anchor: AnchorFields, currentHash: string): Promise<AnchorVerdict> {
+  const record = await checkAnchorRecord(anchor);
+  const stateChanged = record.legacy || !record.snapshotMatches || currentHash.toLowerCase() !== anchor.contentHash.toLowerCase();
+  return { ...record, valid: record.recordValid && !stateChanged, stateChanged };
 }

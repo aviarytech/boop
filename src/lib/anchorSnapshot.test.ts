@@ -98,11 +98,11 @@ describe("anchor snapshot (#281)", () => {
       }
     });
 
-    test("a real, current-format anchor is valid; the list changing shows as stateChanged", async () => {
+    test("a real, current-format anchor is valid; after the list changes it is recordValid but not valid", async () => {
       const hash = await sha256Hex(v3);
       const row = { contentHash: hash, stateSnapshot: v3, snapshotVersion: 3 };
-      expect(await anchorVerdict({ ...row, status: "confirmed", txid: realTxid }, hash)).toEqual({ valid: true, simulated: false, legacy: false, snapshotMatches: true, stateChanged: false });
-      expect(await anchorVerdict({ ...row, status: "inscribed", txid: realTxid }, "f".repeat(64))).toMatchObject({ valid: true, stateChanged: true });
+      expect(await anchorVerdict({ ...row, status: "confirmed", txid: realTxid }, hash)).toEqual({ valid: true, recordValid: true, simulated: false, legacy: false, snapshotMatches: true, stateChanged: false });
+      expect(await anchorVerdict({ ...row, status: "inscribed", txid: realTxid }, "f".repeat(64))).toMatchObject({ valid: false, recordValid: true, stateChanged: true });
       // An uppercase txid is the same transaction: lowercased before the check, so not simulated.
       expect(await anchorVerdict({ ...row, status: "confirmed", txid: realTxid.toUpperCase() }, hash)).toMatchObject({ valid: true, simulated: false });
       // Not on chain yet, or no txid: not valid.
@@ -118,7 +118,7 @@ describe("anchor snapshot (#281)", () => {
       expect(snapshotVersion(v2)).toBe(2);
       const oldHash = await sha256Hex(v2);
       const current = await sha256Hex(v3);
-      expect(await anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: oldHash, stateSnapshot: v2 }, current)).toEqual({ valid: false, simulated: false, legacy: true, snapshotMatches: true, stateChanged: true });
+      expect(await anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: oldHash, stateSnapshot: v2 }, current)).toEqual({ valid: false, recordValid: false, simulated: false, legacy: true, snapshotMatches: true, stateChanged: true });
       // Even if a v2 hash happened to equal the current hash, it is still legacy.
       expect(await anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: current, stateSnapshot: v2 }, current)).toMatchObject({ valid: false, legacy: true, stateChanged: true });
       // Legacy is decided by the server-written column, never by the version inside the snapshot text.

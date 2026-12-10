@@ -1,9 +1,13 @@
-// PR #319 review: the provenance panel never calls a simulated anchor "on Bitcoin",
-// and a signet transaction links to mempool.space's signet explorer.
+// PR #319 review: the provenance panel never calls a simulated or unverified anchor "on Bitcoin",
+// and a genuine signet transaction links to mempool.space's signet explorer.
+import { createHash } from 'node:crypto';
 import { expect } from 'e2e';
 import { test, openList } from './fixtures/app';
 
 const REAL_TXID = 'ab'.repeat(32);
+// A row as createAnchorRecordInternal writes it: the v3 column, and a snapshot that hashes to contentHash.
+const V3_SNAPSHOT = '{"items":[],"list":{"id":"lists:mocklist0"},"version":3}';
+const GENUINE_V3 = { contentHash: createHash('sha256').update(V3_SNAPSHOT).digest('hex'), stateSnapshot: V3_SNAPSHOT, snapshotVersion: 3 };
 // Timeline events carry a "by …" child, so their text only starts with the label.
 const SIMULATED_EVENT = /^Simulated anchor \(not on Bitcoin\)/;
 const ANCHORED_EVENT = /^Anchored to Bitcoin/;
@@ -29,8 +33,8 @@ test.describe('Bitcoin anchors in provenance (#319)', () => {
     await expect(screen.getByText(/has been anchored to Bitcoin/)).toHaveCount(0);
   });
 
-  test('a real signet anchor links to the signet explorer', async ({ screen, scenario }) => {
-    await openList(scenario, screen, { anchors: [{ txid: REAL_TXID, status: 'inscribed', network: 'signet' }] });
+  test('a genuine signet anchor links to the signet explorer', async ({ screen, scenario }) => {
+    await openList(scenario, screen, { anchors: [{ txid: REAL_TXID, status: 'inscribed', network: 'signet', ...GENUINE_V3 }] });
     await openProvenance(screen);
 
     await expect(screen.getByText('Inscribed', { exact: true })).toBeVisible({ timeout: 5000 });
@@ -39,5 +43,29 @@ test.describe('Bitcoin anchors in provenance (#319)', () => {
     await screen.getByText(/has been anchored to Bitcoin/).scrollIntoView();
     await expect(screen.getByText(/has been anchored to Bitcoin/)).toBeVisible();
     await expect(screen.getByRole('link', { name: /View on Mempool/i })).toHaveAttribute('href', `https://mempool.space/signet/tx/${REAL_TXID}`);
+  });
+
+  // Loupe, #319 at 573d009: a row with a real-looking txid but no v3 column or snapshot was shown as on Bitcoin.
+  test('an anchor verification rejects is never shown as on Bitcoin', async ({ screen, scenario }) => {
+    await openList(scenario, screen, { anchors: [{ txid: REAL_TXID, status: 'inscribed', network: 'signet' }] });
+    await openProvenance(screen);
+
+    await expect(screen.getByText('Unverified (older format)', { exact: true })).toBeVisible({ timeout: 5000 });
+    await screen.getByText(/^Anchor recorded, not verified/).scrollIntoView();
+    await expect(screen.getByText(/^Anchor recorded, not verified/)).toBeVisible();
+    await expect(screen.getByText('Inscribed', { exact: true })).toHaveCount(0);
+    await expect(screen.getByText(ANCHORED_EVENT)).toHaveCount(0);
+    await expect(screen.getByText(/has been anchored to Bitcoin/)).toHaveCount(0);
+    await expect(screen.getByRole('link', { name: /View on Mempool/i })).toHaveCount(0);
+  });
+
+  test('a v3 row whose snapshot does not hash to contentHash is unverified', async ({ screen, scenario }) => {
+    await openList(scenario, screen, { anchors: [{ txid: REAL_TXID, status: 'confirmed', network: 'signet', ...GENUINE_V3, stateSnapshot: '{"version":3}' }] });
+    await openProvenance(screen);
+
+    await expect(screen.getByText('Unverified', { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(screen.getByText('Confirmed', { exact: true })).toHaveCount(0);
+    await expect(screen.getByText(/^Bitcoin anchor confirmed/)).toHaveCount(0);
+    await expect(screen.getByRole('link', { name: /View on Mempool/i })).toHaveCount(0);
   });
 });
