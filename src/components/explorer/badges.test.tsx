@@ -52,3 +52,11 @@ test("RowVerificationBadge renders for 'verified', 'anchored', 'pending'", () =>
     cleanup();
   }
 });
+
+// #319/#321 follow-up: a list whose anchor fails the record check shows "Unverified", with no Bitcoin or anchor wording.
+test("RowVerificationBadge renders 'Unverified' for an anchor the record check rejects", () => {
+  const { container, cleanup } = renderInto(<RowVerificationBadge verification="unverified" />);
+  expect(container.textContent).toBe("Unverified");
+  expect(container.textContent).not.toMatch(/Bitcoin|Anchored/);
+  cleanup();
+});

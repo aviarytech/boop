@@ -8,6 +8,7 @@ import { getPublicKeyAsync, signAsync } from '@noble/ed25519';
 import {
   actionRecordSigningInput, buildActionRecord, canonicalize, ed25519Multikey, encodeSignature,
 } from '../../shared/actionRecord.ts';
+import { deriveExplorerRows } from '../../src/lib/explorer.ts';
 
 const TS_ZERO = 'AAAAAAAAAAA=';
 
@@ -65,6 +66,13 @@ async function recordAction(account, change, attested) {
   account.actionRecords.unshift(record);
 }
 
+function mockAnchors(account, listId) {
+  return listId === 'lists:mocklist0' ? (account.options.anchors ?? []).map((a, i) => ({
+    _id: `bitcoinAnchors:mock${i}`, _creationTime: 10 + i, listId, contentHash: '0'.repeat(64),
+    requestedByDid: user.did, createdAt: 10 + i, inscribedAt: 20 + i, ...(a.status === 'confirmed' ? { confirmedAt: 30 + i } : {}), ...a,
+  })) : [];
+}
+
 async function seed(options) {
   const key = randomUUID();
   const token = `e2e.${Buffer.from(JSON.stringify({ sub: key, exp: Math.floor(Date.now() / 1000) + 86400 })).toString('base64url')}.fixture`;
@@ -85,6 +93,10 @@ async function seed(options) {
     after: { name: list.name, kind: 'list' } }, listAttested(list));
   for (const item of items) await recordAction(account, { action: 'item.created', subject: { listId: item.listId },
     after: { name: item.name } }, itemAttested(account, item));
+  account.explorerRows = await deriveExplorerRows({
+    lists, sites: [], hostnamesBySite: new Map(), publicationsByList: new Map(), activitiesByList: new Map(), assigneesByList: new Map(),
+    anchorsByList: new Map(lists.map(l => [l._id, mockAnchors(account, l._id)])),
+  });
   accounts.set(token, account);
   return account;
 }
@@ -143,11 +155,9 @@ function query(account, path, args) {
     case 'originalsHost:getAccepted': return null;
     case 'actionRecords:getListActionRecords': return account.actionRecords.filter(r => r.listId === args.listId && !r.itemId);
     case 'actionRecords:getItemActionRecords': return account.actionRecords.filter(r => r.itemId === args.itemId);
-    case 'bitcoinAnchors:getListAnchors':
-      return args.listId === 'lists:mocklist0' ? (account.options.anchors ?? []).map((a, i) => ({
-        _id: `bitcoinAnchors:mock${i}`, _creationTime: 10 + i, listId: args.listId, contentHash: '0'.repeat(64),
-        requestedByDid: user.did, createdAt: 10 + i, inscribedAt: 20 + i, ...(a.status === 'confirmed' ? { confirmedAt: 30 + i } : {}), ...a,
-      })) : [];
+    case 'bitcoinAnchors:getListAnchors': return mockAnchors(account, args.listId);
+    // Derived once at seed time by the app's own deriveExplorerRows, so anchors get the real record check.
+    case 'originals:listOwnedOriginals': return account.explorerRows;
     case 'listGrants:getSharedWithMe':
     case 'listGrants:getListGrants':
     case 'invitations:getListInvitations':
@@ -344,6 +354,8 @@ const backend = Bun.serve({
         storage['boop:onboarding_demo_created'] = 'done';
       }
       if (account.options.inviteNudgeDone !== false) storage['boop:onboarding_invite_nudge_done'] = 'done';
+      // Read by the test-only script below: stands in for a plain-HTTP origin, where crypto.subtle is absent.
+      storage['e2e:insecure-context'] = account.options.insecureContext ? '1' : '0';
       const literal = value => JSON.stringify(value).replaceAll('<', '\\u003c');
       return new Response(`<script>for (const [k,v] of Object.entries(${literal(storage)})) localStorage.setItem(k,v); location.replace(${literal(path)});</script>`, {
         headers: { 'content-type': 'text/html' },
@@ -455,7 +467,13 @@ Object.assign(process.env, {
 });
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 if (!Number.isInteger(port) || port <= 0) throw new Error('Expected --port from the E2E runner');
-const vite = await createServer({ server: { host: '127.0.0.1', port, strictPort: true,
+// Test-only: a page seeded with insecureContext loses crypto.subtle before the app loads, as on plain HTTP.
+const insecureContext = {
+  name: 'e2e-insecure-context',
+  transformIndexHtml: () => [{ tag: 'script', injectTo: 'head-prepend',
+    children: "if (localStorage.getItem('e2e:insecure-context') === '1') Object.defineProperty(globalThis.crypto, 'subtle', { value: undefined, configurable: true });" }],
+};
+const vite = await createServer({ plugins: [insecureContext], server: { host: '127.0.0.1', port, strictPort: true,
   proxy: { '/__e2e': backendUrl } } });
 await vite.listen();
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => {

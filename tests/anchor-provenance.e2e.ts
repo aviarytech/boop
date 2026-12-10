@@ -82,3 +82,46 @@ test.describe('Bitcoin anchors in provenance (#319)', () => {
     await expect(screen.getByRole('link', { name: /View on Mempool/i })).toHaveCount(0);
   });
 });
+
+// Loupe, #319/#321 follow-up: the explorer list called any "confirmed" row anchored to Bitcoin.
+test.describe('Bitcoin anchors in the explorer list', () => {
+  const listRow = (screen: Parameters<typeof openList>[1], label: RegExp) => screen.getByRole('link', { name: label });
+
+  test('a confirmed anchor verification rejects shows Unverified, not Anchored', async ({ screen, scenario }) => {
+    await scenario.open('/e', { lists: 1, anchors: [{ txid: REAL_TXID, status: 'confirmed', network: 'signet', blockHeight: 231337 }] });
+
+    await expect(listRow(screen, /^Test List 1.*Unverified/)).toBeVisible({ timeout: 10000 });
+    await expect(listRow(screen, /^Test List 1.*Anchored/)).toHaveCount(0);
+    await expect(screen.getByText(/Bitcoin/)).toHaveCount(0);
+    await expect(screen.getByRole('link', { name: /Mempool/i })).toHaveCount(0);
+  });
+
+  test('a genuine confirmed anchor shows Anchored', async ({ screen, scenario }) => {
+    await scenario.open('/e', { lists: 1, anchors: [{ txid: REAL_TXID, status: 'confirmed', network: 'signet', ...GENUINE_V3 }] });
+
+    await expect(listRow(screen, /^Test List 1.*Anchored/)).toBeVisible({ timeout: 10000 });
+    await expect(listRow(screen, /^Test List 1.*Unverified/)).toHaveCount(0);
+  });
+});
+
+// Loupe's optional wording on #321: on plain HTTP the hash can't be checked, which is not the same as failing.
+test.describe('Bitcoin anchors on a plain-HTTP connection', () => {
+  test("a genuine anchor says it couldn't be checked, not Unverified, with no explorer link", async ({ screen, scenario }) => {
+    await openList(scenario, screen, { insecureContext: true, anchors: [{ txid: REAL_TXID, status: 'confirmed', network: 'signet', ...GENUINE_V3 }] });
+    await openProvenance(screen);
+
+    await expect(screen.getByText("Couldn't check on this connection", { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(screen.getByText('Unverified', { exact: true })).toHaveCount(0);
+    await expect(screen.getByText('Confirmed', { exact: true })).toHaveCount(0);
+    await expect(screen.getByText(ANCHORED_EVENT)).toHaveCount(0);
+    await expect(screen.getByRole('link', { name: /View on Mempool/i })).toHaveCount(0);
+  });
+
+  test('an anchor that fails a check needing no hash is still unverified', async ({ screen, scenario }) => {
+    await openList(scenario, screen, { insecureContext: true, anchors: [{ txid: REAL_TXID, status: 'confirmed', network: 'signet' }] });
+    await openProvenance(screen);
+
+    await expect(screen.getByText('Unverified (older format)', { exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(screen.getByText("Couldn't check on this connection", { exact: true })).toHaveCount(0);
+  });
+});

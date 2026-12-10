@@ -4,10 +4,12 @@
  * NOTE: This module must remain Node-safe — no DOM globals (window, localStorage).
  * DOM-coupled helpers live in src/lib/explorerColumns.ts.
  */
+import { anchorCheckKey, anchorDisplayState, checkAnchorRows, type AnchorDisplayState } from "./anchorDisplay";
 
 export type ExplorerSource = "list" | "site";
 export type ExplorerLayer = "did:vh" | "did:webvh" | "did:btco";
-export type ExplorerVerification = "verified" | "anchored" | "pending" | "none";
+/** "unverified": the list's anchor claims to be on Bitcoin but fails the record check. */
+export type ExplorerVerification = "verified" | "anchored" | "pending" | "unverified" | "none";
 
 export interface ExplorerRow {
   id: string;
@@ -74,7 +76,11 @@ interface RawPublication {
 }
 
 interface RawAnchor {
+  _id: string;
   status: "pending" | "inscribed" | "confirmed" | "failed";
+  contentHash: string;
+  stateSnapshot?: string;
+  snapshotVersion?: number;
   confirmedAt?: number;
   inscribedAt?: number;
   _creationTime?: number;
@@ -95,11 +101,18 @@ export interface DeriveInput {
   assigneesByList: Map<string, number>;
 }
 
-export function deriveExplorerRows(input: DeriveInput): ExplorerRow[] {
+/**
+ * Explorer rows for a set of lists and sites. A list's anchors go through the same record check as
+ * the provenance panel (`checkAnchorRows` / `anchorDisplayState`), so a row is "anchored" only for a
+ * confirmed anchor that passes it, and "unverified" when one that claims to be on chain fails it.
+ */
+export async function deriveExplorerRows(input: DeriveInput): Promise<ExplorerRow[]> {
   const rows: ExplorerRow[] = [];
 
   for (const list of input.lists) {
-    rows.push(deriveListRow(list, input));
+    const anchors = input.anchorsByList.get(list._id) ?? [];
+    const checks = await checkAnchorRows(anchors);
+    rows.push(deriveListRow(list, input, anchors.map((a) => ({ a, state: anchorDisplayState(a, checks[anchorCheckKeyFor(a)]) }))));
   }
   for (const site of input.sites) {
     rows.push(deriveSiteRow(site, input));
@@ -109,19 +122,26 @@ export function deriveExplorerRows(input: DeriveInput): ExplorerRow[] {
   return rows;
 }
 
-function deriveListRow(list: RawList, input: DeriveInput): ExplorerRow {
+type CheckedAnchor = { a: RawAnchor; state: AnchorDisplayState };
+
+function deriveListRow(list: RawList, input: DeriveInput, anchors: CheckedAnchor[]): ExplorerRow {
   const pub = input.publicationsByList.get(list._id);
   const isPublished = pub?.status === "active";
 
-  const anchors = input.anchorsByList.get(list._id) ?? [];
   const confirmed = anchors
-    .filter((a) => a.status === "confirmed")
+    .filter(({ state }) => state === "confirmed")
+    .map(({ a }) => a)
     .sort((a, b) => anchorSortKey(b) - anchorSortKey(a))[0];
+  // Claims to be on chain (inscribed or confirmed) but the record check rejects it: simulated, legacy,
+  // a txid that is not a transaction, or a snapshot that does not hash to contentHash.
+  const rejected = anchors.some(({ a, state }) => (a.status === "inscribed" || a.status === "confirmed") && state !== "inscribed" && state !== "confirmed");
 
   let verification: ExplorerVerification = "none";
   if (confirmed) {
     verification = "anchored";
-  } else if (anchors.some((a) => a.status === "pending" || a.status === "inscribed")) {
+  } else if (rejected) {
+    verification = "unverified";
+  } else if (anchors.some(({ state }) => state === "pending" || state === "inscribed")) {
     verification = "pending";
   }
 
@@ -141,6 +161,10 @@ function deriveListRow(list: RawList, input: DeriveInput): ExplorerRow {
     createdAt: list._creationTime,
     updatedAt,
   };
+}
+
+function anchorCheckKeyFor(a: RawAnchor): string {
+  return anchorCheckKey({ ...a, txid: a.txid ?? null });
 }
 
 function anchorSortKey(a: RawAnchor): number {
@@ -225,7 +249,7 @@ export function encodeFiltersToParams(f: ExplorerFilters): URLSearchParams {
 
 const VALID_KINDS = new Set<ExplorerSource>(["list", "site"]);
 const VALID_LAYERS = new Set<ExplorerLayer>(["did:vh", "did:webvh", "did:btco"]);
-const VALID_VERIFY = new Set<ExplorerVerification>(["verified", "anchored", "pending", "none"]);
+const VALID_VERIFY = new Set<ExplorerVerification>(["verified", "anchored", "pending", "unverified", "none"]);
 
 export function decodeFiltersFromParams(p: URLSearchParams): ExplorerFilters {
   const split = (raw: string | null) => (raw ? raw.split(",") : []);

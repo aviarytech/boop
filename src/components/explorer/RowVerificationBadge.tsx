@@ -8,6 +8,8 @@ export function RowVerificationBadge({ verification }: { verification: ExplorerV
     verified: { icon: "checkCircle", label: "Verified", color: "text-[var(--boop-accent)]" },
     anchored: { icon: "link", label: "Anchored", color: "text-[var(--boop-accent-ink)]" },
     pending: { icon: "clock", label: "Pending", color: "text-[var(--boop-dim)]" },
+    // The list's anchor failed the record check: no anchor or Bitcoin wording.
+    unverified: { icon: "x", label: "Unverified", color: "text-[var(--boop-muted)]" },
   } as const;
 
   const { icon, label, color } = config[verification];
