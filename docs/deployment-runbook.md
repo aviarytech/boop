@@ -165,10 +165,10 @@ Setting the Railway secret before the Worker sends it (step 3 before step 2) mak
 1. Generate a new value: `openssl rand -hex 32`. Keep it in your password manager, not in a file, chat or ticket.
 2. In Railway (project Friends → `boop` → production), add `ORIGIN_EDGE_SECRET_PREVIOUS` with the **new** value and seal it straight away, before deploying (an unsealed variable is copied into any PR environment created meanwhile). Leave `ORIGIN_EDGE_SECRET` as it is. Deploy the staged change and wait until the new deploy is live. The server now accepts the current value and the new one.
 3. Change the Worker secret `ORIGIN_EDGE_SECRET` to the **new** value (`npx wrangler secret put ORIGIN_EDGE_SECRET`, or the dashboard). This deploys a new Worker version straight away. Don't do this before step 2's deploy is live.
-4. Run the check above. Every custom domain must still serve its own site.
-5. In Railway, set `ORIGIN_EDGE_SECRET` to the **new** value (still sealed) and remove `ORIGIN_EDGE_SECRET_PREVIOUS`, then deploy both staged changes together. From then on only the new value works.
+4. Run the check above. Every custom domain must still serve its own site. The check passes with either value, so it can't tell whether the Worker really switched: also open Workers & Pages → boop-saas-router → Deployments and confirm that the version created by the secret change is the active one at 100%. If it isn't (gradual deployments, the wrong Worker, a dashboard edit that wasn't saved), step 5 would make every custom domain show the boop app, so fix that first.
+5. In Railway, change `ORIGIN_EDGE_SECRET` to the **new** value with the variable's ⋮ menu → Edit (a sealed variable can't be changed in the Raw Editor; it stays sealed) and remove `ORIGIN_EDGE_SECRET_PREVIOUS`, then deploy both staged changes together. From then on only the new value works.
 
-If the check fails after step 3, leave Railway as it is (it still accepts both values), put the new value into the Worker secret again, and run the check again. Don't do step 5 until the check passes.
+If the check fails after step 3, leave Railway as it is (it still accepts both values), put the new value into the Worker secret again, and run the check again. If it still fails, the Railway side may hold a mistyped value: set `ORIGIN_EDGE_SECRET_PREVIOUS` in Railway to the new value again (sealed), deploy, and run the check again; custom domains show the boop app until it passes. Don't do step 5 until the check passes and step 4's Deployments check is done.
 
 Rotate right away if the value may have leaked (pasted somewhere, copied into a PR environment, shown in a log), and whenever someone with access to it leaves.
 
