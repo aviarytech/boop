@@ -143,6 +143,11 @@ function query(account, path, args) {
     case 'originalsHost:getAccepted': return null;
     case 'actionRecords:getListActionRecords': return account.actionRecords.filter(r => r.listId === args.listId && !r.itemId);
     case 'actionRecords:getItemActionRecords': return account.actionRecords.filter(r => r.itemId === args.itemId);
+    case 'bitcoinAnchors:getListAnchors':
+      return args.listId === 'lists:mocklist0' ? (account.options.anchors ?? []).map((a, i) => ({
+        _id: `bitcoinAnchors:mock${i}`, _creationTime: 10 + i, listId: args.listId, contentHash: '0'.repeat(64),
+        requestedByDid: user.did, createdAt: 10 + i, inscribedAt: 20 + i, ...(a.status === 'confirmed' ? { confirmedAt: 30 + i } : {}), ...a,
+      })) : [];
     case 'listGrants:getSharedWithMe':
     case 'listGrants:getListGrants':
     case 'invitations:getListInvitations':
@@ -151,7 +156,6 @@ function query(account, path, args) {
     case 'categories:getUserCategories':
     case 'templates:getPublicTemplates':
     case 'templates:getUserTemplates':
-    case 'bitcoinAnchors:getListAnchors':
     case 'bitcoinAnchors:getItemAnchors':
     case 'items:getSubItems':
     case 'comments:getItemComments':
