@@ -1,4 +1,4 @@
-import { isSimulatedTxid } from "../../convex/lib/anchorSnapshot";
+import { anchorExplorerUrl, isSimulatedTxid } from "../../convex/lib/anchorSnapshot";
 import { legacyActionEvidence } from "../../shared/legacyActionEvidence";
 import { Icon, type IconName } from "./ui/Icon";
 import {
@@ -262,7 +262,16 @@ function ProvenanceSection({
 /**
  * Bitcoin anchor status badge
  */
-function AnchorStatusBadge({ status }: { status: "pending" | "inscribed" | "confirmed" | "failed" }) {
+function AnchorStatusBadge({ status, simulated = false }: { status: "pending" | "inscribed" | "confirmed" | "failed"; simulated?: boolean }) {
+  // A simulated anchor never reached Bitcoin, whatever its stored status says.
+  if (simulated) {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--boop-panel)] text-[var(--boop-muted)]">
+        <Icon name="x" className="w-3 h-3" />
+        <span>Simulated, not on Bitcoin</span>
+      </span>
+    );
+  }
   const statusConfig = {
     pending: {
       bg: "bg-yellow-100 dark:bg-yellow-900/30",
@@ -306,9 +315,8 @@ function AnchorStatusBadge({ status }: { status: "pending" | "inscribed" | "conf
 function BitcoinAnchorRow({ anchor }: { anchor: Doc<"bitcoinAnchors"> }) {
   // A simulated anchor's txid (SIMULATE_BITCOIN_ANCHOR) is not a Bitcoin transaction: no explorer link, and say so.
   const simulated = isSimulatedTxid(anchor.txid);
-  const explorerUrl = anchor.txid && !simulated
-    ? `https://mempool.space/tx/${anchor.txid}`
-    : null;
+  // Links to the anchor's own network (signet anchors go to mempool.space/signet).
+  const explorerUrl = simulated ? null : anchorExplorerUrl(anchor);
 
   return (
     <div className="py-3">
@@ -316,7 +324,7 @@ function BitcoinAnchorRow({ anchor }: { anchor: Doc<"bitcoinAnchors"> }) {
         <div className="text-xs font-medium text-[var(--boop-muted)]">
           ₿ Bitcoin Anchor
         </div>
-        <AnchorStatusBadge status={anchor.status} />
+        <AnchorStatusBadge status={anchor.status} simulated={simulated} />
       </div>
       
       {anchor.txid && (
@@ -729,15 +737,16 @@ export function ListProvenanceInfo({ list }: ListProvenanceProps) {
 
   // Add anchor events
   anchors?.forEach((anchor) => {
+    const simulated = isSimulatedTxid(anchor.txid);
     if (anchor.inscribedAt) {
       timelineEvents.push({
         type: "anchored",
-        label: "Anchored to Bitcoin",
+        label: simulated ? "Simulated anchor (not on Bitcoin)" : "Anchored to Bitcoin",
         timestamp: anchor.inscribedAt,
         actor: anchor.requestedByDid,
       });
     }
-    if (anchor.confirmedAt && anchor.status === "confirmed") {
+    if (anchor.confirmedAt && anchor.status === "confirmed" && !simulated) {
       timelineEvents.push({
         type: "confirmed",
         label: "Bitcoin anchor confirmed",
@@ -812,7 +821,7 @@ export function ListProvenanceInfo({ list }: ListProvenanceProps) {
             Originals Protocol
           </a>
           , for portable provenance. Verification results apply only to the evidence checked; historical attribution records may be unsigned.
-          {anchors && anchors.length > 0 && (
+          {anchors?.some((a) => !isSimulatedTxid(a.txid) && (a.status === "inscribed" || a.status === "confirmed")) && (
             <span>
               {" "}This list has been anchored to Bitcoin for immutable timestamping.
             </span>
@@ -911,15 +920,16 @@ export function ItemProvenanceInfo({ item }: ItemProvenanceProps) {
 
   // Add anchor events
   anchors?.forEach((anchor) => {
+    const simulated = isSimulatedTxid(anchor.txid);
     if (anchor.inscribedAt) {
       timelineEvents.push({
         type: "anchored",
-        label: "Anchored to Bitcoin",
+        label: simulated ? "Simulated anchor (not on Bitcoin)" : "Anchored to Bitcoin",
         timestamp: anchor.inscribedAt,
         actor: anchor.requestedByDid,
       });
     }
-    if (anchor.confirmedAt && anchor.status === "confirmed") {
+    if (anchor.confirmedAt && anchor.status === "confirmed" && !simulated) {
       timelineEvents.push({
         type: "confirmed",
         label: "Bitcoin anchor confirmed",
@@ -1022,7 +1032,7 @@ export function ItemProvenanceInfo({ item }: ItemProvenanceProps) {
               {" "}Historical action records may be unsigned. Attribution alone does not prove personal authorship.
             </span>
           )}
-          {anchors && anchors.length > 0 && (
+          {anchors?.some((a) => !isSimulatedTxid(a.txid) && (a.status === "inscribed" || a.status === "confirmed")) && (
             <span>
               {" "}This item has been anchored to Bitcoin for immutable timestamping.
             </span>

@@ -16,6 +16,8 @@ export interface ScenarioOptions {
   inviteNudgeDone?: boolean;
   /** Status every recorded action settles to (default unsigned, as in production). */
   actionRecordStatus?: 'pending' | 'signed' | 'failed' | 'unsigned';
+  /** Bitcoin anchors on the first list. */
+  anchors?: { txid: string; status: 'pending' | 'inscribed' | 'confirmed' | 'failed'; network?: 'signet' | 'mainnet' | 'regtest' }[];
 }
 
 interface FixtureState {
