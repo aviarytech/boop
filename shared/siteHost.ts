@@ -2,21 +2,21 @@
  * Which hostname a request to `server.ts` is for.
  *
  * Cloudflare for SaaS proxies customer-domain traffic to the boop.ad Railway origin. Railway routes
- * by Host header, so a Cloudflare Origin Rule rewrites Host -> boop.ad and a Transform Rule keeps
- * the customer's hostname in `X-Original-Host`. Any client can send that header too, and trusting
- * it lets them choose which site a response is for (host-header poisoning, and cache poisoning as
- * soon as anything caches these responses).
+ * by Host header, so the Cloudflare Worker boop-saas-router (infra/cloudflare/boop-saas-router)
+ * rewrites Host -> boop.ad and keeps the customer's hostname in `X-Original-Host`. Any client can
+ * send that header too, and trusting it lets them choose which site a response is for (host-header
+ * poisoning, and cache poisoning as soon as anything caches these responses).
  *
  * - `ORIGIN_EDGE_SECRET` set ("edge-secret" mode): `X-Original-Host` counts only on requests that
- *   also carry `X-Boop-Edge-Secret` equal to it, which only our Cloudflare rule adds. Everything
+ *   also carry `X-Boop-Edge-Secret` equal to it, which only our Cloudflare Worker adds. Everything
  *   else is routed by its Host header.
  * - `ORIGIN_EDGE_SECRET` unset ("legacy" mode): `X-Original-Host` is trusted as before, so merging
- *   this cannot break custom domains before the Cloudflare rule sends the secret. The server logs a
+ *   this cannot break custom domains before the Cloudflare Worker sends the secret. The server logs a
  *   warning at startup. See docs/deployment-runbook.md for the rollout order.
  *
  * `ORIGIN_EDGE_SECRET_PREVIOUS` is also accepted while set, so the secret can be rotated without
  * a gap. With a secret set, an `X-Original-Host` that arrives without a valid secret is ignored and
- * logged at most once a minute, so a Cloudflare rule that misses some hostnames shows up in logs.
+ * logged at most once a minute, so a hostname the Worker does not cover shows up in logs.
  *
  * In both modes a hostname that is not a plain DNS name, or has a port that is not a number, is
  * rejected (the caller answers 400).
@@ -85,7 +85,7 @@ export function createSiteHostResolver(env: SiteHostEnv, options: SiteHostOption
   if (!secretDigest) {
     warnings.push(
       "ORIGIN_EDGE_SECRET is not set: X-Original-Host is trusted from any client. " +
-        "Set it once the Cloudflare rule sends X-Boop-Edge-Secret (docs/deployment-runbook.md)."
+        "Set it once the Cloudflare Worker sends X-Boop-Edge-Secret (docs/deployment-runbook.md)."
     );
   } else if (secret.length < MIN_EDGE_SECRET_LENGTH) {
     warnings.push(`ORIGIN_EDGE_SECRET is shorter than ${MIN_EDGE_SECRET_LENGTH} characters; use a long random value.`);
@@ -116,7 +116,7 @@ export function createSiteHostResolver(env: SiteHostEnv, options: SiteHostOption
     const secretState = headers.get(EDGE_SECRET_HEADER) ? "a wrong" : "no";
     warn(
       `X-Original-Host ignored on ${ignoredSinceLog} request(s) since the last warning; latest had Host ${host} and ${secretState} X-Boop-Edge-Secret. ` +
-        "If custom domains show the boop app, the Cloudflare rule is not sending the secret for them."
+        "If custom domains show the boop app, the Cloudflare Worker is not sending the secret for them."
     );
     lastIgnoredLog = at;
     ignoredSinceLog = 0;

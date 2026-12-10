@@ -155,7 +155,7 @@ describe("ORIGIN_EDGE_SECRET unset (transition: today's behaviour)", () => {
       expect(resolver.mode).toBe("legacy");
       expect(resolver.warnings).toHaveLength(1);
       expect(resolver.warnings[0]).toContain("ORIGIN_EDGE_SECRET is not set");
-      // Custom domains keep working before the Cloudflare rule sends the secret.
+      // Custom domains keep working before the Cloudflare Worker sends the secret.
       expect(resolver.hostnameFor(headers({ host: "boop.ad", "x-original-host": "Shop.Example.com:443" }))).toBe("shop.example.com");
       expect(resolver.hostnameFor(headers({ host: "alice.boop.ad" }))).toBe("alice.boop.ad");
       // Markup is still rejected.
