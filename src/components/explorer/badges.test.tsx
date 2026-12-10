@@ -60,3 +60,12 @@ test("RowVerificationBadge renders 'Unverified' for an anchor the record check r
   expect(container.textContent).not.toMatch(/Bitcoin|Anchored/);
   cleanup();
 });
+
+// Loupe on #323, finding 3: the Unverified badge says why and where to look.
+test("RowVerificationBadge 'Unverified' has a title pointing to Provenance", () => {
+  const { container, cleanup } = renderInto(<RowVerificationBadge verification="unverified" />);
+  const title = container.querySelector("[title]")?.getAttribute("title") ?? "";
+  expect(title).toMatch(/Provenance/);
+  expect(title).not.toMatch(/Bitcoin|Anchored/);
+  cleanup();
+});

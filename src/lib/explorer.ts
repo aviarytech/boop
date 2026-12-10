@@ -132,17 +132,21 @@ function deriveListRow(list: RawList, input: DeriveInput, anchors: CheckedAnchor
     .filter(({ state }) => state === "confirmed")
     .map(({ a }) => a)
     .sort((a, b) => anchorSortKey(b) - anchorSortKey(a))[0];
-  // Claims to be on chain (inscribed or confirmed) but the record check rejects it: simulated, legacy,
-  // a txid that is not a transaction, or a snapshot that does not hash to contentHash.
-  const rejected = anchors.some(({ a, state }) => (a.status === "inscribed" || a.status === "confirmed") && state !== "inscribed" && state !== "confirmed");
+  // Otherwise the newest real anchor decides. Simulated anchors never claimed Bitcoin and failed ones
+  // never will, so neither counts. A row that claims to be on chain (inscribed or confirmed) but fails
+  // the record check (legacy, a txid that is not a transaction, a snapshot that does not hash to
+  // contentHash) makes the list "unverified"; a pending or genuine inscribed one makes it "pending".
+  const newest = anchors
+    .filter(({ state }) => state !== "simulated" && state !== "failed")
+    .sort((x, y) => anchorAge(y.a) - anchorAge(x.a))[0];
 
   let verification: ExplorerVerification = "none";
   if (confirmed) {
     verification = "anchored";
-  } else if (rejected) {
-    verification = "unverified";
-  } else if (anchors.some(({ state }) => state === "pending" || state === "inscribed")) {
+  } else if (newest?.state === "pending" || newest?.state === "inscribed") {
     verification = "pending";
+  } else if (newest && (newest.a.status === "inscribed" || newest.a.status === "confirmed")) {
+    verification = "unverified";
   }
 
   const activity = input.activitiesByList.get(list._id);
@@ -165,6 +169,11 @@ function deriveListRow(list: RawList, input: DeriveInput, anchors: CheckedAnchor
 
 function anchorCheckKeyFor(a: RawAnchor): string {
   return anchorCheckKey({ ...a, txid: a.txid ?? null });
+}
+
+/** When the anchor row was written. `_creationTime` is set by Convex, so it is preferred over the timestamps the row carries. */
+function anchorAge(a: RawAnchor): number {
+  return a._creationTime ?? anchorSortKey(a);
 }
 
 function anchorSortKey(a: RawAnchor): number {

@@ -226,7 +226,7 @@ test("confirmed anchor the record check rejects → 'unverified', no txid", asyn
     hostnamesBySite: new Map(),
     publicationsByList: new Map(),
     anchorsByList: new Map([
-      ["L", [{ _id: "a1", status: "confirmed", confirmedAt: 100, txid: "tx1", contentHash: "0".repeat(64) }]],
+      ["L", [{ _id: "a1", status: "confirmed", confirmedAt: 100, txid: "ab".repeat(32), contentHash: "0".repeat(64) }]],
     ]),
     activitiesByList: new Map(),
     assigneesByList: new Map(),

@@ -56,8 +56,6 @@ describe("1: the explorer row uses the panel's record check", () => {
       { ...base, snapshotVersion: 2 },
       { ...base, stateSnapshot: '{"version":3}' },
       { ...base, contentHash: "0".repeat(64) },
-      { ...base, txid: simTxid },
-      { ...base, txid: "not-a-txid" },
     ];
     for (const anchor of rejected) {
       const row = await listRow([anchor]);
@@ -77,6 +75,38 @@ describe("1: the explorer row uses the panel's record check", () => {
     const good = await genuine("inscribed");
     expect((await listRow([good])).verification).toBe("pending");
     expect((await listRow([{ ...good, snapshotVersion: undefined }])).verification).toBe("unverified");
+  });
+
+  // Loupe on #323, finding 1: a simulated anchor never claimed Bitcoin, so it is not "Unverified" (tampered).
+  // Like the panel (isSimulatedTxid), any txid that is not 64 hex counts as simulated.
+  test("a simulated inscribed or confirmed anchor leaves the row unmarked, with no txid", async () => {
+    const base = await genuine("confirmed");
+    for (const [status, txid] of [["inscribed", simTxid], ["confirmed", simTxid], ["confirmed", "not-a-txid"]] as const) {
+      const row = await listRow([{ ...base, status, txid }]);
+      expect(row.verification).toBe("none");
+      expect(row.anchorTxId).toBeUndefined();
+    }
+  });
+
+  // Loupe on #323, finding 2: the newest real anchor decides between Pending and Unverified.
+  test("an older legacy confirmed anchor does not outrank a newer genuine inscribed one", async () => {
+    const legacy = { _id: "a0", status: "confirmed", txid: otherTxid, contentHash: "0".repeat(64), confirmedAt: 10, _creationTime: 5 };
+    const fresh = { ...(await genuine("inscribed")), _creationTime: 20 };
+    expect((await listRow([legacy, fresh])).verification).toBe("pending");
+  });
+
+  test("a newer rejected anchor is not hidden behind an older pending one", async () => {
+    const pending = { _id: "a0", status: "pending", contentHash: "0".repeat(64), _creationTime: 5 };
+    const forged = { ...(await genuine("confirmed")), snapshotVersion: undefined, _creationTime: 20 };
+    const row = await listRow([pending, forged]);
+    expect(row.verification).toBe("unverified");
+    expect(row.anchorTxId).toBeUndefined();
+  });
+
+  test("a simulated anchor newer than a rejected one does not clear the Unverified mark", async () => {
+    const forged = { ...(await genuine("confirmed")), snapshotVersion: undefined, _creationTime: 5 };
+    const sim = { ...(await genuine("inscribed", "a2", simTxid)), _creationTime: 20 };
+    expect((await listRow([forged, sim])).verification).toBe("unverified");
   });
 
   test("a pending anchor is Pending, a failed one leaves the row unmarked", async () => {
