@@ -3,6 +3,7 @@ import { join, normalize } from "node:path";
 import { anonDistinctId, captureEvent } from "./convex/lib/analytics";
 import { serveDidPath } from "./didProxy";
 import { configuredAppHostnames } from "./shared/appHostnames";
+import { createSiteHostResolver, missingSiteHtml } from "./shared/siteHost";
 
 const port = Number(process.env.PORT || 3000);
 const distDir = join(process.cwd(), "dist");
@@ -10,17 +11,8 @@ const siteCacheControl = "public, max-age=300, s-maxage=86400";
 
 const appHostnames = configuredAppHostnames(process.env);
 
-function hostnameFromRequest(request: Request): string {
-  // Cloudflare for SaaS proxies customer-domain traffic to the boop.ad
-  // Railway origin. Railway routes by Host header, so a Cloudflare Origin
-  // Rule rewrites Host -> boop.ad and a Transform Rule preserves the
-  // original customer hostname in X-Original-Host. Prefer that header so
-  // we know which hosted site to serve.
-  const original = request.headers.get("x-original-host");
-  if (original) return original.split(":")[0].toLowerCase();
-  const host = request.headers.get("host") || "";
-  return host.split(":")[0].toLowerCase();
-}
+const siteHost = createSiteHostResolver(process.env);
+for (const warning of siteHost.warnings) console.warn(`[server] ${warning}`);
 
 function isAppHostname(hostname: string): boolean {
   return appHostnames.has(hostname);
@@ -126,13 +118,10 @@ async function resolveSiteAssetUrl(
 }
 
 function missingSitePage(hostname: string): Response {
-  return new Response(
-    `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found on boop</title><style>body{font-family:ui-sans-serif,system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#fafaf7;color:#292524}.wrap{max-width:34rem;padding:2rem}h1{font-size:clamp(2rem,8vw,4rem);line-height:1;margin:0 0 1rem}p{font-size:1.05rem;color:#57534e;line-height:1.6}</style></head><body><main class="wrap"><h1>Nothing here yet.</h1><p><strong>${hostname}</strong> does not exist on boop, or it is still waking up. Check the link and try again.</p></main></body></html>`,
-    {
-      status: 404,
-      headers: { "Content-Type": "text/html; charset=utf-8" },
-    }
-  );
+  return new Response(missingSiteHtml(hostname), {
+    status: 404,
+    headers: { "Content-Type": "text/html; charset=utf-8" },
+  });
 }
 
 async function serveHostedSiteAsset(
@@ -251,16 +240,23 @@ async function serveHostedSite(request: Request, hostname: string): Promise<Resp
   return missingSitePage(hostname);
 }
 
-Bun.serve({
+const server = Bun.serve({
   port,
   async fetch(request) {
     try {
-      const hostname = hostnameFromRequest(request);
+      const hostname = siteHost.hostnameFor(request.headers);
+      if (!hostname) {
+        return new Response("Bad Host header.", {
+          status: 400,
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+        });
+      }
       if (isAppHostname(hostname)) {
         const did = await serveDidPath(request, process.env.CONVEX_HTTP_URL || process.env.VITE_CONVEX_HTTP_URL);
         return did ?? serveApp(request);
       }
-      return serveHostedSite(request, hostname);
+      // Awaited so a failure lands in the catch below, not in Bun's default error page.
+      return await serveHostedSite(request, hostname);
     } catch (error) {
       console.error("[server] request failed", error);
       return new Response("boop tripped while serving this. Try again in a moment.", {
@@ -271,4 +267,4 @@ Bun.serve({
   },
 });
 
-console.log(`boop server listening on :${port}`);
+console.log(`boop server listening on :${server.port}`);
