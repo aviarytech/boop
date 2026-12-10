@@ -127,6 +127,29 @@ These are read by `server.ts`, which replaces static `serve dist -s` when Sites 
 |---|---|---|
 | `APP_HOSTNAMES` | ✅ | Comma-separated app hostnames that should serve the React app, e.g. `boop.ad,www.boop.ad`. Other hostnames are treated as hosted sites. A Railway PR environment (`…pr-<n>`) also serves the app on its own `*.up.railway.app` domain, from `RAILWAY_PUBLIC_DOMAIN`. |
 | `CONVEX_HTTP_URL` | ✅ | Convex HTTP actions URL used to resolve hosted-site hostnames. Can match `VITE_CONVEX_HTTP_URL`. |
+| `ORIGIN_EDGE_SECRET` | ✅ for custom domains | Long random value (`openssl rand -hex 32`), shared only with the Cloudflare Transform Rule below. When set, `server.ts` trusts `X-Original-Host` only on requests that also carry `X-Boop-Edge-Secret` equal to it; every other request is routed by its Host header. When unset, `X-Original-Host` is trusted from any client (the old behaviour) and the server logs a warning at startup. Railway PR environments copy it from production, which is fine: previews are routed by Host. |
+
+#### Trusting `X-Original-Host` (`ORIGIN_EDGE_SECRET`)
+
+Customer-domain traffic reaches Railway with Host rewritten to `boop.ad`, so `server.ts` learns the customer's hostname from `X-Original-Host`. Any client can send that header, so the server only believes it when the request also carries `X-Boop-Edge-Secret` with the value of `ORIGIN_EDGE_SECRET`, which only our Cloudflare rule adds. Hostnames that are not plain DNS names get a 400.
+
+**Cloudflare Transform Rule** (boop.ad zone → Rules → Transform Rules → Modify Request Header; applies to all incoming requests, including Cloudflare for SaaS custom hostnames). Use **Set**, never Add: Set overwrites whatever the client sent.
+
+| Header | Operation | Value |
+|---|---|---|
+| `X-Original-Host` | Set (dynamic) | `http.host` |
+| `X-Boop-Edge-Secret` | Set (static) | the value of `ORIGIN_EDGE_SECRET` |
+
+**Rollout order.** Each step is safe on its own; doing them out of order breaks custom domains until the next step.
+
+1. Deploy the code. With `ORIGIN_EDGE_SECRET` unset nothing changes for custom domains; the server logs `ORIGIN_EDGE_SECRET is not set` at startup.
+2. Generate the secret and make the Cloudflare rule set both headers above (edit the existing rule that sets `X-Original-Host`, or add one). The server ignores `X-Boop-Edge-Secret` while its own secret is unset, so this changes nothing yet.
+3. Set `ORIGIN_EDGE_SECRET` in Railway (production) to the same value. Railway redeploys; the startup warning is gone.
+4. Check: a custom domain and `<name>.boop.ad` still serve their sites, and `curl -H 'X-Original-Host: <a hosted site>' https://boop.ad/` returns the boop app, not that site.
+
+Setting the Railway secret before the Cloudflare rule sends it (step 3 before step 2) makes custom domains show the boop app until the rule is in. To roll back, remove `ORIGIN_EDGE_SECRET` from Railway first, then the rule.
+
+To rotate: put the new value in the Cloudflare rule and in Railway one right after the other; custom domains show the boop app in between.
 
 ### Cloudflare for SaaS setup
 
