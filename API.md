@@ -365,6 +365,17 @@ Do not supply acting DIDs. Ownership, attribution and legacy-account access are 
 
 See [authentication rollout](docs/authentication-rollout.md) for the required deployed-version confirmation and coordinated client/backend cutover.
 
+### Bitcoin anchor verification
+
+`bitcoinAnchors.verifyAnchorState({ anchorId })` (scope `items:read`) returns:
+
+- `recordValid`: the anchor is a genuine record written by this server: inscribed or confirmed, a real 64-hex txid, the current snapshot format, and a stored snapshot whose SHA-256 is `anchoredHash`. It does not check the transaction on chain.
+- `stateChanged`: the list no longer matches what was anchored, or the anchor has no trustworthy snapshot to compare with.
+- `valid`: the anchor proves the list as it is now, i.e. `recordValid && !stateChanged`. `valid: true` never comes with `stateChanged: true`.
+- `simulated`, `legacy`, `snapshotMatches`, `currentHash`, `anchoredHash`: the details behind those.
+
+**Changed in #321:** `valid` used to stay `true` after the list changed. Callers that want "this anchor record is genuine", whatever the list looks like now, should read `recordValid`.
+
 ### Assignments
 
 Multiple assignees are supported. Existing endpoints retain their shapes:

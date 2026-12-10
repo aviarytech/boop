@@ -16,7 +16,7 @@ import { actorMutation, actorQuery, actorAction } from "./lib/authenticated";
  */
 
 import { v } from "convex/values";
-import { anchorVerdict, buildCanonicalState, noteBodyHash, sha256Hex, SNAPSHOT_VERSION } from "./lib/anchorSnapshot";
+import { anchorVerdict, type AnchorVerdict, buildCanonicalState, noteBodyHash, sha256Hex, SNAPSHOT_VERSION } from "./lib/anchorSnapshot";
 
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -343,7 +343,7 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
   args: {
     anchorId: v.id("bitcoinAnchors"),
   },
-  handler: async (ctx, args): Promise<{ valid: boolean; simulated: boolean; legacy: boolean; snapshotMatches: boolean; currentHash: string; anchoredHash: string; stateChanged: boolean }> => {
+  handler: async (ctx, args): Promise<AnchorVerdict & { currentHash: string; anchoredHash: string }> => {
     // Get the anchor
     const anchor = await ctx.runQuery(internal.bitcoinAnchors.getAnchorInternal, {
       ...ctx.credentials,
@@ -373,8 +373,9 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
     const canonicalState = buildCanonicalState(list, items, assignees, await noteBodyHash(noteBody));
     const currentHash = await sha256Hex(canonicalState);
 
-    // Never valid: a simulated anchor, a row without the server-written v3 snapshotVersion, or a
-    // snapshot whose SHA-256 is not the anchored contentHash.
+    // `valid` means the anchor proves the list as it is now; `recordValid` alone says the anchor is
+    // genuine. Neither is ever true for a simulated anchor, a row without the server-written v3
+    // snapshotVersion, or a snapshot whose SHA-256 is not the anchored contentHash.
     return {
       ...(await anchorVerdict(anchor, currentHash)),
       currentHash,

@@ -125,7 +125,7 @@ These are read by `server.ts`, which replaces static `serve dist -s` when Sites 
 
 | Variable | Required | Description |
 |---|---|---|
-| `APP_HOSTNAMES` | ✅ | Comma-separated app hostnames that should serve the React app, e.g. `boop.ad,www.boop.ad`. Other hostnames are treated as hosted sites. |
+| `APP_HOSTNAMES` | ✅ | Comma-separated app hostnames that should serve the React app, e.g. `boop.ad,www.boop.ad`. Other hostnames are treated as hosted sites. A Railway PR environment (`…pr-<n>`) also serves the app on its own `*.up.railway.app` domain, from `RAILWAY_PUBLIC_DOMAIN`. |
 | `CONVEX_HTTP_URL` | ✅ | Convex HTTP actions URL used to resolve hosted-site hostnames. Can match `VITE_CONVEX_HTTP_URL`. |
 
 ### Cloudflare for SaaS setup

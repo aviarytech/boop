@@ -17,7 +17,12 @@ export interface ScenarioOptions {
   /** Status every recorded action settles to (default unsigned, as in production). */
   actionRecordStatus?: 'pending' | 'signed' | 'failed' | 'unsigned';
   /** Bitcoin anchors on the first list. */
-  anchors?: { txid: string; status: 'pending' | 'inscribed' | 'confirmed' | 'failed'; network?: 'signet' | 'mainnet' | 'regtest' }[];
+  anchors?: {
+    txid: string; status: 'pending' | 'inscribed' | 'confirmed' | 'failed'; network?: 'signet' | 'mainnet' | 'regtest';
+    /** Defaults to 64 zeros. A row passes the record check only with a v3 snapshotVersion and a stateSnapshot hashing to this. */
+    contentHash?: string; stateSnapshot?: string; snapshotVersion?: number;
+    blockHeight?: number; confirmations?: number;
+  }[];
 }
 
 interface FixtureState {
