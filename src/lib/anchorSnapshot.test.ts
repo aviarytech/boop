@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
+  anchorExplorerUrl,
   anchorVerdict,
+  compareCodePoints,
   buildCanonicalState,
   canonicalJson,
   hashCanonicalState,
@@ -87,23 +89,26 @@ describe("anchor snapshot (#281)", () => {
     test("a simulated anchor is never reported valid, in any status", async () => {
       const hash = await sha256Hex(v3);
       for (const status of ["pending", "inscribed", "confirmed", "failed"]) {
-        const verdict = anchorVerdict({ status, txid: simTxid, contentHash: hash, stateSnapshot: v3 }, hash);
+        const verdict = await anchorVerdict({ status, txid: simTxid, contentHash: hash, stateSnapshot: v3, snapshotVersion: 3 }, hash);
         expect(verdict).toMatchObject({ valid: false, simulated: true });
       }
-      // Any txid that is not 64 lowercase hex counts as simulated.
-      for (const txid of ["AB".repeat(32), "ab".repeat(31), `${realTxid}i0`, "regtest:abc:1"]) {
-        expect(anchorVerdict({ status: "confirmed", txid, contentHash: hash, stateSnapshot: v3 }, hash).valid).toBe(false);
+      // Any txid that is not 64 hex digits counts as simulated.
+      for (const txid of ["ab".repeat(31), `${realTxid}i0`, "regtest:abc:1"]) {
+        expect((await anchorVerdict({ status: "confirmed", txid, contentHash: hash, stateSnapshot: v3, snapshotVersion: 3 }, hash)).valid).toBe(false);
       }
     });
 
     test("a real, current-format anchor is valid; the list changing shows as stateChanged", async () => {
       const hash = await sha256Hex(v3);
-      expect(anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: hash, stateSnapshot: v3 }, hash)).toEqual({ valid: true, simulated: false, legacy: false, stateChanged: false });
-      expect(anchorVerdict({ status: "inscribed", txid: realTxid, contentHash: hash, stateSnapshot: v3 }, "f".repeat(64))).toMatchObject({ valid: true, stateChanged: true });
+      const row = { contentHash: hash, stateSnapshot: v3, snapshotVersion: 3 };
+      expect(await anchorVerdict({ ...row, status: "confirmed", txid: realTxid }, hash)).toEqual({ valid: true, simulated: false, legacy: false, snapshotMatches: true, stateChanged: false });
+      expect(await anchorVerdict({ ...row, status: "inscribed", txid: realTxid }, "f".repeat(64))).toMatchObject({ valid: true, stateChanged: true });
+      // An uppercase txid is the same transaction: lowercased before the check, so not simulated.
+      expect(await anchorVerdict({ ...row, status: "confirmed", txid: realTxid.toUpperCase() }, hash)).toMatchObject({ valid: true, simulated: false });
       // Not on chain yet, or no txid: not valid.
-      expect(anchorVerdict({ status: "pending", contentHash: hash, stateSnapshot: v3 }, hash).valid).toBe(false);
-      expect(anchorVerdict({ status: "failed", txid: realTxid, contentHash: hash, stateSnapshot: v3 }, hash).valid).toBe(false);
-      expect(anchorVerdict({ status: "inscribed", contentHash: hash, stateSnapshot: v3 }, hash).valid).toBe(false);
+      expect((await anchorVerdict({ ...row, status: "pending" }, hash)).valid).toBe(false);
+      expect((await anchorVerdict({ ...row, status: "failed", txid: realTxid }, hash)).valid).toBe(false);
+      expect((await anchorVerdict({ ...row, status: "inscribed" }, hash)).valid).toBe(false);
     });
 
     test("an anchor hashed the old (version 2) way is legacy: never valid, always stateChanged", async () => {
@@ -113,13 +118,50 @@ describe("anchor snapshot (#281)", () => {
       expect(snapshotVersion(v2)).toBe(2);
       const oldHash = await sha256Hex(v2);
       const current = await sha256Hex(v3);
-      expect(anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: oldHash, stateSnapshot: v2 }, current)).toEqual({ valid: false, simulated: false, legacy: true, stateChanged: true });
+      expect(await anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: oldHash, stateSnapshot: v2 }, current)).toEqual({ valid: false, simulated: false, legacy: true, snapshotMatches: true, stateChanged: true });
       // Even if a v2 hash happened to equal the current hash, it is still legacy.
-      expect(anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: current, stateSnapshot: v2 }, current)).toMatchObject({ valid: false, legacy: true, stateChanged: true });
-      // No snapshot, or one that does not parse: treated as legacy too.
-      expect(anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: current }, current).legacy).toBe(true);
+      expect(await anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: current, stateSnapshot: v2 }, current)).toMatchObject({ valid: false, legacy: true, stateChanged: true });
+      // Legacy is decided by the server-written column, never by the version inside the snapshot text.
+      expect(await anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: current, stateSnapshot: v3 }, current)).toMatchObject({ valid: false, legacy: true });
+      expect((await anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: oldHash, stateSnapshot: v2, snapshotVersion: 2 }, current)).legacy).toBe(true);
       expect(snapshotVersion("not json")).toBeNull();
       expect(snapshotVersion(v3)).toBe(3);
+    });
+  });
+
+  describe("review polish (#319)", () => {
+    test("item ids sort by code point, not locale: uppercase before lowercase", () => {
+      expect(compareCodePoints("B", "a")).toBeLessThan(0);
+      expect(compareCodePoints("a", "B")).toBeGreaterThan(0);
+      expect(compareCodePoints("ab", "ab")).toBe(0);
+      expect(compareCodePoints("a", "ab")).toBeLessThan(0);
+      // Astral characters compare by code point, not by UTF-16 surrogate.
+      expect(compareCodePoints("\u{1F600}", "\uFFFF")).toBeGreaterThan(0);
+      const s = JSON.parse(buildCanonicalState(list, [item("a1", "Milk"), item("B1", "Eggs")]));
+      expect(s.items.map((i: { id: string }) => i.id)).toEqual(["B1", "a1"]);
+    });
+
+    test("duplicate item ids give the same bytes whatever the input order", () => {
+      const one = item("i1", "Milk");
+      const two = item("i1", "Eggs");
+      expect(buildCanonicalState(list, [one, two])).toBe(buildCanonicalState(list, [two, one]));
+    });
+
+    test("an uppercase 64-hex txid is real, not simulated", () => {
+      expect(isSimulatedTxid("AB".repeat(32))).toBe(false);
+      expect(isSimulatedTxid("Ab".repeat(32))).toBe(false);
+      expect(isSimulatedTxid("signet:ABCDEF:1")).toBe(true);
+    });
+
+    test("explorer links follow the anchor's network", () => {
+      const txid = "ab".repeat(32);
+      expect(anchorExplorerUrl({ txid, network: "signet" })).toBe(`https://mempool.space/signet/tx/${txid}`);
+      expect(anchorExplorerUrl({ txid })).toBe(`https://mempool.space/signet/tx/${txid}`);
+      expect(anchorExplorerUrl({ txid: txid.toUpperCase(), network: "signet" })).toBe(`https://mempool.space/signet/tx/${txid}`);
+      expect(anchorExplorerUrl({ txid, network: "mainnet" })).toBe(`https://mempool.space/tx/${txid}`);
+      expect(anchorExplorerUrl({ txid, network: "regtest" })).toBeNull();
+      expect(anchorExplorerUrl({ txid: "signet:abc:1", network: "signet" })).toBeNull();
+      expect(anchorExplorerUrl({ network: "signet" })).toBeNull();
     });
   });
 });

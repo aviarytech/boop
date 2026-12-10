@@ -16,7 +16,7 @@ import { actorMutation, actorQuery, actorAction } from "./lib/authenticated";
  */
 
 import { v } from "convex/values";
-import { anchorVerdict, buildCanonicalState, sha256Hex } from "./lib/anchorSnapshot";
+import { anchorVerdict, buildCanonicalState, noteBodyHash, sha256Hex, SNAPSHOT_VERSION } from "./lib/anchorSnapshot";
 
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -49,6 +49,8 @@ export const { internal: createAnchorRecordInternal } = actorMutation({
       requestedByDid: ctx.actor.did,
       createdAt: Date.now(),
       stateSnapshot: args.stateSnapshot,
+      // Set here and nowhere else: verification counts only rows this server wrote in the current format.
+      snapshotVersion: SNAPSHOT_VERSION,
     });
   },
 });
@@ -105,7 +107,18 @@ export const { public: getListDataForAnchor, internal: getListDataForAnchorInter
       .withIndex("by_list", (q) => q.eq("listId", args.listId))
       .collect();
 
-    return { list, items };
+    const assignees = (await ctx.db
+      .query("itemAssignees")
+      .withIndex("by_list", (q) => q.eq("listId", args.listId))
+      .collect()).map((row) => ({ itemId: row.itemId, assigneeDid: row.assigneeDid }));
+
+    // A note list's text lives in noteBodies, one row per list.
+    const noteBody = (await ctx.db
+      .query("noteBodies")
+      .withIndex("by_list", (q) => q.eq("listId", args.listId))
+      .first())?.body ?? null;
+
+    return { list, items, assignees, noteBody };
   },
 });
 
@@ -141,7 +154,7 @@ export const { public: anchorListState, internal: anchorListStateInternal } = ac
       throw new Error("List not found");
     }
 
-    const { list, items } = data;
+    const { list, items, assignees, noteBody } = data;
 
     // 2. Verify user has access (owner)
     if (![ctx.actor.did, ctx.actor.legacyDid].includes(list.ownerDid)) {
@@ -149,7 +162,7 @@ export const { public: anchorListState, internal: anchorListStateInternal } = ac
     }
 
     // 3. Build canonical state and compute hash
-    const canonicalState = buildCanonicalState(list, items);
+    const canonicalState = buildCanonicalState(list, items, assignees, await noteBodyHash(noteBody));
     const stateHash = await sha256Hex(canonicalState);
 
     // 4. Create anchor record
@@ -330,7 +343,7 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
   args: {
     anchorId: v.id("bitcoinAnchors"),
   },
-  handler: async (ctx, args): Promise<{ valid: boolean; simulated: boolean; legacy: boolean; currentHash: string; anchoredHash: string; stateChanged: boolean }> => {
+  handler: async (ctx, args): Promise<{ valid: boolean; simulated: boolean; legacy: boolean; snapshotMatches: boolean; currentHash: string; anchoredHash: string; stateChanged: boolean }> => {
     // Get the anchor
     const anchor = await ctx.runQuery(internal.bitcoinAnchors.getAnchorInternal, {
       ...ctx.credentials,
@@ -356,13 +369,14 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
     }
 
     // Compute current state hash
-    const { list, items } = data;
-    const canonicalState = buildCanonicalState(list, items);
+    const { list, items, assignees, noteBody } = data;
+    const canonicalState = buildCanonicalState(list, items, assignees, await noteBodyHash(noteBody));
     const currentHash = await sha256Hex(canonicalState);
 
-    // A simulated anchor (SIMULATE_BITCOIN_ANCHOR) or one hashed before snapshot v3 is never reported valid.
+    // Never valid: a simulated anchor, a row without the server-written v3 snapshotVersion, or a
+    // snapshot whose SHA-256 is not the anchored contentHash.
     return {
-      ...anchorVerdict(anchor, currentHash),
+      ...(await anchorVerdict(anchor, currentHash)),
       currentHash,
       anchoredHash: anchor.contentHash,
     };

@@ -685,6 +685,10 @@ export default defineSchema({
     // State hash and snapshot
     contentHash: v.string(), // SHA-256 hash of list/item state at anchor time
     stateSnapshot: v.optional(v.string()), // JSON of state at anchor time (for verification)
+    // Snapshot format, written only by createAnchorRecordInternal. Absent on every row from before
+    // version 3, including any written while the anchor mutations were public; verification trusts
+    // this column, never the version inside stateSnapshot.
+    snapshotVersion: v.optional(v.number()),
     // Network and status
     network: v.optional(v.union(v.literal("signet"), v.literal("mainnet"), v.literal("regtest"))),
     status: v.union(

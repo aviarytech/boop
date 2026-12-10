@@ -9,7 +9,8 @@
  *   - `anchoredAt: Date.now()` sat inside the snapshot, so re-hashing the same state never matched,
  *     and verification always reported the state as changed.
  * Version 3 serializes canonically (object keys sorted at every depth, arrays kept in order,
- * undefined members omitted) and keeps the time of anchoring out of the hashed bytes.
+ * undefined members omitted), keeps the time of anchoring out of the hashed bytes, and covers every
+ * content field of the list and its items (see `buildCanonicalState`).
  */
 import type { Doc } from "../_generated/dataModel";
 
@@ -22,23 +23,74 @@ export function canonicalJson(value: unknown): string {
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) return `[${value.map((v) => (v === undefined ? "null" : canonicalJson(v))).join(",")}]`;
-  const keys = Object.keys(value).filter((k) => (value as Record<string, unknown>)[k] !== undefined).sort();
+  const keys = Object.keys(value).filter((k) => (value as Record<string, unknown>)[k] !== undefined).sort(compareCodePoints);
   return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson((value as Record<string, unknown>)[k])}`).join(",")}}`;
 }
 
-type ListFields = Pick<Doc<"lists">, "_id" | "assetDid" | "name" | "ownerDid" | "createdAt">;
-type ItemFields = Pick<Doc<"items">, "_id" | "name" | "checked" | "createdByDid" | "checkedByDid" | "createdAt" | "checkedAt" | "order" | "description" | "dueDate" | "priority">;
+type ListFields = Pick<Doc<"lists">, "_id" | "assetDid" | "name" | "ownerDid" | "createdAt" | "kind" | "categoryId" | "noteSummary" | "customAisles" | "itemCategories">;
+type ItemFields = Pick<
+  Doc<"items">,
+  | "_id" | "name" | "checked" | "createdByDid" | "checkedByDid" | "createdAt" | "checkedAt" | "order" | "description" | "dueDate" | "priority"
+  | "url" | "parentId" | "attachments" | "recurrence" | "tags" | "assigneeDid" | "groceryAisle"
+>;
+/** One row of `itemAssignees`: the authoritative record of who an item is assigned to. */
+type AssigneeRow = { itemId: string | { toString(): string }; assigneeDid: string };
 
-/** The canonical snapshot of a list and its items, items ordered by id. */
-export function buildCanonicalState(list: ListFields, items: ItemFields[]): string {
-  const sorted = [...items].sort((a, b) => a._id.toString().localeCompare(b._id.toString()));
+/** Plain code-point order: never locale-dependent, never case-folded. */
+export function compareCodePoints(a: string, b: string): number {
+  const x = Array.from(a);
+  const y = Array.from(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const d = x[i].codePointAt(0)! - y[i].codePointAt(0)!;
+    if (d !== 0) return d < 0 ? -1 : 1;
+  }
+  return x.length === y.length ? 0 : x.length < y.length ? -1 : 1;
+}
+
+const sortedUnique = (values: Iterable<string>) => [...new Set(values)].sort(compareCodePoints);
+
+/**
+ * The canonical snapshot of a list and its items, items ordered by id.
+ * `assignees` are the list's `itemAssignees` rows; an item with none falls back to its legacy `assigneeDid`.
+ * `noteBodySha256` is the SHA-256 of the list's `noteBodies` text (note lists); the body itself is
+ * kept out of the snapshot so its size does not grow with the note.
+ * Every field a person can change on the list or an item is hashed, except the view preference
+ * `itemViewMode`, bookkeeping (`updatedAt`, `assignmentsVersion`, `templateSource`, `creationKey`) and proofs (`vcProof(s)`).
+ */
+export function buildCanonicalState(list: ListFields, items: ItemFields[], assignees: AssigneeRow[] = [], noteBodySha256?: string): string {
+  const assigneesByItem = new Map<string, string[]>();
+  for (const row of assignees) {
+    const id = row.itemId.toString();
+    assigneesByItem.set(id, [...(assigneesByItem.get(id) ?? []), row.assigneeDid]);
+  }
+  const entries = items.map((item) => {
+    const id = item._id.toString();
+    const dids = assigneesByItem.get(id) ?? (item.assigneeDid ? [item.assigneeDid] : []);
+    return {
+      id, name: item.name, checked: item.checked, createdByDid: item.createdByDid, checkedByDid: item.checkedByDid,
+      createdAt: item.createdAt, checkedAt: item.checkedAt, order: item.order, description: item.description, dueDate: item.dueDate, priority: item.priority,
+      url: item.url,
+      parentId: item.parentId?.toString(),
+      // Attachment order is what the person sees, so it is kept; each one's sha256 is part of it.
+      attachments: item.attachments?.map((a) => (typeof a === "string" ? { storageId: a } : { key: a.key, contentType: a.contentType, size: a.size, sha256: a.sha256 })),
+      recurrence: item.recurrence,
+      tags: item.tags ? sortedUnique(item.tags.map((t) => t.toString())) : undefined,
+      assignees: dids.length ? sortedUnique(dids) : undefined,
+      groceryAisle: item.groceryAisle,
+    };
+  });
+  // Ordered by id; entries sharing an id are ordered by their own bytes, so input order never matters.
+  const keyed = entries.map((e) => ({ e, bytes: canonicalJson(e) }));
+  keyed.sort((a, b) => compareCodePoints(a.e.id, b.e.id) || compareCodePoints(a.bytes, b.bytes));
   return canonicalJson({
     version: SNAPSHOT_VERSION,
-    list: { id: list._id.toString(), assetDid: list.assetDid, name: list.name, ownerDid: list.ownerDid, createdAt: list.createdAt },
-    items: sorted.map((item) => ({
-      id: item._id.toString(), name: item.name, checked: item.checked, createdByDid: item.createdByDid, checkedByDid: item.checkedByDid,
-      createdAt: item.createdAt, checkedAt: item.checkedAt, order: item.order, description: item.description, dueDate: item.dueDate, priority: item.priority,
-    })),
+    list: {
+      id: list._id.toString(), assetDid: list.assetDid, name: list.name, ownerDid: list.ownerDid, createdAt: list.createdAt,
+      kind: list.kind, categoryId: list.categoryId?.toString(), noteSummary: list.noteSummary,
+      customAisles: list.customAisles, itemCategories: list.itemCategories,
+      noteBodySha256,
+    },
+    items: keyed.map((k) => k.e),
   });
 }
 
@@ -49,19 +101,42 @@ export async function sha256Hex(data: string): Promise<string> {
 }
 
 /** The anchor hash of a list and its items: SHA-256 of the version-3 canonical snapshot. */
-export async function hashCanonicalState(list: ListFields, items: ItemFields[]): Promise<string> {
-  return sha256Hex(buildCanonicalState(list, items));
+export async function hashCanonicalState(list: ListFields, items: ItemFields[], assignees: AssigneeRow[] = [], noteBody?: string | null): Promise<string> {
+  return sha256Hex(buildCanonicalState(list, items, assignees, await noteBodyHash(noteBody)));
+}
+
+/** SHA-256 of a note list's body text; undefined when the list has no body row. */
+export async function noteBodyHash(noteBody: string | undefined | null): Promise<string | undefined> {
+  return noteBody == null ? undefined : sha256Hex(noteBody);
 }
 
 const REAL_TXID = /^[0-9a-f]{64}$/;
 
+/** A txid in lowercase hex if it is 64 hex digits in any case, else null. */
+export function realTxid(txid: string | undefined | null): string | null {
+  const lower = txid?.toLowerCase();
+  return lower && REAL_TXID.test(lower) ? lower : null;
+}
+
 /** A txid written by the SIMULATE_BITCOIN_ANCHOR demo path: never a Bitcoin transaction. */
 export function isSimulatedTxid(txid: string | undefined | null): boolean {
-  return !!txid && !REAL_TXID.test(txid);
+  return !!txid && realTxid(txid) === null;
+}
+
+/** The mempool.space page for an anchor's transaction on its own network; null when there is none to show. */
+export function anchorExplorerUrl(anchor: { txid?: string | null; network?: string | null }): string | null {
+  const txid = realTxid(anchor.txid);
+  if (!txid) return null;
+  // Anchoring has only ever written signet; a row without a network predates the field and is signet too.
+  const network = anchor.network ?? "signet";
+  if (network === "mainnet") return `https://mempool.space/tx/${txid}`;
+  if (network === "signet") return `https://mempool.space/signet/tx/${txid}`;
+  return null; // regtest: no public explorer
 }
 
 /**
- * The snapshot version an anchor was hashed with, read from its stored snapshot.
+ * The version the snapshot claims inside its own text. Informational only: anyone who could write
+ * a row could write this, so verification never trusts it (see `anchorVerdict`).
  * Returns null when there is no snapshot or it does not parse.
  */
 export function snapshotVersion(stateSnapshot: string | undefined | null): number | null {
@@ -75,26 +150,32 @@ export function snapshotVersion(stateSnapshot: string | undefined | null): numbe
   }
 }
 
-type AnchorFields = { status: string; txid?: string | null; contentHash: string; stateSnapshot?: string | null };
+type AnchorFields = { status: string; txid?: string | null; contentHash: string; stateSnapshot?: string | null; snapshotVersion?: number | null };
 
-export type AnchorVerdict = { valid: boolean; simulated: boolean; legacy: boolean; stateChanged: boolean };
+export type AnchorVerdict = { valid: boolean; simulated: boolean; legacy: boolean; snapshotMatches: boolean; stateChanged: boolean };
 
 /**
  * How verification reports an anchor against the list's current hash.
  *   - `simulated`: the txid came from SIMULATE_BITCOIN_ANCHOR. Such an anchor is never `valid`.
- *   - `legacy`: hashed before snapshot version 3 (or with no readable snapshot). Those bytes held no
- *     list content, so the hash cannot vouch for the list: never `valid`, and `stateChanged` is true.
- *   - `valid`: inscribed or confirmed, with a real 64-hex txid, current snapshot format.
- * `valid` says the anchor itself is genuine; `stateChanged` says whether the list moved on since.
+ *   - `legacy`: the row's `snapshotVersion` is not the current one. Only `createAnchorRecordInternal`
+ *     writes that column, and it did not exist while anchors could be written from outside the server
+ *     (2026-02-07 to 2026-10-08), so a row from then cannot claim it. The version inside the snapshot
+ *     text is never trusted. A legacy anchor is never `valid`, and `stateChanged` is true.
+ *   - `snapshotMatches`: SHA-256 of the stored snapshot equals `contentHash`. Required for `valid`.
+ *   - `valid`: inscribed or confirmed, with a real 64-hex txid, current format, and a matching snapshot.
+ * `valid` says the anchor record is internally consistent and written by this server; it does not
+ * check the transaction on chain. `stateChanged` says whether the list moved on since.
  */
-export function anchorVerdict(anchor: AnchorFields, currentHash: string): AnchorVerdict {
+export async function anchorVerdict(anchor: AnchorFields, currentHash: string): Promise<AnchorVerdict> {
   const simulated = isSimulatedTxid(anchor.txid);
-  const legacy = snapshotVersion(anchor.stateSnapshot) !== SNAPSHOT_VERSION;
-  const onChain = (anchor.status === "inscribed" || anchor.status === "confirmed") && !!anchor.txid && REAL_TXID.test(anchor.txid);
+  const legacy = anchor.snapshotVersion !== SNAPSHOT_VERSION;
+  const snapshotMatches = !!anchor.stateSnapshot && (await sha256Hex(anchor.stateSnapshot)) === anchor.contentHash.toLowerCase();
+  const onChain = (anchor.status === "inscribed" || anchor.status === "confirmed") && realTxid(anchor.txid) !== null;
   return {
-    valid: onChain && !simulated && !legacy,
+    valid: onChain && !simulated && !legacy && snapshotMatches,
     simulated,
     legacy,
-    stateChanged: legacy || currentHash !== anchor.contentHash,
+    snapshotMatches,
+    stateChanged: legacy || !snapshotMatches || currentHash !== anchor.contentHash,
   };
 }
