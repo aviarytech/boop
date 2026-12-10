@@ -20,7 +20,7 @@ describe("cleanHostname", () => {
   test("accepts a numeric or empty port, and rejects any other port", () => {
     expect(cleanHostname("alice.boop.ad:")).toBe("alice.boop.ad");
     expect(cleanHostname("alice.boop.ad:65535")).toBe("alice.boop.ad");
-    for (const value of ["alice.boop.ad:abc", "alice.boop.ad:443:1", "alice.boop.ad:123456", "[::1]:3000", "[::1]", "user@alice.boop.ad"]) {
+    for (const value of ["alice.boop.ad:abc", "alice.boop.ad:443:1", "alice.boop.ad:123456", "alice.boop.ad:65536", "boop.ad:99999", "[::1]:3000", "[::1]", "user@alice.boop.ad"]) {
       expect({ value, hostname: cleanHostname(value) }).toEqual({ value, hostname: "" });
     }
   });

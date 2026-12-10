@@ -40,11 +40,12 @@ export const IGNORED_HEADER_LOG_INTERVAL_MS = 60_000;
 
 /**
  * A lower-case DNS hostname without port or trailing dot, or "" when the value is not one.
- * A port, when present, must be digits (an empty port is allowed, as in RFC 3986).
+ * A port, when present, must be digits up to 65535 (an empty port is allowed, as in RFC 3986).
  */
 export function cleanHostname(value: string): string {
   const [name, port, ...rest] = value.trim().toLowerCase().split(":");
-  if (rest.length > 0 || (port !== undefined && !/^\d{0,5}$/.test(port))) return "";
+  if (rest.length > 0) return "";
+  if (port !== undefined && (!/^\d{0,5}$/.test(port) || Number(port) > 65535)) return "";
   const hostname = name.replace(/\.$/, "");
   return HOSTNAME.test(hostname) ? hostname : "";
 }

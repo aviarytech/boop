@@ -160,7 +160,7 @@ describe("ORIGIN_EDGE_SECRET set", () => {
   test("a missing Host, a junk port or an IPv6 literal gets a 400, not a 500", async () => {
     const noHost = await raw(server, "GET / HTTP/1.1\r\nConnection: close\r\n\r\n");
     expect(noHost.split("\r\n")[0]).toMatch(/^HTTP\/1\.1 400/);
-    for (const host of ["alice.boop.ad:abc", "[::1]:3000"]) {
+    for (const host of ["alice.boop.ad:abc", "alice.boop.ad:65536", "[::1]:3000"]) {
       const reply = await get(server, { host });
       expect({ host, status: reply.status }).toEqual({ host, status: 400 });
     }
