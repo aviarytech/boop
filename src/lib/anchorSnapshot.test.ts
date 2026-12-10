@@ -1,5 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { buildCanonicalState, canonicalJson, isSimulatedTxid } from "../../convex/lib/anchorSnapshot";
+import {
+  anchorVerdict,
+  buildCanonicalState,
+  canonicalJson,
+  hashCanonicalState,
+  isSimulatedTxid,
+  sha256Hex,
+  snapshotVersion,
+} from "../../convex/lib/anchorSnapshot";
 
 const list = { _id: "l1", assetDid: "did:vh:QmList", name: "Groceries", ownerDid: "did:vh:QmOwner", createdAt: 1 } as never;
 const item = (id: string, name: string, checked = false) => ({ _id: id, name, checked, createdByDid: "did:vh:QmOwner", createdAt: 2, order: 1 }) as never;
@@ -36,5 +44,82 @@ describe("anchor snapshot (#281)", () => {
     expect(isSimulatedTxid("signet:0123456789abcdef:1700000000000")).toBe(true);
     expect(isSimulatedTxid("ab".repeat(32))).toBe(false);
     expect(isSimulatedTxid(undefined)).toBe(false);
+  });
+
+  test("the same content gives the same hash, whatever the key, field or item order", async () => {
+    const listA = { _id: "l1", assetDid: "did:vh:QmList", name: "Groceries", ownerDid: "did:vh:QmOwner", createdAt: 1 };
+    const listB = { createdAt: 1, ownerDid: "did:vh:QmOwner", name: "Groceries", assetDid: "did:vh:QmList", _id: "l1" };
+    const milkA = { _id: "i1", name: "Milk", checked: true, checkedByDid: "did:vh:QmOwner", checkedAt: 5, createdByDid: "did:vh:QmOwner", createdAt: 2, order: 1, priority: "high", dueDate: 9, description: "2L" };
+    const milkB = { description: "2L", dueDate: 9, priority: "high", order: 1, createdAt: 2, createdByDid: "did:vh:QmOwner", checkedAt: 5, checkedByDid: "did:vh:QmOwner", checked: true, name: "Milk", _id: "i1" };
+    const eggsA = { _id: "i2", name: "Eggs", checked: false, createdByDid: "did:vh:QmOwner", createdAt: 3, order: 2 };
+    const eggsB = { order: 2, createdAt: 3, createdByDid: "did:vh:QmOwner", checked: false, name: "Eggs", _id: "i2" };
+    const h1 = await hashCanonicalState(listA as never, [milkA, eggsA] as never);
+    const h2 = await hashCanonicalState(listB as never, [eggsB, milkB] as never);
+    expect(h1).toMatch(/^[0-9a-f]{64}$/);
+    expect(h2).toBe(h1);
+    // Repeated runs agree, and fields outside the snapshot (Convex's _creationTime) do not leak in.
+    expect(await hashCanonicalState({ ...listA, _creationTime: 123 } as never, [eggsA, milkA] as never)).toBe(h1);
+    // An optional field left undefined hashes the same as one that is absent.
+    expect(await hashCanonicalState(listA as never, [milkA, { ...eggsA, description: undefined }] as never)).toBe(h1);
+    // Key order inside canonical JSON never changes the hash.
+    expect(await sha256Hex(canonicalJson({ a: 1, b: { c: 2, d: [1, 2] } }))).toBe(await sha256Hex(canonicalJson({ b: { d: [1, 2], c: 2 }, a: 1 })));
+  });
+
+  test("changing any hashed item field, adding or removing an item, changes the hash", async () => {
+    const full = { _id: "i1", name: "Milk", checked: false, createdByDid: "did:vh:QmOwner", createdAt: 2, order: 1, description: "2L", dueDate: 9, priority: "low" };
+    const base = await hashCanonicalState(list, [full] as never);
+    const changes: Record<string, unknown> = {
+      _id: "i9", name: "Oat milk", checked: true, createdByDid: "did:vh:QmOther", checkedByDid: "did:vh:QmOwner", createdAt: 3,
+      checkedAt: 4, order: 2, description: "1L", dueDate: 10, priority: "high",
+    };
+    for (const [field, value] of Object.entries(changes)) {
+      expect({ field, same: (await hashCanonicalState(list, [{ ...full, [field]: value }] as never)) === base }).toEqual({ field, same: false });
+    }
+    expect(await hashCanonicalState(list, [full, item("i2", "Eggs")] as never)).not.toBe(base);
+    expect(await hashCanonicalState(list, [])).not.toBe(base);
+  });
+
+  describe("verification verdict", () => {
+    const v3 = buildCanonicalState(list, [item("i1", "Milk")]);
+    const realTxid = "ab".repeat(32);
+    const simTxid = "signet:0123456789abcdef:1700000000000";
+
+    test("a simulated anchor is never reported valid, in any status", async () => {
+      const hash = await sha256Hex(v3);
+      for (const status of ["pending", "inscribed", "confirmed", "failed"]) {
+        const verdict = anchorVerdict({ status, txid: simTxid, contentHash: hash, stateSnapshot: v3 }, hash);
+        expect(verdict).toMatchObject({ valid: false, simulated: true });
+      }
+      // Any txid that is not 64 lowercase hex counts as simulated.
+      for (const txid of ["AB".repeat(32), "ab".repeat(31), `${realTxid}i0`, "regtest:abc:1"]) {
+        expect(anchorVerdict({ status: "confirmed", txid, contentHash: hash, stateSnapshot: v3 }, hash).valid).toBe(false);
+      }
+    });
+
+    test("a real, current-format anchor is valid; the list changing shows as stateChanged", async () => {
+      const hash = await sha256Hex(v3);
+      expect(anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: hash, stateSnapshot: v3 }, hash)).toEqual({ valid: true, simulated: false, legacy: false, stateChanged: false });
+      expect(anchorVerdict({ status: "inscribed", txid: realTxid, contentHash: hash, stateSnapshot: v3 }, "f".repeat(64))).toMatchObject({ valid: true, stateChanged: true });
+      // Not on chain yet, or no txid: not valid.
+      expect(anchorVerdict({ status: "pending", contentHash: hash, stateSnapshot: v3 }, hash).valid).toBe(false);
+      expect(anchorVerdict({ status: "failed", txid: realTxid, contentHash: hash, stateSnapshot: v3 }, hash).valid).toBe(false);
+      expect(anchorVerdict({ status: "inscribed", contentHash: hash, stateSnapshot: v3 }, hash).valid).toBe(false);
+    });
+
+    test("an anchor hashed the old (version 2) way is legacy: never valid, always stateChanged", async () => {
+      // The exact bytes the pre-fix builder stored: the replacer emptied list and items.
+      const v2 = JSON.stringify({ version: 2, list: { id: "l1" }, items: [{ id: "i1" }], anchoredAt: 1700000000000 }, ["anchoredAt", "items", "list", "version"]);
+      expect(v2).toBe('{"anchoredAt":1700000000000,"items":[{}],"list":{},"version":2}');
+      expect(snapshotVersion(v2)).toBe(2);
+      const oldHash = await sha256Hex(v2);
+      const current = await sha256Hex(v3);
+      expect(anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: oldHash, stateSnapshot: v2 }, current)).toEqual({ valid: false, simulated: false, legacy: true, stateChanged: true });
+      // Even if a v2 hash happened to equal the current hash, it is still legacy.
+      expect(anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: current, stateSnapshot: v2 }, current)).toMatchObject({ valid: false, legacy: true, stateChanged: true });
+      // No snapshot, or one that does not parse: treated as legacy too.
+      expect(anchorVerdict({ status: "confirmed", txid: realTxid, contentHash: current }, current).legacy).toBe(true);
+      expect(snapshotVersion("not json")).toBeNull();
+      expect(snapshotVersion(v3)).toBe(3);
+    });
   });
 });

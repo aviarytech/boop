@@ -16,7 +16,7 @@ import { actorMutation, actorQuery, actorAction } from "./lib/authenticated";
  */
 
 import { v } from "convex/values";
-import { buildCanonicalState, isSimulatedTxid } from "./lib/anchorSnapshot";
+import { anchorVerdict, buildCanonicalState, sha256Hex } from "./lib/anchorSnapshot";
 
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
@@ -25,19 +25,6 @@ import type { Id } from "./_generated/dataModel";
  * Network configuration for Bitcoin anchoring
  */
 const BITCOIN_NETWORK = "signet" as const;
-
-/**
- * Compute SHA-256 hash of a string
- * Uses Web Crypto API available in Convex runtime
- */
-async function computeSha256(data: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const dataBuffer = encoder.encode(data);
-  const hashBuffer = await crypto.subtle.digest("SHA-256", dataBuffer);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 
 /**
  * Internal mutation to create an anchor record.
@@ -163,7 +150,7 @@ export const { public: anchorListState, internal: anchorListStateInternal } = ac
 
     // 3. Build canonical state and compute hash
     const canonicalState = buildCanonicalState(list, items);
-    const stateHash = await computeSha256(canonicalState);
+    const stateHash = await sha256Hex(canonicalState);
 
     // 4. Create anchor record
     const anchorId = await ctx.runMutation(internal.bitcoinAnchors.createAnchorRecordInternal, {
@@ -343,7 +330,7 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
   args: {
     anchorId: v.id("bitcoinAnchors"),
   },
-  handler: async (ctx, args): Promise<{ valid: boolean; simulated: boolean; currentHash: string; anchoredHash: string; stateChanged: boolean }> => {
+  handler: async (ctx, args): Promise<{ valid: boolean; simulated: boolean; legacy: boolean; currentHash: string; anchoredHash: string; stateChanged: boolean }> => {
     // Get the anchor
     const anchor = await ctx.runQuery(internal.bitcoinAnchors.getAnchorInternal, {
       ...ctx.credentials,
@@ -371,16 +358,13 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
     // Compute current state hash
     const { list, items } = data;
     const canonicalState = buildCanonicalState(list, items);
-    const currentHash = await computeSha256(canonicalState);
+    const currentHash = await sha256Hex(canonicalState);
 
-    // A simulated anchor (SIMULATE_BITCOIN_ANCHOR) never reached Bitcoin: it is never reported valid.
-    const simulated = isSimulatedTxid(anchor.txid);
+    // A simulated anchor (SIMULATE_BITCOIN_ANCHOR) or one hashed before snapshot v3 is never reported valid.
     return {
-      valid: !simulated && (anchor.status === "inscribed" || anchor.status === "confirmed"),
-      simulated,
+      ...anchorVerdict(anchor, currentHash),
       currentHash,
       anchoredHash: anchor.contentHash,
-      stateChanged: currentHash !== anchor.contentHash,
     };
   },
 });

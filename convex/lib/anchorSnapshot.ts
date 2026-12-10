@@ -42,7 +42,59 @@ export function buildCanonicalState(list: ListFields, items: ItemFields[]): stri
   });
 }
 
+/** SHA-256 of a string as lowercase hex (Web Crypto: available in Convex, browsers and bun). */
+export async function sha256Hex(data: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** The anchor hash of a list and its items: SHA-256 of the version-3 canonical snapshot. */
+export async function hashCanonicalState(list: ListFields, items: ItemFields[]): Promise<string> {
+  return sha256Hex(buildCanonicalState(list, items));
+}
+
+const REAL_TXID = /^[0-9a-f]{64}$/;
+
 /** A txid written by the SIMULATE_BITCOIN_ANCHOR demo path: never a Bitcoin transaction. */
 export function isSimulatedTxid(txid: string | undefined | null): boolean {
-  return !!txid && !/^[0-9a-f]{64}$/.test(txid);
+  return !!txid && !REAL_TXID.test(txid);
+}
+
+/**
+ * The snapshot version an anchor was hashed with, read from its stored snapshot.
+ * Returns null when there is no snapshot or it does not parse.
+ */
+export function snapshotVersion(stateSnapshot: string | undefined | null): number | null {
+  if (!stateSnapshot) return null;
+  try {
+    const parsed: unknown = JSON.parse(stateSnapshot);
+    const version = (parsed as { version?: unknown } | null)?.version;
+    return typeof version === "number" ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+type AnchorFields = { status: string; txid?: string | null; contentHash: string; stateSnapshot?: string | null };
+
+export type AnchorVerdict = { valid: boolean; simulated: boolean; legacy: boolean; stateChanged: boolean };
+
+/**
+ * How verification reports an anchor against the list's current hash.
+ *   - `simulated`: the txid came from SIMULATE_BITCOIN_ANCHOR. Such an anchor is never `valid`.
+ *   - `legacy`: hashed before snapshot version 3 (or with no readable snapshot). Those bytes held no
+ *     list content, so the hash cannot vouch for the list: never `valid`, and `stateChanged` is true.
+ *   - `valid`: inscribed or confirmed, with a real 64-hex txid, current snapshot format.
+ * `valid` says the anchor itself is genuine; `stateChanged` says whether the list moved on since.
+ */
+export function anchorVerdict(anchor: AnchorFields, currentHash: string): AnchorVerdict {
+  const simulated = isSimulatedTxid(anchor.txid);
+  const legacy = snapshotVersion(anchor.stateSnapshot) !== SNAPSHOT_VERSION;
+  const onChain = (anchor.status === "inscribed" || anchor.status === "confirmed") && !!anchor.txid && REAL_TXID.test(anchor.txid);
+  return {
+    valid: onChain && !simulated && !legacy,
+    simulated,
+    legacy,
+    stateChanged: legacy || currentHash !== anchor.contentHash,
+  };
 }
