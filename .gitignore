@@ -45,3 +45,7 @@ tmp/
 
 # e2e runner reports, recordings, and logs
 .e2e/
+
+# Wrangler local secrets and state (wrangler dev reads secrets from .dev.vars)
+.dev.vars*
+.wrangler/
