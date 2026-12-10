@@ -14,7 +14,12 @@
  *   this cannot break custom domains before the Cloudflare rule sends the secret. The server logs a
  *   warning at startup. See docs/deployment-runbook.md for the rollout order.
  *
- * In both modes a hostname that is not a plain DNS name is rejected (the caller answers 400).
+ * `ORIGIN_EDGE_SECRET_PREVIOUS` is also accepted while set, so the secret can be rotated without
+ * a gap. With a secret set, an `X-Original-Host` that arrives without a valid secret is ignored and
+ * logged at most once a minute, so a Cloudflare rule that misses some hostnames shows up in logs.
+ *
+ * In both modes a hostname that is not a plain DNS name, or has a port that is not a number, is
+ * rejected (the caller answers 400).
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 
@@ -23,16 +28,24 @@ export const EDGE_SECRET_HEADER = "x-boop-edge-secret";
 /** Shorter secrets still work, but the server warns. 32 characters is what `openssl rand -hex 16` gives. */
 export const MIN_EDGE_SECRET_LENGTH = 32;
 
-export type SiteHostEnv = Partial<Record<"ORIGIN_EDGE_SECRET", string>>;
+export type SiteHostEnv = Partial<Record<"ORIGIN_EDGE_SECRET" | "ORIGIN_EDGE_SECRET_PREVIOUS", string>>;
 export type HeaderSource = { get(name: string): string | null };
 export type SiteHostMode = "edge-secret" | "legacy";
 
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const HOSTNAME = new RegExp(`^(?=.{1,253}$)${LABEL}(?:\\.${LABEL})*$`);
 
-/** A lower-case DNS hostname without port or trailing dot, or "" when the value is not one. */
+/** Ignored-header warnings are logged at most this often. */
+export const IGNORED_HEADER_LOG_INTERVAL_MS = 60_000;
+
+/**
+ * A lower-case DNS hostname without port or trailing dot, or "" when the value is not one.
+ * A port, when present, must be digits (an empty port is allowed, as in RFC 3986).
+ */
 export function cleanHostname(value: string): string {
-  const hostname = value.trim().toLowerCase().split(":")[0].replace(/\.$/, "");
+  const [name, port, ...rest] = value.trim().toLowerCase().split(":");
+  if (rest.length > 0 || (port !== undefined && !/^\d{0,5}$/.test(port))) return "";
+  const hostname = name.replace(/\.$/, "");
   return HOSTNAME.test(hostname) ? hostname : "";
 }
 
@@ -52,9 +65,20 @@ export type SiteHostResolver = {
   hostnameFor(headers: HeaderSource): string;
 };
 
-export function createSiteHostResolver(env: SiteHostEnv): SiteHostResolver {
+export type SiteHostOptions = {
+  /** Where the rate-limited "X-Original-Host ignored" warning goes. Defaults to console.warn. */
+  warn?: (message: string) => void;
+  now?: () => number;
+};
+
+export function createSiteHostResolver(env: SiteHostEnv, options: SiteHostOptions = {}): SiteHostResolver {
+  const warn = options.warn ?? ((message: string) => console.warn(`[server] ${message}`));
+  const now = options.now ?? Date.now;
   const secret = (env.ORIGIN_EDGE_SECRET ?? "").trim();
+  const previous = (env.ORIGIN_EDGE_SECRET_PREVIOUS ?? "").trim();
   const secretDigest = secret ? digest(secret) : null;
+  // The previous value counts only alongside a current one, so it can never switch edge-secret mode on.
+  const acceptedDigests = secretDigest ? [secretDigest, ...(previous ? [digest(previous)] : [])] : [];
   const warnings: string[] = [];
 
   if (!secretDigest) {
@@ -66,21 +90,44 @@ export function createSiteHostResolver(env: SiteHostEnv): SiteHostResolver {
     warnings.push(`ORIGIN_EDGE_SECRET is shorter than ${MIN_EDGE_SECRET_LENGTH} characters; use a long random value.`);
   }
 
+  if (!secretDigest && previous) {
+    warnings.push("ORIGIN_EDGE_SECRET_PREVIOUS is set without ORIGIN_EDGE_SECRET; it is ignored.");
+  }
+
   // Both sides are hashed first so the comparison is constant-time and does not leak the length.
   function fromTrustedEdge(headers: HeaderSource): boolean {
-    if (!secretDigest) return false;
     const sent = headers.get(EDGE_SECRET_HEADER);
     if (!sent) return false;
-    return timingSafeEqual(digest(sent.trim()), secretDigest);
+    const sentDigest = digest(sent.trim());
+    let match = false;
+    for (const accepted of acceptedDigests) match = timingSafeEqual(sentDigest, accepted) || match;
+    return match;
+  }
+
+  let lastIgnoredLog = -Infinity;
+  let ignoredSinceLog = 0;
+  // Never logs header values as sent: only the cleaned Host, and whether a secret was present.
+  function noteIgnored(headers: HeaderSource): void {
+    ignoredSinceLog += 1;
+    const at = now();
+    if (at - lastIgnoredLog < IGNORED_HEADER_LOG_INTERVAL_MS) return;
+    const host = cleanHostname(headers.get("host") ?? "") || "(invalid)";
+    const secretState = headers.get(EDGE_SECRET_HEADER) ? "a wrong" : "no";
+    warn(
+      `X-Original-Host ignored on ${ignoredSinceLog} request(s) since the last warning; latest had Host ${host} and ${secretState} X-Boop-Edge-Secret. ` +
+        "If custom domains show the boop app, the Cloudflare rule is not sending the secret for them."
+    );
+    lastIgnoredLog = at;
+    ignoredSinceLog = 0;
   }
 
   return {
     mode: secretDigest ? "edge-secret" : "legacy",
     warnings,
     hostnameFor(headers) {
-      const trustOriginal = secretDigest ? fromTrustedEdge(headers) : true;
-      const original = trustOriginal ? headers.get(ORIGINAL_HOST_HEADER) : null;
-      if (original) return cleanHostname(original);
+      const original = headers.get(ORIGINAL_HOST_HEADER);
+      if (original && (!secretDigest || fromTrustedEdge(headers))) return cleanHostname(original);
+      if (original) noteIgnored(headers);
       return cleanHostname(headers.get("host") ?? "");
     },
   };

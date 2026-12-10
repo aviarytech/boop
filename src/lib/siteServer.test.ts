@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -50,7 +51,7 @@ async function startServer(env: Record<string, string>): Promise<Server> {
   };
 }
 
-function get(server: Server, headers: Record<string, string>, path = "/"): Promise<Reply> {
+function get(server: Server, headers: Record<string, string | string[]>, path = "/"): Promise<Reply> {
   return new Promise((resolve, reject) => {
     const req = httpRequest({ host: "127.0.0.1", port: server.port, path, method: "GET", headers }, (res) => {
       let body = "";
@@ -70,6 +71,18 @@ function get(server: Server, headers: Record<string, string>, path = "/"): Promi
   });
 }
 
+/** Sends raw HTTP/1.1 bytes, for requests node:http will not make (no Host header at all). */
+function raw(server: Server, text: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let out = "";
+    const socket = connect(server.port, "127.0.0.1", () => socket.write(text));
+    socket.setEncoding("utf8");
+    socket.on("data", (chunk) => (out += chunk));
+    socket.on("end", () => resolve(out));
+    socket.on("error", reject);
+  });
+}
+
 const APP = { status: 200, body: "<p>BOOP APP</p>" };
 const site = (name: string) => ({ status: 200, body: `<p>SITE:${name}</p>` });
 
@@ -85,6 +98,9 @@ describe("ORIGIN_EDGE_SECRET set", () => {
     stderr = await server.stop();
     expect(stderr).not.toContain("ORIGIN_EDGE_SECRET is not set");
     expect(stderr).not.toContain(SECRET);
+    // The first ignored spoof is logged, without the spoofed value.
+    expect(stderr).toContain("X-Original-Host ignored");
+    expect(stderr).not.toContain("mallory");
   });
 
   test("normal visits still work", async () => {
@@ -130,6 +146,30 @@ describe("ORIGIN_EDGE_SECRET set", () => {
       expect(reply.status).toBe(400);
       expect(reply.body).not.toContain("<");
     }
+  });
+
+  test("duplicated headers do not combine into trust", async () => {
+    // Two secrets arrive as one joined value, which never matches.
+    const doubled = await get(server, { host: "boop.ad", "x-original-host": "mallory.boop.ad", "x-boop-edge-secret": [SECRET, SECRET] });
+    expect(doubled).toMatchObject(APP);
+    // Two X-Original-Host values with a correct secret are not a hostname.
+    const twoHosts = await get(server, { host: "boop.ad", "x-original-host": ["alice.boop.ad", "mallory.boop.ad"], "x-boop-edge-secret": SECRET });
+    expect(twoHosts.status).toBe(400);
+  });
+
+  test("a missing Host, a junk port or an IPv6 literal gets a 400, not a 500", async () => {
+    const noHost = await raw(server, "GET / HTTP/1.1\r\nConnection: close\r\n\r\n");
+    expect(noHost.split("\r\n")[0]).toMatch(/^HTTP\/1\.1 400/);
+    for (const host of ["alice.boop.ad:abc", "[::1]:3000"]) {
+      const reply = await get(server, { host });
+      expect({ host, status: reply.status }).toEqual({ host, status: 400 });
+    }
+  });
+
+  test("a Convex failure for a hosted site is a plain 500 from the server, not Bun's error page", async () => {
+    const reply = await get(server, { host: "broken.boop.ad" });
+    expect(reply.status).toBe(500);
+    expect(reply.body).toBe("boop tripped while serving this. Try again in a moment.");
   });
 
   test("an unknown site gets the 404 page with its hostname", async () => {

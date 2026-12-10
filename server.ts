@@ -255,7 +255,8 @@ const server = Bun.serve({
         const did = await serveDidPath(request, process.env.CONVEX_HTTP_URL || process.env.VITE_CONVEX_HTTP_URL);
         return did ?? serveApp(request);
       }
-      return serveHostedSite(request, hostname);
+      // Awaited so a failure lands in the catch below, not in Bun's default error page.
+      return await serveHostedSite(request, hostname);
     } catch (error) {
       console.error("[server] request failed", error);
       return new Response("boop tripped while serving this. Try again in a moment.", {
