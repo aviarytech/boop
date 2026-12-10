@@ -170,7 +170,7 @@ Setting the Railway secret before the Worker sends it (step 3 before step 2) mak
 
 Rotate right away if the value may have leaked (pasted somewhere, copied into a PR environment, shown in a log), and whenever someone with access to it leaves.
 
-**Keeping the secret out of PR environments.** The Friends project's PR environments use production as their base, and the base environment is one setting for the whole project (boop, cipps, loquency and the rest), so it can't be changed for boop alone. Railway copies every production variable into a new PR environment **except sealed ones**. That is why `ORIGIN_EDGE_SECRET` and `ORIGIN_EDGE_SECRET_PREVIOUS` must be sealed (variable's ⋮ menu → Seal; sealing can't be undone). Previews don't need the secret: without it they run in legacy mode, and they serve the app on their own `*.up.railway.app` domain by Host. If a PR environment ever has the secret, delete it there and rotate.
+**Keeping the secret out of PR environments.** The Friends project's PR environments use production as their base, and the base environment is one setting for the whole project (boop, cipps, loquency and the rest), so it can't be changed for boop alone. Railway copies every production variable into a new PR environment **except sealed ones**. That is why `ORIGIN_EDGE_SECRET` and `ORIGIN_EDGE_SECRET_PREVIOUS` must be sealed (variable's ⋮ menu → Seal; sealing can't be undone). Production's `ORIGIN_EDGE_SECRET` was sealed on 2026-12-10. Previews don't need the secret: without it they run in legacy mode, and they serve the app on their own `*.up.railway.app` domain by Host. If a PR environment ever has the secret, delete it there and rotate.
 
 ### Cloudflare for SaaS setup
 
