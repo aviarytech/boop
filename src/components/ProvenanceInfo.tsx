@@ -1,11 +1,13 @@
-import { anchorExplorerUrl, type AnchorRecordCheck } from "../../convex/lib/anchorSnapshot";
+import { anchorExplorerUrl } from "../../convex/lib/anchorSnapshot";
 import {
   anchorCheckKey,
   anchorDisplayState,
+  anchorStateLabel,
   anchoredEventLabel,
   checkAnchorRows,
   isShownOnBitcoin,
   type AnchorDisplayState,
+  type AnchorRowCheck,
 } from "../lib/anchorDisplay";
 import { legacyActionEvidence } from "../../shared/legacyActionEvidence";
 import { Icon, type IconName } from "./ui/Icon";
@@ -272,7 +274,7 @@ function ProvenanceSection({
  * its record check finishes, and "unverified" if the check rejects it: never "on Bitcoin" on its say-so.
  */
 function useAnchorDisplayStates(anchors: readonly Doc<"bitcoinAnchors">[] | undefined): (anchor: Doc<"bitcoinAnchors">) => AnchorDisplayState {
-  const [checks, setChecks] = useState<Record<string, AnchorRecordCheck>>({});
+  const [checks, setChecks] = useState<Record<string, AnchorRowCheck>>({});
   useEffect(() => {
     if (!anchors?.length) return;
     let cancelled = false;
@@ -297,6 +299,8 @@ function AnchorStatusBadge({ state }: { state: AnchorDisplayState }) {
     checking: { ...neutral, icon: "clock", label: "Checking" },
     "unverified-legacy": { ...neutral, icon: "x", label: "Unverified (older format)" },
     unverified: { ...neutral, icon: "x", label: "Unverified" },
+    // Plain HTTP: the hash can't be checked here, so the row is neither confirmed nor rejected.
+    unchecked: { ...neutral, icon: "clock", label: anchorStateLabel("unchecked") },
     pending: {
       bg: "bg-yellow-100 dark:bg-yellow-900/30",
       text: "text-yellow-700 dark:text-yellow-400",
@@ -345,6 +349,7 @@ function BitcoinAnchorRow({ anchor, state }: { anchor: Doc<"bitcoinAnchors">; st
   const txidNote =
     state === "simulated" ? " (simulated, not on Bitcoin)"
     : state === "unverified" || state === "unverified-legacy" ? " (not verified)"
+    : state === "unchecked" ? " (not checked)"
     : "";
 
   return (

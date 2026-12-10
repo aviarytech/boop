@@ -23,6 +23,8 @@ export interface ScenarioOptions {
     contentHash?: string; stateSnapshot?: string; snapshotVersion?: number;
     blockHeight?: number; confirmations?: number;
   }[];
+  /** Removes crypto.subtle before the app loads, as on a plain-HTTP origin. */
+  insecureContext?: boolean;
 }
 
 interface FixtureState {
