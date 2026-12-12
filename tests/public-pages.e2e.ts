@@ -22,7 +22,7 @@ test('quickstart loads directly with the task walkthrough and endpoint reference
   await expect(browser).toHaveURL('/docs/quickstart');
   await expect(screen.getByRole('heading', 'An agent completing a task in 5 minutes, with curl.', { level: 1 }))
     .toBeVisible();
-  for (const heading of ['0 · Grab a list', '1 · Get a token', '2 · Add an item', '3 · Check it off', '4 · See what happened', 'Endpoint reference']) {
+  for (const heading of ['0 · Grab a list', '1 · Get an API key', '2 · Add an item', '3 · Check it off', '4 · See what happened', 'Endpoint reference']) {
     await expect(screen.getByRole('heading', heading, { level: 2 })).toBeVisible();
   }
   await expect(screen.getByRole('table')).toContainText('POST /api/items/add');
@@ -32,4 +32,15 @@ test('quickstart loads directly with the task walkthrough and endpoint reference
   await expect(browser).toHaveURL('/');
   await expect(screen.getByRole('heading', /Every checkmark/, { level: 1 }))
     .toContainText('says who made it.');
+});
+
+test('skill page loads from the quickstart with install, key and work steps', async ({ app, screen, browser }) => {
+  await app.open('/docs/quickstart');
+  await screen.getByRole('link', 'Install the boop skill').tap();
+  await expect(browser).toHaveURL('/docs/skill');
+  await expect(screen.getByRole('heading', 'Give your agent a list to work.', { level: 1 }))
+    .toBeVisible();
+  for (const heading of ['1 · Install', '2 · Give it a key', '3 · Ask it to work', 'Using another agent?']) {
+    await expect(screen.getByRole('heading', heading, { level: 2 })).toBeVisible();
+  }
 });
