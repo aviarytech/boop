@@ -171,6 +171,8 @@ export function ApiKeysSection({ onUnsavedKeyChange }: ApiKeysSectionProps = {})
       setKeys(current => current?.filter(k => k.id !== id) ?? current);
       setCreated(current => (current?.id === id ? null : current));
       closeConfirm();
+      // The row (and the focused button in it) is gone: land on the key on screen, or the label.
+      requestAnimationFrame(() => (keyFieldRef.current ?? labelRef.current)?.focus());
       // Refetch rather than drop in-flight responses: a list started before
       // the revoke may be the only one that includes a key created meanwhile.
       void load();

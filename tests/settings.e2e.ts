@@ -220,6 +220,7 @@ test.describe("Settings → API keys", () => {
     await prompt.getByRole("button", "Go back to the key").tap();
     await expect(prompt).toHaveCount(0);
     await expect(section.getByLabel("New API key")).toHaveValue(raw);
+    await expect(section.getByLabel("New API key")).toBeFocused();
 
     // The footer Done asks too, and "Close anyway" closes.
     await screen.getByRole("button", /^Done$/).tap();
@@ -256,5 +257,42 @@ test.describe("Settings → API keys", () => {
 
     await expect(section.getByRole("listitem").filter({ hasText: "race-new" })).toBeVisible({ timeout: 6000 });
     await expect(section.getByRole("listitem").filter({ hasText: "Old script" })).toHaveCount(0);
+  });
+
+  test("19. Close anyway finishes what asked: Your Profile and Log out", async ({ screen, browser, scenario }) => {
+    await openSettings(scenario, screen);
+    const section = keysSection(screen);
+    const prompt = screen.getByRole("alertdialog", /saved this key/);
+
+    await section.getByLabel("Key label").fill("Profile trip");
+    await section.getByRole("button", "Create key").tap();
+    await screen.getByRole("link", /Your Profile/).click();
+    await expect(prompt).toBeVisible();
+    await expect(browser).toHaveURL("/d");
+    await prompt.getByRole("button", "Close anyway").tap();
+    await expect(browser).toHaveURL("/profile", { timeout: 10000 });
+  });
+
+  test("20. Close anyway after Log out signs out; the prompt keeps Tab inside", async ({ screen, browser, scenario }) => {
+    await openSettings(scenario, screen);
+    const section = keysSection(screen);
+    const prompt = screen.getByRole("alertdialog", /saved this key/);
+
+    await section.getByLabel("Key label").fill("Logout trip");
+    await section.getByRole("button", "Create key").tap();
+    await screen.getByRole("button", /^Log out$/).tap();
+    await expect(prompt).toBeVisible();
+    expect(scenario.httpCalls.some(call => call.path === "/auth/logout")).toBe(false);
+
+    // Tab cycles between the prompt's two buttons only.
+    await expect(prompt.getByRole("button", "Go back to the key")).toBeFocused();
+    await browser.keyboard.press("Tab");
+    await expect(prompt.getByRole("button", "Close anyway")).toBeFocused();
+    await browser.keyboard.press("Tab");
+    await expect(prompt.getByRole("button", "Go back to the key")).toBeFocused();
+
+    await prompt.getByRole("button", "Close anyway").tap();
+    await expect(screen.getByRole("heading", "Settings")).not.toBeVisible({ timeout: 5000 });
+    expect(scenario.httpCalls.some(call => call.path === "/auth/logout")).toBe(true);
   });
 });
