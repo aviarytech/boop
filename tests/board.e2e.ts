@@ -212,6 +212,28 @@ test.describe('Board view', () => {
     await expect.poll(() => pageLeft('done')).toBe(16);
   });
 
+  test('on a phone, holding a card at the bottom of the screen scrolls down to later slots', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    const items = Array.from({ length: 40 }, (_, i) => ({ name: `Bulk ${String(i + 1).padStart(3, '0')}`, groceryAisle: 'planned', order: i }));
+    await openList(scenario, screen, { ...BOARD, items });
+    await expect(screen.getByRole('button', /^Bulk 001\./)).toBeVisible();
+
+    const from = await centreOf(browser, await cardSelector(browser, 'Bulk 001'));
+    await browser.mouse.move(from.x, from.y);
+    await browser.mouse.down();
+    for (let i = 1; i <= 12; i++) await browser.mouse.move(from.x, from.y + ((832 - from.y) * i) / 12);
+    await browser.evaluate(() => new Promise<null>(r => setTimeout(() => r(null), 1600)));
+    // The page has scrolled on; let go back inside the column.
+    for (let i = 1; i <= 6; i++) await browser.mouse.move(from.x, 832 - (232 * i) / 6);
+    await browser.mouse.up();
+
+    await expect.poll(async () => {
+      const state = await scenario.state();
+      const column = state.items.filter(i => i.groceryAisle === 'planned').sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      return column.findIndex(i => i.name === 'Bulk 001');
+    }).toBeGreaterThan(15);
+  });
+
   test('marks a card done with its checkbox and back again from Done', async ({ screen, scenario, browser }) => {
     await openBoard(scenario, screen, browser);
 

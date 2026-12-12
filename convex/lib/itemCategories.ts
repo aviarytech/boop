@@ -199,6 +199,61 @@ export function moveCategory(categories: Category[], id: string, direction: "up"
   return normaliseOrder(withOtherLast(next));
 }
 
+export interface BoardPlan {
+  categories: Category[];
+  /** Where each open item's current aisle goes; anything missing is filed into the first column. */
+  columnFor: (aisle: string | undefined) => string;
+}
+
+/**
+ * Plans turning a list into a board without losing anyone's filing.
+ * `previous` is what the list shows today; `inUse` are aisles open items sit in;
+ * `legacy` are the list's old custom aisles.
+ * - An aisle in use keeps its place as a column, after the new columns.
+ * - An aisle whose name matches a new column is merged into it (its items move with it).
+ * - Unused legacy aisles are kept only while there is room under MAX_BOARD_COLUMNS.
+ * - If the aisles in use don't fit beside the new columns, it refuses rather than refile them.
+ */
+export function planBoard(
+  columns: { name: string; emoji: string }[],
+  previous: Category[],
+  inUse: Set<string>,
+  legacy: Set<string>
+): BoardPlan {
+  const fresh = boardCategories(columns);
+  const freshIds = new Set(fresh.map((c) => c.id));
+  const byName = new Map(fresh.map((c) => [c.name.toLowerCase(), c.id]));
+  const alias = new Map<string, string>();
+  const candidates: Category[] = [];
+  for (const c of previous) {
+    if (c.id === OTHER_CATEGORY_ID || !(inUse.has(c.id) || legacy.has(c.id))) continue;
+    if (freshIds.has(c.id)) continue;
+    const same = byName.get(c.name.toLowerCase());
+    if (same) alias.set(c.id, same);
+    else candidates.push(c);
+  }
+  const room = MAX_BOARD_COLUMNS - columns.length;
+  const needed = candidates.filter((c) => inUse.has(c.id));
+  if (needed.length > room) {
+    throw new CategoryError(
+      `This list already uses ${needed.length} other aisles, so the board would have more than ${MAX_BOARD_COLUMNS} columns. Start with ${Math.max(1, MAX_BOARD_COLUMNS - needed.length)} columns or fewer.`
+    );
+  }
+  let spare = room - needed.length;
+  const keep = candidates.filter((c) => inUse.has(c.id) || (spare-- > 0));
+  const categories = boardCategories(columns, keep);
+  const ids = new Set(categories.map((c) => c.id));
+  const first = categories[0].id;
+  return {
+    categories,
+    columnFor: (aisle) => {
+      if (!aisle || aisle === OTHER_CATEGORY_ID) return first;
+      const target = alias.get(aisle) ?? aisle;
+      return ids.has(target) ? target : first;
+    },
+  };
+}
+
 /**
  * The set a list gets when it is first shown as a board: these columns, in this
  * order, then any categories in `keep` (aisles the list's items are already

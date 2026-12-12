@@ -255,6 +255,39 @@ test("setUpBoard keeps items already filed in an aisle, and legacy aisles, as co
   assert.equal(result.kept, 2);
 });
 
+test("setUpBoard merges an old aisle into the new column with the same name, items included", async () => {
+  const ctx = makeCtx({
+    list: { customAisles: [{ id: "rev1", name: "In review", emoji: "🔍", order: 99 }] },
+    items: [{ _id: "pr", name: "PR 12", groceryAisle: "rev1" }],
+  });
+
+  await call("setUpBoard", ctx, { columns: STARTER });
+
+  const list = ctx.rows.lists[0];
+  const review = list.itemCategories.find((c) => c.name === "In review");
+  assert.equal(list.itemCategories.filter((c) => c.name === "In review").length, 1);
+  assert.equal(ctx.rows.items[0].groceryAisle, review.id);
+});
+
+test("setUpBoard keeps a board within the column limit", async () => {
+  const many = (n, prefix) => Array.from({ length: n }, (_, i) => ({ name: `${prefix} ${i + 1}`, emoji: "" }));
+  const legacy = Array.from({ length: 10 }, (_, i) => ({ id: `old${i}`, name: `Old ${i}`, emoji: "", order: 90 + i }));
+
+  // Unused old aisles fill only the room that is left.
+  const roomy = makeCtx({ list: { customAisles: legacy } });
+  await call("setUpBoard", roomy, { columns: many(15, "Step") });
+  assert.equal(roomy.rows.lists[0].itemCategories.filter((c) => c.id !== "other").length, 20);
+
+  // Aisles items sit in are never dropped: setup refuses instead.
+  const full = makeCtx({
+    list: { customAisles: legacy },
+    items: legacy.map((a) => ({ _id: `in-${a.id}`, name: a.name, groceryAisle: a.id })),
+  });
+  await assert.rejects(() => call("setUpBoard", full, { columns: many(15, "Step") }), /more than 20 columns/);
+  assert.equal(full.rows.lists[0].itemCategories, undefined);
+  assert.equal(full.rows.items[0].groceryAisle, "old0");
+});
+
 test("setUpBoard never overwrites columns a list already has", async () => {
   const own = [
     { id: "luggage", name: "Luggage", emoji: "🧳", order: 0 },

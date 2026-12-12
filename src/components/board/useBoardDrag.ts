@@ -71,6 +71,8 @@ interface Live {
   edgeSince?: number;
   edgeDir?: number;
   lastScrollLeft?: number;
+  /** What scrolls the page vertically (on a phone, card lists don't scroll on their own). */
+  page?: HTMLElement | null;
 }
 
 function columnEls(board: HTMLElement) {
@@ -96,6 +98,15 @@ function measure(board: HTMLElement, draggedId: string): Map<string, number[]> {
 
 function contains(r: DOMRect, x: number, y: number) {
   return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+/** The nearest ancestor that scrolls vertically, else the document's scroller. */
+function pageScroller(el: HTMLElement): HTMLElement | null {
+  for (let n = el.parentElement; n; n = n.parentElement) {
+    const y = getComputedStyle(n).overflowY;
+    if ((y === "auto" || y === "scroll") && n.scrollHeight > n.clientHeight) return n;
+  }
+  return document.scrollingElement as HTMLElement | null;
 }
 
 /** Scrolls a snapping pager one page left or right of the page nearest its start edge. */
@@ -191,6 +202,22 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
       if (speed && list.scrollHeight > list.clientHeight) {
         list.scrollTop += Math.sign(speed) * Math.min(MAX_SPEED, Math.abs(speed) / 2 + 2);
         moved = true;
+      }
+    }
+    // No card list scrolled: scroll the page when the pointer is near the top or bottom of the screen.
+    if (!moved) {
+      if (drag.page === undefined) drag.page = pageScroller(board);
+      const page = drag.page;
+      if (page) {
+        const r = page === document.scrollingElement ? { top: 0, bottom: window.innerHeight } : page.getBoundingClientRect();
+        const top = Math.max(r.top, 0);
+        const bottom = Math.min(r.bottom, window.innerHeight);
+        const speed = drag.y < top + EDGE ? -(top + EDGE - drag.y) : drag.y > bottom - EDGE ? drag.y - (bottom - EDGE) : 0;
+        if (speed) {
+          const before = page.scrollTop;
+          page.scrollTop += Math.sign(speed) * Math.min(MAX_SPEED, Math.abs(speed) / 2 + 2);
+          if (page.scrollTop !== before) moved = true;
+        }
       }
     }
     if (moved) {

@@ -10,7 +10,7 @@ import {
 } from '../../shared/actionRecord.ts';
 import { deriveExplorerRows } from '../../src/lib/explorer.ts';
 import {
-  addCategory, boardCategories, deleteCategory, hasOwnCategories, materialiseCategories, moveCategory, renameCategory, setCategoryEmoji,
+  addCategory, deleteCategory, hasOwnCategories, materialiseCategories, moveCategory, planBoard, renameCategory, setCategoryEmoji,
 } from '../../convex/lib/itemCategories.ts';
 
 const TS_ZERO = 'AAAAAAAAAAA=';
@@ -352,12 +352,12 @@ async function apply(account, endpoint, args) {
       const previous = materialiseCategories(undefined, list.customAisles);
       const legacy = new Set((list.customAisles ?? []).map(c => c.id));
       const inUse = new Set(open.map(i => i.groceryAisle).filter(Boolean));
-      const set = boardCategories(args.columns, previous.filter(c => c.id !== 'other' && (legacy.has(c.id) || inUse.has(c.id))));
-      const ids = new Set(set.map(c => c.id));
+      const { categories: set, columnFor } = planBoard(args.columns, previous, inUse, legacy);
       let filed = 0;
       for (const i of open) {
-        if (i.groceryAisle && i.groceryAisle !== 'other' && ids.has(i.groceryAisle)) continue;
-        i.groceryAisle = set[0].id;
+        const column = columnFor(i.groceryAisle);
+        if (column === i.groceryAisle) continue;
+        i.groceryAisle = column;
         filed += 1;
       }
       list.itemCategories = set;

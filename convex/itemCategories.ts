@@ -17,7 +17,7 @@ import {
   type Category,
   OTHER_CATEGORY_ID,
   addCategory,
-  boardCategories,
+  planBoard,
   CategoryError,
   deleteCategory,
   hasOwnCategories,
@@ -169,16 +169,14 @@ export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutatio
     const previous = materialiseCategories(undefined, list.customAisles);
     const legacy = new Set((list.customAisles ?? []).map((c) => c.id));
     const inUse = new Set(open.map((item) => item.groceryAisle).filter((id): id is string => !!id));
-    const keep = previous.filter((c) => c.id !== OTHER_CATEGORY_ID && (legacy.has(c.id) || inUse.has(c.id)));
-    const set = boardCategories(args.columns, keep);
-    const first = set[0].id;
-    const ids = new Set(set.map((c) => c.id));
+    const { categories: set, columnFor } = planBoard(args.columns, previous, inUse, legacy);
 
     const now = Date.now();
     let filed = 0;
     for (const item of open) {
-      if (item.groceryAisle && item.groceryAisle !== OTHER_CATEGORY_ID && ids.has(item.groceryAisle)) continue;
-      await ctx.db.patch(item._id, { groceryAisle: first, updatedAt: now });
+      const column = columnFor(item.groceryAisle);
+      if (column === item.groceryAisle) continue;
+      await ctx.db.patch(item._id, { groceryAisle: column, updatedAt: now });
       filed += 1;
     }
 
