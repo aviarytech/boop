@@ -1,4 +1,5 @@
 import { authErrorData } from "./authError";
+import { isConflictError } from "./itemFields";
 /**
  * Shared HTTP response helpers for Convex HTTP actions.
  *
@@ -74,9 +75,16 @@ export function handlerErrorResponse(
   fallbackMessage: string
 ): Response {
   const auth = authErrorData(error);
-  if (auth) return auth.code === "FORBIDDEN"
-    ? errorResponse(request, "Not authorized", 403)
-    : errorResponse(request, "Authentication required", 401);
+  if (auth?.code === "FORBIDDEN") {
+    // Scopes are checked before any resource is read (lib/authenticated.ts), so
+    // naming the missing scope discloses nothing about whether a resource exists.
+    const scope = /^Missing scope: ([a-z]+:[a-z]+)$/.exec(auth.message)?.[1];
+    return scope
+      ? jsonResponse(request, { error: "Not authorized", code: "missing_scope", requiredScope: scope }, 403)
+      : errorResponse(request, "Not authorized", 403);
+  }
+  if (auth) return errorResponse(request, "Authentication required", 401);
+  if (isConflictError(error)) return jsonResponse(request, { error: "Item has changed", code: "conflict" }, 409);
   const message = error instanceof Error ? error.message : "";
   if (/Authentication required|Invalid or expired token|Invalid API key|User not found/i.test(message)) return errorResponse(request, "Authentication required", 401);
   if (/not authorized|Only the list|Missing scope|Identity assertion/i.test(message)) {
