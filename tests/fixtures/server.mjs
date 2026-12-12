@@ -507,9 +507,11 @@ const backend = Bun.serve({
             ws.send(JSON.stringify({ type: 'MutationResponse', requestId: msg.requestId, success: true, result, ts: TS_ZERO, logLines: [] }));
             for (const socket of sockets) if (socket.data.account === account) transition(socket);
           } catch (error) {
-            if (!error.message.startsWith('PLAN_LIMIT') && !error.errorData) account?.errors.push(error.message);
+            // A ConvexError (like CategoryError) carries its data to the client, as in production.
+            const errorData = error.errorData ?? (error.data && typeof error.data === 'object' ? error.data : undefined);
+            if (!error.message.startsWith('PLAN_LIMIT') && !errorData) account?.errors.push(error.message);
             ws.send(JSON.stringify({ type: 'MutationResponse', requestId: msg.requestId, success: false, result: error.message,
-              ...(error.errorData ? { errorData: error.errorData } : {}), logLines: [] }));
+              ...(errorData ? { errorData } : {}), logLines: [] }));
           }
           return;
         }

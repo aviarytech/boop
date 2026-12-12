@@ -283,9 +283,47 @@ test("setUpBoard keeps a board within the column limit", async () => {
     list: { customAisles: legacy },
     items: legacy.map((a) => ({ _id: `in-${a.id}`, name: a.name, groceryAisle: a.id })),
   });
-  await assert.rejects(() => call("setUpBoard", full, { columns: many(15, "Step") }), /more than 20 columns/);
+  await assert.rejects(() => call("setUpBoard", full, { columns: many(15, "Step") }), (e) => {
+    // A ConvexError, so production keeps the text for the person to read.
+    assert.equal(e.data?.code, "CATEGORY");
+    assert.match(e.data.message, /more than 20 columns\. Start with 10 columns or fewer\./);
+    return true;
+  });
   assert.equal(full.rows.lists[0].itemCategories, undefined);
   assert.equal(full.rows.items[0].groceryAisle, "old0");
+});
+
+test("setUpBoard says when the aisles in use can't fit on any board", async () => {
+  const legacy = Array.from({ length: 20 }, (_, i) => ({ id: `old${i}`, name: `Old ${i}`, emoji: "", order: 90 + i }));
+  const ctx = makeCtx({
+    list: { customAisles: legacy },
+    items: legacy.map((a) => ({ _id: `in-${a.id}`, name: a.name, groceryAisle: a.id })),
+  });
+  await assert.rejects(() => call("setUpBoard", ctx, { columns: [{ name: "Only", emoji: "" }] }), /at most 20 columns\. Put items in fewer aisles first\./);
+});
+
+test("setUpBoard treats old aisle names that differ only in case or spaces as one column", async () => {
+  const ctx = makeCtx({
+    list: { customAisles: [
+      { id: "rev2", name: "in review ", emoji: "", order: 97 },
+      { id: "bulk1", name: "Bulk", emoji: "", order: 98 },
+      { id: "bulk2", name: "bulk", emoji: "", order: 99 },
+    ] },
+    items: [
+      { _id: "pr", name: "PR 13", groceryAisle: "rev2" },
+      { _id: "rice", name: "Rice", groceryAisle: "bulk2" },
+    ],
+  });
+
+  await call("setUpBoard", ctx, { columns: STARTER });
+
+  const cats = ctx.rows.lists[0].itemCategories;
+  const named = (n) => cats.filter((c) => c.name.trim().toLowerCase() === n);
+  assert.equal(named("in review").length, 1);
+  assert.equal(named("bulk").length, 1);
+  const aisle = (id) => ctx.rows.items.find((i) => i._id === id).groceryAisle;
+  assert.equal(aisle("pr"), named("in review")[0].id);
+  assert.equal(aisle("rice"), named("bulk")[0].id);
 });
 
 test("setUpBoard never overwrites columns a list already has", async () => {

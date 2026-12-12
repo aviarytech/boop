@@ -17,6 +17,8 @@
  * mutations share one implementation of the rules.
  */
 
+import { ConvexError } from "convex/values";
+
 
 
 export interface Category {
@@ -111,7 +113,26 @@ function withOtherLast(categories: Category[]): Category[] {
   return other ? [...rest, other] : [...rest, { id: OTHER_CATEGORY_ID, name: "Other", emoji: "🛒", order: rest.length }];
 }
 
-export class CategoryError extends Error {}
+type CategoryErrorData = { code: "CATEGORY"; message: string };
+
+/**
+ * A rule a person broke while editing columns. Its message is written for them,
+ * so it is a ConvexError: production keeps its text, where a plain Error's is redacted.
+ */
+export class CategoryError extends ConvexError<CategoryErrorData> {
+  constructor(message: string) {
+    super({ code: "CATEGORY", message });
+    this.message = message;
+  }
+}
+
+/** The person-facing message of a CategoryError that crossed the wire, if this is one. */
+export function categoryErrorMessage(error: unknown): string | null {
+  if (!error || typeof error !== "object" || !("data" in error)) return null;
+  const data = (error as { data: unknown }).data;
+  if (!data || typeof data !== "object" || !("code" in data) || !("message" in data)) return null;
+  return data.code === "CATEGORY" && typeof data.message === "string" ? data.message : null;
+}
 
 function assertEditable(id: string, action: string): void {
   if (id === OTHER_CATEGORY_ID) {
@@ -222,25 +243,36 @@ export function planBoard(
 ): BoardPlan {
   const fresh = boardCategories(columns);
   const freshIds = new Set(fresh.map((c) => c.id));
-  const byName = new Map(fresh.map((c) => [c.name.toLowerCase(), c.id]));
+  // Old data can hold names that differ only in case or spaces: those are one column.
+  const key = (name: string) => name.trim().toLowerCase();
+  const byName = new Map(fresh.map((c) => [key(c.name), c.id]));
   const alias = new Map<string, string>();
   const candidates: Category[] = [];
   for (const c of previous) {
     if (c.id === OTHER_CATEGORY_ID || !(inUse.has(c.id) || legacy.has(c.id))) continue;
     if (freshIds.has(c.id)) continue;
-    const same = byName.get(c.name.toLowerCase());
-    if (same) alias.set(c.id, same);
-    else candidates.push(c);
+    const same = byName.get(key(c.name));
+    if (same) {
+      alias.set(c.id, same);
+      continue;
+    }
+    const name = c.name.trim() || c.id;
+    byName.set(key(name), c.id);
+    candidates.push({ ...c, name });
   }
+  // An aisle that only merged into another is still "in use" through it.
+  const used = (c: Category) => inUse.has(c.id) || [...alias].some(([from, to]) => to === c.id && inUse.has(from));
   const room = MAX_BOARD_COLUMNS - columns.length;
-  const needed = candidates.filter((c) => inUse.has(c.id));
+  const needed = candidates.filter(used);
   if (needed.length > room) {
     throw new CategoryError(
-      `This list already uses ${needed.length} other aisles, so the board would have more than ${MAX_BOARD_COLUMNS} columns. Start with ${Math.max(1, MAX_BOARD_COLUMNS - needed.length)} columns or fewer.`
+      needed.length >= MAX_BOARD_COLUMNS
+        ? `This list already uses ${needed.length} other aisles, and a board holds at most ${MAX_BOARD_COLUMNS} columns. Put items in fewer aisles first.`
+        : `This list already uses ${needed.length} other aisles, so the board would have more than ${MAX_BOARD_COLUMNS} columns. Start with ${MAX_BOARD_COLUMNS - needed.length} columns or fewer.`
     );
   }
   let spare = room - needed.length;
-  const keep = candidates.filter((c) => inUse.has(c.id) || (spare-- > 0));
+  const keep = candidates.filter((c) => used(c) || (spare-- > 0));
   const categories = boardCategories(columns, keep);
   const ids = new Set(categories.map((c) => c.id));
   const first = categories[0].id;

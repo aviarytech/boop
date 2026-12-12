@@ -90,6 +90,21 @@ test.describe('Board view', () => {
     expect(state.items.find(i => i.name === 'Old task')?.groceryAisle).toBeUndefined();
   });
 
+  test('a setup the board can\'t hold explains why in plain words', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    const aisles = ['produce', 'bakery', 'deli', 'meat', 'dairy', 'frozen', 'beverages', 'snacks', 'canned', 'pasta', 'condiments', 'baking', 'breakfast', 'household', 'health'];
+    await openList(scenario, screen, { items: aisles.map(a => ({ name: `From ${a}`, groceryAisle: a })) });
+
+    await screen.getByRole('button', 'Board').click();
+    await screen.getByRole('button', 'Column').click();
+    await screen.getByRole('textbox', 'Column 6 name').fill('Shipped');
+    await screen.getByRole('button', 'Create board').click();
+
+    const alert = screen.getByRole('alert');
+    await expect(alert).toHaveText('This list already uses 15 other aisles, so the board would have more than 20 columns. Start with 5 columns or fewer.');
+    expect((await scenario.state()).lists[0].itemCategories).toBeUndefined();
+  });
+
   test('moves a card to another column by dragging it', async ({ screen, scenario, browser }) => {
     await openBoard(scenario, screen, browser);
 

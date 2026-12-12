@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { errorText } from "./errorText";
 import { useMutation, useQuery } from "../../lib/authenticatedConvex";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -89,12 +90,6 @@ function useMediaQuery(query: string): boolean {
     return () => mq.removeEventListener("change", on);
   }, [query]);
   return matches;
-}
-
-function errorText(e: unknown, fallback: string): string {
-  if (!(e instanceof Error)) return fallback;
-  const m = e.message.match(/(?:Uncaught \w*Error: )?([^\n]+?)(?:\s+at\s|\n|$)/);
-  return m?.[1]?.replace(/^\[.*?\]\s*/, "").replace(/^.*Uncaught \w*Error: /, "") || fallback;
 }
 
 function position(index: number, total: number) {

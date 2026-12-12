@@ -7,6 +7,7 @@
 
 import { useState } from "react";
 import { Icon } from "../ui/Icon";
+import { errorText } from "./errorText";
 import { MAX_BOARD_COLUMNS, MAX_CATEGORY_NAME_LENGTH } from "../../lib/categories";
 
 export interface StarterColumn {
@@ -56,7 +57,7 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
     try {
       await onCreate(cleaned);
     } catch (e) {
-      setError(e instanceof Error ? e.message.replace(/^.*Uncaught \w*Error: /, "").split("\n")[0] : "Couldn't create the board. Try again.");
+      setError(errorText(e, "Couldn't create the board. Try again."));
       setBusy(false);
     }
   };
