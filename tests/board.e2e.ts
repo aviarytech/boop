@@ -125,7 +125,19 @@ test.describe('Board view', () => {
     expect(seen.focused).toBe('Create board');
     expect(seen.top).toBeGreaterThanOrEqual(0);
     expect(seen.bottom).toBeLessThanOrEqual(seen.height);
+    expect(await browser.evaluate(() => {
+      const button = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Create board');
+      return button?.getAttribute('aria-describedby') === document.querySelector('[role="alert"]')?.id;
+    })).toBe(true);
     await scenario.takeRefusals();
+
+    // Editing the columns clears the stale refusal: the form's own reason shows instead,
+    // and once the columns fit there is no alert at all.
+    await screen.getByRole('textbox', 'Column 1 name').fill('In review');
+    await expect(screen.getByRole('alert')).toHaveText('Two columns are called “in review”.');
+    await screen.getByRole('textbox', 'Column 1 name').fill('Waiting on me');
+    await screen.getByRole('button', 'Remove Shipped').click();
+    await expect(screen.getByRole('alert')).not.toBeVisible();
   });
 
   test('moves a card to another column by dragging it', async ({ screen, scenario, browser }) => {

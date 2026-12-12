@@ -5,7 +5,7 @@
  * the first column; nothing is guessed.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
 import { errorText } from "./errorText";
 import { MAX_BOARD_COLUMNS, MAX_CATEGORY_NAME_LENGTH } from "../../lib/categories";
@@ -45,8 +45,14 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
     alertRef.current?.scrollIntoView({ block: "nearest" });
   }, [error, busy]);
 
+  const alertId = useId();
+  // Any edit to the columns makes an earlier refusal stale, so it gives way to the form's own reason.
+  const edit = (change: (cols: StarterColumn[]) => StarterColumn[]) => {
+    setError(null);
+    setColumns(change);
+  };
   const update = (key: number, patch: Partial<StarterColumn>) =>
-    setColumns((cols) => cols.map((c) => (c.key === key ? { ...c, ...patch } : c)));
+    edit((cols) => cols.map((c) => (c.key === key ? { ...c, ...patch } : c)));
 
   const cleaned = columns.map((c) => ({ name: c.name.trim(), emoji: c.emoji.trim() })).filter((c) => c.name);
   const names = cleaned.map((c) => c.name.toLowerCase());
@@ -109,7 +115,7 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
                 />
                 <button
                   type="button"
-                  onClick={() => setColumns((cols) => cols.filter((c) => c.key !== col.key))}
+                  onClick={() => edit((cols) => cols.filter((c) => c.key !== col.key))}
                   aria-label={`Remove ${col.name || `column ${i + 1}`}`}
                   className="board-focus inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--boop-muted)] hover:bg-[var(--boop-card)] hover:text-[var(--boop-ink)]"
                 >
@@ -121,7 +127,7 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
               <li>
                 <button
                   type="button"
-                  onClick={() => setColumns((cols) => [...cols, { key: Math.max(-1, ...cols.map((c) => c.key)) + 1, name: "", emoji: "" }])}
+                  onClick={() => edit((cols) => [...cols, { key: Math.max(-1, ...cols.map((c) => c.key)) + 1, name: "", emoji: "" }])}
                   className="board-focus inline-flex h-11 items-center gap-1.5 rounded-xl px-3 text-[15px] font-semibold text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"
                 >
                   <Icon name="plus" className="h-4 w-4" />
@@ -132,12 +138,13 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
           </ul>
 
           {(problem || error) && (
-            <p ref={alertRef} role="alert" className="mt-4 text-[14px] text-[var(--danger-ink)]">{error ?? problem}</p>
+            <p ref={alertRef} id={alertId} role="alert" className="mt-4 text-[14px] text-[var(--danger-ink)]">{error ?? problem}</p>
           )}
           <div className={`${problem || error ? "mt-3" : "mt-6"} flex flex-wrap items-center gap-2.5`}>
             <button
               ref={createRef}
               type="button"
+              aria-describedby={problem || error ? alertId : undefined}
               onClick={create}
               disabled={!!problem || busy}
               className="board-focus h-12 rounded-xl bg-[var(--boop-accent)] px-5 text-[16px] font-semibold text-white hover:bg-[var(--boop-accent-deep)] disabled:opacity-50 dark:text-[var(--boop-bg)]"
