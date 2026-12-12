@@ -10,6 +10,8 @@ import { useNotifications } from '../hooks/useNotifications';
 import { useAuth } from '../hooks/useAuth';
 import { ReferralInviteCurrentUser } from './ReferralInvite';
 import { AgentEnrollmentCode } from './AgentEnrollmentCode';
+import { ApiKeysSection } from './ApiKeysSection';
+import type { SettingsSection } from '../lib/settingsSections';
 import { AGENT_ENROLLMENT_CODES_ENABLED } from '../lib/featureFlags';
 import { supportsHaptics } from '../lib/haptics';
 import { supportsPushNotifications } from '../lib/notifications';
@@ -23,6 +25,8 @@ import { useToast } from '../hooks/useToast';
 
 interface SettingsProps {
   onClose: () => void;
+  /** Scroll to this section when the panel opens. */
+  initialSection?: SettingsSection | null;
 }
 
 /** A row's icon: one muted tile so every setting reads the same. */
@@ -40,7 +44,7 @@ function RowIcon({ name, tone = 'muted' }: { name: IconName; tone?: 'muted' | 'd
   );
 }
 
-export function Settings({ onClose }: SettingsProps) {
+export function Settings({ onClose, initialSection = null }: SettingsProps) {
   const { darkMode, toggleDarkMode, hapticsEnabled, setHapticsEnabled, biometricLockEnabled, setBiometricLockEnabled, haptic } = useSettings();
   const { user, logout } = useAuth();
   const { addToast } = useToast();
@@ -77,6 +81,15 @@ export function Settings({ onClose }: SettingsProps) {
   useEffect(() => {
     biometrics.isAvailable().then(setBiometricsAvailable);
   }, []);
+
+  useEffect(() => {
+    if (!initialSection) return;
+    // After the panel has rendered its content.
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(`settings-${initialSection}`)?.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialSection]);
 
   const handleFeedbackSubmit = async () => {
     if (!feedbackBody.trim() || !convexUser?._id) return;
@@ -498,6 +511,19 @@ export function Settings({ onClose }: SettingsProps) {
             </h3>
             <div className="p-4 bg-[var(--boop-panel)] rounded-xl">
               <AgentEnrollmentCode />
+            </div>
+          </section>
+        )}
+
+        {/* API keys: for agents and scripts using the v1 API */}
+        {user && (
+          <section id="settings-api-keys" aria-labelledby="settings-api-keys-title" className="scroll-mt-4">
+            <h3 id="settings-api-keys-title" className="text-[13px] font-semibold text-[var(--boop-muted)] mb-2">
+              API keys
+            </h3>
+            <div className="p-4 bg-[var(--boop-panel)] rounded-xl">
+              {/* Keyed by account so a shown key never outlives the session that made it. */}
+              <ApiKeysSection key={user.turnkeySubOrgId} />
             </div>
           </section>
         )}

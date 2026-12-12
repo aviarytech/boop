@@ -11,6 +11,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { trackQuickstartViewed, trackLandingCtaClicked } from '../lib/analytics';
 import { PublicHeader, publicNavButton } from '../components/PublicHeader';
+import { settingsSectionHref } from '../lib/settingsSections';
 import './ApiQuickstart.css';
 
 const API_BASE =
@@ -84,6 +85,16 @@ curl -X POST ${API_BASE}/auth/verify \\
 # → {"token": "eyJ…", "user": {…}}
 
 export BOOP_TOKEN="eyJ…"`}</Code>
+          <p id="api-keys">
+            <strong>Or use an API key.</strong> For an agent that runs on its own, create a key in{' '}
+            <Link to={settingsSectionHref('api-keys')}>Settings → API keys</Link>. Pick what it may do,
+            copy it once (boop keeps only a hash, so it can't show it again), and send it in the{' '}
+            <code>X-API-Key</code> header to the <code>/api/v1</code> endpoints. Revoke it there when
+            you're done.
+          </p>
+          <Code>{`curl ${API_BASE}/api/v1/lists \\
+  -H 'X-API-Key: pa_live_…'
+# → {"lists": [...]}`}</Code>
         </section>
 
         <section>

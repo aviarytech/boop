@@ -224,6 +224,11 @@ boop lists using either a JWT session or an `X-API-Key`.
 Key management always requires a JWT session — you cannot mint or revoke a key
 with a key.
 
+Signed-in people can do the same in the app: **Settings → API keys**
+(`/d?settings=api-keys`) creates a key (label and scopes, shown once with a copy
+button), lists keys by label, prefix and creation date, and revokes them. It
+calls these endpoints with the session's JWT.
+
 - `POST /api/v1/keys` — create a key.
   - body: `{ "label": "CI Agent", "scopes": ["lists:read","items:read","items:write"] }`
   - `scopes` is optional and defaults to `["lists:read","items:read","items:write"]`.
