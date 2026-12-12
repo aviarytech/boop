@@ -48,6 +48,20 @@ the dev Convex deployment.
 
 Focused verification: `node --test scripts/originals-v5.test.mjs scripts/originals-turnkey-lists.test.mjs`.
 
+## Agents
+
+Agents work boop lists over a plain REST API with a scoped API key
+(Settings → API keys). The API is documented in [`API.md`](API.md); the
+5-minute walkthrough is at `/docs/quickstart`.
+
+The **boop Agent Skill** ([`skills/boop`](skills/boop/SKILL.md), docs page at
+`/docs/skill`) teaches Claude Code and other skill-aware agents the task loop
+and the list conventions. Install it with:
+
+```bash
+mkdir -p ~/.claude/skills && curl -sSL https://codeload.github.com/aviarytech/boop/tar.gz/main | tar -xz -C ~/.claude/skills --strip-components=2 boop-main/skills/boop
+```
+
 ## Sites
 
 boop also includes **Sites**, a public publishing surface alongside private and
