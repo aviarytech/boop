@@ -140,6 +140,74 @@ test.describe('Board view', () => {
     await expect(screen.getByRole('alert')).not.toBeVisible();
   });
 
+  test('removing a starter column moves focus to a nearby control, not the page', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, { items: [{ name: 'Ship the release' }] });
+    await screen.getByRole('button', 'Board').click();
+    await expect(screen.getByRole('heading', 'Show this list as a board')).toBeVisible();
+    // The next column's Remove button takes focus…
+    await screen.getByRole('button', 'Remove In review').click();
+    await expect(screen.getByRole('button', 'Remove In progress')).toBeFocused();
+    // …or the previous one's when the last column goes…
+    await screen.getByRole('button', 'Remove Held').click();
+    await expect(screen.getByRole('button', 'Remove Planned')).toBeFocused();
+    await screen.getByRole('button', 'Remove Waiting on me').click();
+    await expect(screen.getByRole('button', 'Remove In progress')).toBeFocused();
+    await screen.getByRole('button', 'Remove In progress').click();
+    await expect(screen.getByRole('button', 'Remove Planned')).toBeFocused();
+    // …and Add column once there are none left.
+    await screen.getByRole('button', 'Remove Planned').click();
+    await expect(screen.getByRole('button', 'Column')).toBeFocused();
+    await expect(screen.getByRole('alert')).toHaveText('Add at least one column.');
+  });
+
+  test('a double-click on Remove removes one column, not the one that slides under it', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, { items: [{ name: 'Ship the release' }] });
+    await screen.getByRole('button', 'Board').click();
+    await screen.getByRole('button', 'Remove In review').doubleTap();
+    await expect(screen.getByRole('textbox', 'Column 2 name')).toHaveValue('In progress');
+    await expect(screen.getByRole('button', 'Remove In progress')).toBeVisible();
+    await expect(screen.getByRole('textbox', 'Column 4 name')).toHaveValue('Held');
+  });
+
+  test('while Create board runs the columns are locked, and a refusal leaves focus where the person was typing', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    const aisles = ['produce', 'bakery', 'deli', 'meat', 'dairy', 'frozen', 'beverages', 'snacks', 'canned', 'pasta', 'condiments', 'baking', 'breakfast', 'household', 'health'];
+    await openList(scenario, screen, { items: aisles.map(a => ({ name: `From ${a}`, groceryAisle: a })), holdBoardSetup: true });
+
+    await screen.getByRole('button', 'Board').click();
+    await screen.getByRole('button', 'Column').click();
+    await screen.getByRole('textbox', 'Column 6 name').fill('Shipped');
+    await screen.getByRole('button', 'Create board').click();
+    await expect(screen.getByRole('button', 'Creating…')).toBeVisible();
+
+    // The six columns on their way can't be changed under them: Remove and Add are off,
+    // and typing or deleting in a name does nothing.
+    await expect(screen.getByRole('button', 'Remove Shipped')).toBeDisabled();
+    await expect(screen.getByRole('button', 'Column')).toBeDisabled();
+    const name = screen.getByRole('textbox', 'Column 6 name');
+    await name.click();
+    await name.press('Backspace');
+    await name.pressSequentially('X');
+    await expect(name).toHaveValue('Shipped');
+    await expect(name).toHaveAttribute('aria-readonly', 'true');
+
+    await scenario.releaseBoardSetup();
+
+    // The refusal is for exactly these columns, so it says why; focus stays in the name.
+    const refusal = 'This list already uses 15 other aisles, so the board would have more than 20 columns. Start with 5 columns or fewer.';
+    await expect(screen.getByRole('alert')).toHaveText(refusal);
+    await expect(screen.getByRole('button', 'Create board')).toBeEnabled();
+    await expect(name).toBeFocused();
+    expect(await scenario.takeRefusals()).toEqual([refusal]);
+    expect((await scenario.state()).lists[0].itemCategories).toBeUndefined();
+
+    // Unlocked again: the person can fix the columns.
+    await screen.getByRole('button', 'Remove Shipped').click();
+    await expect(screen.getByRole('textbox', 'Column 6 name')).toHaveCount(0);
+  });
+
   test('moves a card to another column by dragging it', async ({ screen, scenario, browser }) => {
     await openBoard(scenario, screen, browser);
 

@@ -95,7 +95,7 @@ async function seed(options) {
   }));
   const account = { key, token, options, lists, items, published: options.published ?? false,
     sequence: 0, receipts: [], calls: [], errors: [], refusals: [], nextId: 0, offline: false, dropReplayResponses: 0,
-    actionRecords: [] };
+    actionRecords: [], heldBoardSetups: [] };
   for (const list of lists) await recordAction(account, { action: 'list.created', subject: { createdAt: list.createdAt },
     after: { name: list.name, kind: 'list' } }, listAttested(list));
   for (const item of items) await recordAction(account, { action: 'item.created', subject: { listId: item.listId },
@@ -455,6 +455,12 @@ const backend = Bun.serve({
       account.options.loseTemplateResponseOnce = false;
       return new Response(null, {status:204});
     }
+    if (url.pathname === '/__e2e/release-board-setup' && account && request.method === 'POST') {
+      // Lets held setUpBoard calls run; 409 if none has arrived, so a test can't release too early.
+      if (account.heldBoardSetups.length === 0) return new Response('Nothing held', { status: 409 });
+      for (const release of account.heldBoardSetups.splice(0)) release();
+      return new Response(null, { status: 204 });
+    }
     if (url.pathname === '/__e2e/refusals' && request.method === 'POST' && account) {
       // Hands the refusals seen so far to the test and forgets them.
       return Response.json(account.refusals.splice(0));
@@ -494,6 +500,10 @@ const backend = Bun.serve({
           try {
             if (!account) throw new Error('No seeded test account');
             account.calls.push({ path: msg.udfPath, args });
+            if (msg.udfPath === 'itemCategories:setUpBoard' && account.options.holdBoardSetup) {
+              // The call is in flight from the page's point of view until the test releases it.
+              await new Promise(resolve => account.heldBoardSetups.push(resolve));
+            }
             const result = await mutation(account, msg.udfPath, args);
             if (msg.udfPath === 'templates:createListFromTemplate' && account.options.loseTemplateResponseOnce) {
               // The write committed, but the caller receives an error instead

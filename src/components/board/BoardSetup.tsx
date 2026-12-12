@@ -16,8 +16,14 @@ export interface StarterColumn {
   emoji: string;
 }
 
-/** How long after one Remove another is ignored (a double-click's second click). */
+/**
+ * A tap on Remove this soon after the last one, and this close to where it landed, is
+ * the tail of a double-tap: the next column's Remove has slid under the finger. Touch
+ * and pen report each tap as a single click, so they need this; a mouse double-click
+ * already says so with detail 2, and the keyboard has nothing sliding under it.
+ */
 export const REMOVE_GUARD_MS = 500;
+export const REMOVE_GUARD_PX = 8;
 
 // Read only from the Remove click handler, never while rendering.
 const clickTime = () => Date.now();
@@ -44,8 +50,14 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
   const alertRef = useRef<HTMLParagraphElement>(null);
   // Set before the first await so an edit in the same tick as the click is refused too.
   const creating = useRef(false);
-  // When the last Remove landed, so the second click of a double-click is ignored.
-  const lastRemoveAt = useRef(-Infinity);
+  // When and where the last tapped Remove landed, so a double-tap's second tap is ignored.
+  const lastRemove = useRef({ at: -Infinity, x: 0, y: 0 });
+  // The pointer behind the click about to arrive: "mouse", "touch", "pen", or "" for none.
+  const removePointer = useRef("");
+  const addRef = useRef<HTMLButtonElement>(null);
+  const removeRefs = useRef(new Map<number, HTMLButtonElement>());
+  // Where focus goes once a removed column has left the page: a column's key, or "add".
+  const focusAfterRemove = useRef<number | "add" | null>(null);
 
   // A refused create leaves focus on the (re-enabled) Create board button and the
   // reason in view, rather than dropping focus to the page on a phone. If the person
@@ -57,6 +69,21 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
     alertRef.current?.scrollIntoView({ block: "nearest" });
   }, [error, busy]);
 
+  // While creating, the names and emoji keep focus and caret but take no input. Not
+  // readOnly: WebKit treats a read-only field as not editable, so Backspace or Cmd+←
+  // there would navigate Back in the middle of a create. A native listener, because
+  // React's onBeforeInput doesn't see deletions. edit() refuses anything that gets past.
+  const listRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const block = (e: Event) => {
+      if (creating.current && e.cancelable) e.preventDefault();
+    };
+    list.addEventListener("beforeinput", block);
+    return () => list.removeEventListener("beforeinput", block);
+  }, [canEdit]);
+
   const alertId = useId();
   // Any edit to the columns makes an earlier refusal stale, so it gives way to the form's own reason.
   // While Create board runs the columns are locked: the board is made from what was
@@ -66,16 +93,36 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
     setError(null);
     setColumns(change);
   };
+  // Removing a column takes its button with it, so focus moves to the next column's
+  // Remove button, else the previous one's, else Add column, never to the page.
+  const remove = (key: number) => {
+    const i = columns.findIndex((c) => c.key === key);
+    focusAfterRemove.current = columns[i + 1]?.key ?? columns[i - 1]?.key ?? "add";
+    edit((cols) => cols.filter((c) => c.key !== key));
+  };
+  useEffect(() => {
+    const target = focusAfterRemove.current;
+    if (target === null) return;
+    focusAfterRemove.current = null;
+    (target === "add" ? addRef.current : removeRefs.current.get(target))?.focus();
+  }, [columns]);
   const update = (key: number, patch: Partial<StarterColumn>) =>
     edit((cols) => cols.map((c) => (c.key === key ? { ...c, ...patch } : c)));
   // The next column's Remove slides under the pointer, so a fast double-click would
-  // remove two columns. Ignore the second click of a multi-click, and any Remove
-  // within REMOVE_GUARD_MS of the one before.
+  // remove two columns. Ignore the second click of a multi-click, and a tap that lands
+  // where the last tapped Remove did within REMOVE_GUARD_MS.
   const onRemoveClick = (e: MouseEvent, key: number) => {
-    const now = clickTime();
-    if (e.detail > 1 || now - lastRemoveAt.current < REMOVE_GUARD_MS) return;
-    lastRemoveAt.current = now;
-    edit((cols) => cols.filter((c) => c.key !== key));
+    const pointer = removePointer.current;
+    removePointer.current = "";
+    if (creating.current || e.detail > 1) return;
+    if (e.detail > 0 && (pointer === "touch" || pointer === "pen")) {
+      const now = clickTime();
+      const last = lastRemove.current;
+      const samePlace = Math.abs(e.clientX - last.x) <= REMOVE_GUARD_PX && Math.abs(e.clientY - last.y) <= REMOVE_GUARD_PX;
+      if (samePlace && now - last.at < REMOVE_GUARD_MS) return;
+      lastRemove.current = { at: now, x: e.clientX, y: e.clientY };
+    }
+    remove(key);
   };
 
   const cleaned = columns.map((c) => ({ name: c.name.trim(), emoji: c.emoji.trim() })).filter((c) => c.name);
@@ -120,13 +167,13 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
 
       {canEdit ? (
         <>
-          <ul className="mt-5 flex flex-wrap gap-2" aria-label="Starter columns">
+          <ul ref={listRef} className="mt-5 flex flex-wrap gap-2" aria-label="Starter columns" aria-busy={busy || undefined}>
             {columns.map((col, i) => (
-              <li key={col.key} className="flex h-11 items-center gap-1 rounded-xl bg-[var(--boop-panel)] pl-2 pr-1 focus-within:shadow-[0_0_0_2px_var(--boop-accent)]">
+              <li key={col.key} className={`flex h-11 items-center gap-1 rounded-xl bg-[var(--boop-panel)] pl-2 pr-1 focus-within:shadow-[0_0_0_2px_var(--boop-accent)] ${busy ? "opacity-60" : ""}`}>
                 <input
                   value={col.emoji}
                   onChange={(e) => update(col.key, { emoji: e.target.value })}
-                  readOnly={busy}
+                  aria-readonly={busy || undefined}
                   aria-label={`Column ${i + 1} emoji`}
                   maxLength={8}
                   className="w-7 bg-transparent text-center text-[16px] outline-none"
@@ -134,7 +181,7 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
                 <input
                   value={col.name}
                   onChange={(e) => update(col.key, { name: e.target.value })}
-                  readOnly={busy}
+                  aria-readonly={busy || undefined}
                   aria-label={`Column ${i + 1} name`}
                   maxLength={MAX_CATEGORY_NAME_LENGTH}
                   size={Math.max(6, col.name.length)}
@@ -142,11 +189,16 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
                   className="bg-transparent text-[15px] font-semibold text-[var(--boop-ink)] outline-none placeholder:font-normal placeholder:text-[var(--boop-dim)]"
                 />
                 <button
+                  ref={(el) => {
+                    if (el) removeRefs.current.set(col.key, el);
+                    else removeRefs.current.delete(col.key);
+                  }}
                   type="button"
+                  onPointerDown={(e) => { removePointer.current = e.pointerType; }}
                   onClick={(e) => onRemoveClick(e, col.key)}
                   disabled={busy}
                   aria-label={`Remove ${col.name || `column ${i + 1}`}`}
-                  className="board-focus inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--boop-muted)] hover:bg-[var(--boop-card)] hover:text-[var(--boop-ink)] disabled:opacity-50"
+                  className="board-focus inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--boop-muted)] hover:bg-[var(--boop-card)] hover:text-[var(--boop-ink)]"
                 >
                   <Icon name="x" className="h-3.5 w-3.5" />
                 </button>
@@ -155,6 +207,7 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
             {columns.length < MAX_BOARD_COLUMNS && (
               <li>
                 <button
+                  ref={addRef}
                   type="button"
                   onClick={() => edit((cols) => [...cols, { key: Math.max(-1, ...cols.map((c) => c.key)) + 1, name: "", emoji: "" }])}
                   disabled={busy}

@@ -1,7 +1,7 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { BoardSetup, REMOVE_GUARD_MS } from "./BoardSetup";
+import { BoardSetup, REMOVE_GUARD_MS, REMOVE_GUARD_PX } from "./BoardSetup";
 
 type Columns = { name: string; emoji: string }[];
 
@@ -57,6 +57,21 @@ function typeInto(input: HTMLInputElement, value: string) {
 }
 
 const flush = () => act(async () => {});
+
+/** A beforeinput the browser would send for a keystroke; true if the page refused it. */
+function refusesInput(input: HTMLInputElement) {
+  const e = new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "deleteContentBackward" });
+  input.dispatchEvent(e);
+  return e.defaultPrevented;
+}
+
+/** Clicks a Remove the way a pointer does: pointerdown with its type, then click with its count and place. */
+function pointerClick(button: HTMLButtonElement, pointerType: "mouse" | "touch" | "pen" | null, detail: number, x = 100, y = 40) {
+  act(() => {
+    if (pointerType) button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType }));
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail, clientX: x, clientY: y }));
+  });
+}
 // Names the focused element by its label or text: printing a DOM node on failure hangs bun.
 const focused = () => {
   const el = document.activeElement;
@@ -105,8 +120,12 @@ test("while Create board runs the columns are locked, so the board is made from 
 
   const name = byLabel<HTMLInputElement>("Column 1 name");
   const emoji = byLabel<HTMLInputElement>("Column 1 emoji");
-  expect(name.readOnly).toBe(true);
-  expect(emoji.readOnly).toBe(true);
+  // Not readOnly (WebKit would turn Backspace into Back); keystrokes are refused instead.
+  expect(name.readOnly).toBe(false);
+  expect(name.getAttribute("aria-readonly")).toBe("true");
+  expect(emoji.getAttribute("aria-readonly")).toBe("true");
+  expect(refusesInput(name)).toBe(true);
+  expect(refusesInput(emoji)).toBe(true);
   expect(byLabel<HTMLButtonElement>("Remove Waiting on me").disabled).toBe(true);
   expect(button("Column").disabled).toBe(true);
 
@@ -130,32 +149,64 @@ test("after a refusal the columns unlock and can be edited again", async () => {
   await flush();
 
   const name = byLabel<HTMLInputElement>("Column 1 name");
-  expect(name.readOnly).toBe(false);
+  expect(name.getAttribute("aria-readonly")).toBeNull();
+  expect(refusesInput(name)).toBe(false);
+  expect(byLabel<HTMLButtonElement>("Remove Waiting on me").disabled).toBe(false);
   typeInto(name, "Mine");
   expect(names()[0]).toBe("Mine");
 });
 
 test("a fast double-click on one Remove removes one column, not two", () => {
-  setSystemTime(new Date("2026-12-12T12:00:00Z"));
   const { byLabel, names } = render(async () => {});
 
   // First click removes "Waiting on me"; "In review"'s Remove slides under the pointer.
-  act(() => byLabel<HTMLButtonElement>("Remove Waiting on me").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
-  act(() => byLabel<HTMLButtonElement>("Remove In review").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })));
-  expect(names()).toEqual(["In review", "In progress", "Planned", "Held"]);
-
-  // A second single click inside the guard window is ignored too (OS double-click reported as two singles).
-  setSystemTime(new Date(Date.now() + REMOVE_GUARD_MS - 1));
-  act(() => byLabel<HTMLButtonElement>("Remove In review").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
+  pointerClick(byLabel("Remove Waiting on me"), "mouse", 1);
+  pointerClick(byLabel("Remove In review"), "mouse", 2);
   expect(names()).toEqual(["In review", "In progress", "Planned", "Held"]);
 });
 
-test("removing two columns one after the other still works", () => {
+test("a fast double-tap on one Remove removes one column, not two", () => {
   setSystemTime(new Date("2026-12-12T12:00:00Z"));
   const { byLabel, names } = render(async () => {});
 
-  act(() => byLabel<HTMLButtonElement>("Remove Waiting on me").click());
+  // Touch reports each tap as a single click, so place and time tell them apart.
+  pointerClick(byLabel("Remove Waiting on me"), "touch", 1, 100, 40);
+  setSystemTime(new Date(Date.now() + REMOVE_GUARD_MS - 1));
+  pointerClick(byLabel("Remove In review"), "touch", 1, 100 + REMOVE_GUARD_PX, 40);
+  expect(names()).toEqual(["In review", "In progress", "Planned", "Held"]);
+});
+
+test("quick Removes on different columns, by tap or mouse, all count", () => {
+  setSystemTime(new Date("2026-12-12T12:00:00Z"));
+  const { byLabel, names } = render(async () => {});
+
+  // Two taps in different places, 100 ms apart.
+  pointerClick(byLabel("Remove In review"), "touch", 1, 100, 40);
+  setSystemTime(new Date(Date.now() + 100));
+  pointerClick(byLabel("Remove Held"), "touch", 1, 400, 40);
+  // Two mouse clicks in the same place, 100 ms apart (a person, not a double-click: detail 1).
+  setSystemTime(new Date(Date.now() + 100));
+  pointerClick(byLabel("Remove Waiting on me"), "mouse", 1, 100, 40);
+  setSystemTime(new Date(Date.now() + 100));
+  pointerClick(byLabel("Remove In progress"), "mouse", 1, 100, 40);
+  expect(names()).toEqual(["Planned"]);
+});
+
+test("pressing Enter on Remove twice in a row removes two columns", () => {
+  const { byLabel, names } = render(async () => {});
+
+  // A keyboard click has detail 0 and no pointer, and nothing slides under a key.
+  pointerClick(byLabel("Remove Waiting on me"), null, 0);
+  pointerClick(byLabel("Remove In review"), null, 0);
+  expect(names()).toEqual(["In progress", "Planned", "Held"]);
+});
+
+test("a second tap in the same place after the guard window still removes", () => {
+  setSystemTime(new Date("2026-12-12T12:00:00Z"));
+  const { byLabel, names } = render(async () => {});
+
+  pointerClick(byLabel("Remove Waiting on me"), "touch", 1, 100, 40);
   setSystemTime(new Date(Date.now() + REMOVE_GUARD_MS));
-  act(() => byLabel<HTMLButtonElement>("Remove In review").click());
+  pointerClick(byLabel("Remove In review"), "touch", 1, 100, 40);
   expect(names()).toEqual(["In progress", "Planned", "Held"]);
 });

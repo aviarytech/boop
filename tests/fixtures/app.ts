@@ -14,6 +14,8 @@ export interface ScenarioOptions {
   published?: boolean;
   failCreateList?: boolean;
   loseTemplateResponseOnce?: boolean;
+  /** Holds each itemCategories:setUpBoard call until releaseBoardSetup; it then runs against the state at release. */
+  holdBoardSetup?: boolean;
   pendingReferralCode?: string;
   authenticated?: boolean;
   onboarding?: boolean;
@@ -62,6 +64,8 @@ export interface Scenario {
   open(path: string, options?: ScenarioOptions): Promise<void>;
   state(): Promise<FixtureState>;
   resumeTemplateResponses(): Promise<void>;
+  /** Lets held setUpBoard calls run (see holdBoardSetup) and resolves once one has arrived. */
+  releaseBoardSetup(): Promise<void>;
   /** Returns and clears the readable refusals so far; any left unclaimed fail the test. */
   takeRefusals(): Promise<string[]>;
   /** Simulates a backend outage for this account; optionally commit and then lose replay responses. */
@@ -126,6 +130,15 @@ export const test = webTest.extend<{ scenario: Scenario }>({
         httpCalls, state, apiKeyCalls,
         issuedApiKeys: () => apiKeys.map(k => k.key),
         apiKeyTiming,
+        async releaseBoardSetup() {
+          // The page may still be sending the call; wait for it to arrive rather than release nothing.
+          for (const deadline = Date.now() + 5_000; ;) {
+            const response = await fetch(new URL('/__e2e/release-board-setup', base), { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+            if (response.ok) return;
+            if (response.status !== 409 || Date.now() > deadline) throw new Error('No held board setup to release');
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+        },
         async takeRefusals() {
           const response = await fetch(new URL('/__e2e/refusals', base), { method: 'POST', headers: { authorization: `Bearer ${token}` } });
           if (!response.ok) throw new Error('Could not read fixture refusals');
