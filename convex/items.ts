@@ -12,7 +12,8 @@ import { internal } from "./_generated/api";
 import { withMutationObservability } from "./lib/observability";
 import { canUserEditList, canUserViewList } from "./lib/permissions";
 import { MAX_NOTE_LENGTH, isNote } from "./lib/noteBody";
-import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, recordActions, type ListRef } from "./lib/actionRecords";
+import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, itemUpdated, recordActions, type ListRef } from "./lib/actionRecords";
+import type { ItemDetailChanges } from "../shared/actionRecord";
 
 /**
  * Add an item to a list.
@@ -204,6 +205,69 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
     }
     await ctx.db.patch(args.itemId, updates);
     return args.itemId;
+  }),
+});
+
+/** Cap on a description written through editItem. It is copied into the item.updated
+ * record, so it matches addItem's quick-entry cap, not the note editor's. */
+export const EDIT_ITEM_DESCRIPTION_MAX = 2000;
+
+/**
+ * Edit an item's details and record the change (`item.updated`).
+ *
+ * The agent edit path behind `POST /api/items/update`. Unlike updateItem (the
+ * app's editor, which autosaves descriptions and records nothing), every call
+ * that changes something writes one unsigned action record naming the fields
+ * it changed. A call that changes nothing writes nothing.
+ */
+export const { public: editItem, internal: editItemInternal } = actorMutation({
+  resources: args => ({ items: [args.itemId] }),
+  scope: "items:write",
+  args: {
+    itemId: v.id("items"),
+    name: v.optional(v.string()),
+    description: v.optional(v.union(v.string(), v.null())),
+    priority: v.optional(v.union(v.literal("high"), v.literal("medium"), v.literal("low"), v.null())),
+    url: v.optional(v.union(v.string(), v.null())),
+    dueDate: v.optional(v.union(v.number(), v.null())),
+  },
+  handler: async (ctx, args) => withMutationObservability("items.editItem", async () => {
+    if (args.name !== undefined) {
+      if (args.name.trim().length === 0) throw new Error("Item name cannot be empty");
+      if (args.name.length > 500) throw new Error("Item name cannot exceed 500 characters");
+    }
+    if (typeof args.description === "string" && args.description.length > EDIT_ITEM_DESCRIPTION_MAX) {
+      throw new Error(`Description cannot exceed ${EDIT_ITEM_DESCRIPTION_MAX} characters`);
+    }
+    if (typeof args.url === "string" && args.url.length > 2000) throw new Error("URL cannot exceed 2000 characters");
+    if (typeof args.dueDate === "number" && !Number.isFinite(args.dueDate)) throw new Error("dueDate must be a finite number");
+
+    const item = await ctx.db.get(args.itemId);
+    if (!item) throw resourceUnavailable();
+    if (!await canUserEditList(ctx, item.listId, ctx.actor.did, ctx.actor.legacyDid)) throw resourceUnavailable();
+    const list = await ctx.db.get(item.listId);
+    if (!list) throw resourceUnavailable();
+
+    // Only fields whose value actually changes; an empty string clears like null.
+    const after: ItemDetailChanges = {};
+    if (args.name !== undefined && args.name !== item.name) after.name = args.name;
+    for (const field of ["description", "url"] as const) {
+      const value = args[field];
+      if (value === undefined) continue;
+      const next = value === "" ? null : value;
+      if (next !== (item[field] ?? null)) after[field] = next;
+    }
+    if (args.priority !== undefined && args.priority !== (item.priority ?? null)) after.priority = args.priority;
+    if (args.dueDate !== undefined && args.dueDate !== (item.dueDate ?? null)) after.dueDate = args.dueDate;
+
+    const changed = Object.keys(after) as (keyof ItemDetailChanges)[];
+    if (changed.length === 0) return { itemId: args.itemId, changed };
+
+    const patch: Record<string, unknown> = { updatedAt: Date.now() };
+    for (const field of changed) patch[field] = after[field] ?? undefined;
+    await recordActions(ctx, [itemUpdated(list, item, after)]);
+    await ctx.db.patch(args.itemId, patch);
+    return { itemId: args.itemId, changed };
   }),
 });
 

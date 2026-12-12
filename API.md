@@ -2,6 +2,9 @@
 
 REST API for programmatic access to boop lists and items. Designed for agents, scripts, and integrations to interact without using a browser.
 
+Agents with a shell can use the [boop Agent Skill](skills/boop/SKILL.md), which
+wraps the task loop and list conventions over the endpoints below.
+
 ## Base URL
 
 ```
@@ -257,11 +260,31 @@ The existing mutation endpoints now also accept an `X-API-Key`. All require the
 `items:write` scope (there is no `lists:write` scope yet):
 
 - `POST /api/lists/create`, `POST /api/lists/delete`
-- `POST /api/items/add`, `POST /api/items/check`, `POST /api/items/uncheck`,
-  `POST /api/items/remove`, `POST /api/items/reorder`
+- `POST /api/items/add`, `POST /api/items/update`, `POST /api/items/check`,
+  `POST /api/items/uncheck`, `POST /api/items/remove`, `POST /api/items/reorder`
+
+`POST /api/items/add` takes `{ listId, name }` and, optionally, `description`
+(up to 2000 characters), `priority` (`"high"`, `"medium"` or `"low"`), `url`
+(up to 2000 characters) and `dueDate` (Unix time in milliseconds). It returns
+`{ itemId }`. A malformed field is refused with `400` and nothing is written.
+
+`POST /api/items/update` edits an item's details:
+
+```json
+{ "itemId": "...", "name": "New name", "description": "...", "priority": "low", "url": "https://...", "dueDate": 1704240000000 }
+```
+
+Pass only the fields to change; `null` clears `description`, `priority`, `url`
+or `dueDate` (an empty string clears `description` or `url` too). The response
+is `{ "success": true, "changed": ["name", "priority"] }`, naming the fields
+whose value actually changed. Each call that changes something writes one
+`item.updated` [action record](docs/action-records.md) with the new values in
+`after` and the previous ones in `attested.before`; a call that changes nothing
+writes nothing. Checking and unchecking stay on `/api/items/check` and
+`/api/items/uncheck`.
 
 Writes made via an API key are authorized by the key's owner account. Creating,
-completing and reopening items and creating or renaming lists each write an
+completing, reopening and editing items and creating or renaming lists each write an
 [action record](docs/action-records.md) naming that account, with the API key
 row attested. Records written through an API key are unsigned: only the author's
 own device, through its Turnkey session, holds the signing key. A
@@ -286,11 +309,22 @@ All errors return JSON with an `error` field:
 | Status | Description |
 |--------|-------------|
 | 400 | Bad request (missing/invalid parameters) |
-| 401 | Unauthorized (missing/invalid token) |
-| 403 | Forbidden (no access to resource) |
+| 401 | Unauthorized (missing, invalid, expired or revoked token or key) |
+| 403 | Forbidden (valid credentials without the required scope or resource access) |
 | 404 | Not found |
 | 405 | Method not allowed |
 | 500 | Server error |
+
+A `403` caused by an API key missing a scope names it, so an agent can say
+which key to mint:
+
+```json
+{ "error": "Not authorized", "code": "missing_scope", "requiredScope": "items:write" }
+```
+
+Scopes are checked before any resource is read, so this reveals nothing about
+whether a list or item exists. Every other `403` is `{ "error": "Not authorized" }`,
+the same for a missing resource and one the caller may not use.
 
 ## Examples
 

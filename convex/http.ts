@@ -22,6 +22,7 @@ import {
   uncheckItem,
   removeItem,
   reorderItems,
+  updateItem as updateItemHttp,
 } from "./itemsHttp";
 import { updateUserDID, remintUserDID } from "./userHttp";
 import { storeDidLog, getDidLog } from "./didLogsHttp";
@@ -409,6 +410,8 @@ http.route({ path: "/api/items/check", method: "POST", handler: checkItem });
 http.route({ path: "/api/items/check", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/items/uncheck", method: "POST", handler: uncheckItem });
 http.route({ path: "/api/items/uncheck", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/items/update", method: "POST", handler: updateItemHttp });
+http.route({ path: "/api/items/update", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/items/remove", method: "POST", handler: removeItem });
 http.route({ path: "/api/items/remove", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/items/reorder", method: "POST", handler: reorderItems });
