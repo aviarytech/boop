@@ -52,6 +52,8 @@ interface FixtureState {
   items: { _id: string; name: string; checked: boolean; groceryAisle?: string; order?: number }[];
   calls: { path: string; args: Record<string, unknown> }[];
   errors: string[];
+  /** Refusals a person can read (CategoryError messages) not yet claimed with takeRefusals. */
+  refusals: string[];
   published: boolean;
   receipts: { operationId: string; result: unknown; revisions: Record<string, string> }[];
 }
@@ -60,6 +62,8 @@ export interface Scenario {
   open(path: string, options?: ScenarioOptions): Promise<void>;
   state(): Promise<FixtureState>;
   resumeTemplateResponses(): Promise<void>;
+  /** Returns and clears the readable refusals so far; any left unclaimed fail the test. */
+  takeRefusals(): Promise<string[]>;
   /** Simulates a backend outage for this account; optionally commit and then lose replay responses. */
   setBackend(options: { online: boolean; dropReplayResponses?: number }): Promise<void>;
   /** Commits another member's edit to an item, bypassing this client's receipts. */
@@ -122,6 +126,11 @@ export const test = webTest.extend<{ scenario: Scenario }>({
         httpCalls, state, apiKeyCalls,
         issuedApiKeys: () => apiKeys.map(k => k.key),
         apiKeyTiming,
+        async takeRefusals() {
+          const response = await fetch(new URL('/__e2e/refusals', base), { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+          if (!response.ok) throw new Error('Could not read fixture refusals');
+          return response.json();
+        },
         async resumeTemplateResponses() {
           const response = await fetch(new URL('/__e2e/resume-template', base), {method:'POST',headers:{authorization:`Bearer ${token}`}});
           if (!response.ok) throw new Error('Could not resume fixture responses');
@@ -186,7 +195,11 @@ export const test = webTest.extend<{ scenario: Scenario }>({
           await app.open(`/__e2e/start?${new URLSearchParams({ token: auth.token, path })}`);
         },
       });
-      if (token) expect((await state()).errors).toEqual([]);
+      if (token) {
+        const final = await state();
+        expect(final.errors).toEqual([]);
+        expect(final.refusals).toEqual([]);
+      }
     } finally {
       if (token) await fetch(new URL('/__e2e/account', base), {
         method: 'DELETE', headers: { authorization: `Bearer ${token}` },

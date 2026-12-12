@@ -251,12 +251,13 @@ export function planBoard(
   for (const c of previous) {
     if (c.id === OTHER_CATEGORY_ID || !(inUse.has(c.id) || legacy.has(c.id))) continue;
     if (freshIds.has(c.id)) continue;
-    const same = byName.get(key(c.name));
+    // A blank legacy name reads as "Untitled" rather than its internal id.
+    const name = c.name.trim() || "Untitled";
+    const same = byName.get(key(name));
     if (same) {
       alias.set(c.id, same);
       continue;
     }
-    const name = c.name.trim() || c.id;
     byName.set(key(name), c.id);
     candidates.push({ ...c, name });
   }
@@ -265,10 +266,12 @@ export function planBoard(
   const room = MAX_BOARD_COLUMNS - columns.length;
   const needed = candidates.filter(used);
   if (needed.length > room) {
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const uses = `This list already uses ${plural(needed.length, "other aisle")}`;
     throw new CategoryError(
       needed.length >= MAX_BOARD_COLUMNS
-        ? `This list already uses ${needed.length} other aisles, and a board holds at most ${MAX_BOARD_COLUMNS} columns. Put items in fewer aisles first.`
-        : `This list already uses ${needed.length} other aisles, so the board would have more than ${MAX_BOARD_COLUMNS} columns. Start with ${MAX_BOARD_COLUMNS - needed.length} columns or fewer.`
+        ? `${uses}, and a board holds at most ${MAX_BOARD_COLUMNS} columns. Put items in fewer aisles first.`
+        : `${uses}, so the board would have more than ${MAX_BOARD_COLUMNS} columns. Start with ${plural(MAX_BOARD_COLUMNS - needed.length, "column")} or fewer.`
     );
   }
   let spare = room - needed.length;

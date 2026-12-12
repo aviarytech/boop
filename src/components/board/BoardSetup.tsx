@@ -5,7 +5,7 @@
  * the first column; nothing is guessed.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "../ui/Icon";
 import { errorText } from "./errorText";
 import { MAX_BOARD_COLUMNS, MAX_CATEGORY_NAME_LENGTH } from "../../lib/categories";
@@ -34,6 +34,16 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
   const [columns, setColumns] = useState<StarterColumn[]>(() => STARTER_COLUMNS.map((c, key) => ({ ...c, key })));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const createRef = useRef<HTMLButtonElement>(null);
+  const alertRef = useRef<HTMLParagraphElement>(null);
+
+  // A refused create leaves focus on the (re-enabled) Create board button and the
+  // reason in view, rather than dropping focus to the page on a phone.
+  useEffect(() => {
+    if (!error || busy) return;
+    createRef.current?.focus();
+    alertRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error, busy]);
 
   const update = (key: number, patch: Partial<StarterColumn>) =>
     setColumns((cols) => cols.map((c) => (c.key === key ? { ...c, ...patch } : c)));
@@ -121,8 +131,12 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
             )}
           </ul>
 
-          <div className="mt-6 flex flex-wrap items-center gap-2.5">
+          {(problem || error) && (
+            <p ref={alertRef} role="alert" className="mt-4 text-[14px] text-[var(--danger-ink)]">{error ?? problem}</p>
+          )}
+          <div className={`${problem || error ? "mt-3" : "mt-6"} flex flex-wrap items-center gap-2.5`}>
             <button
+              ref={createRef}
               type="button"
               onClick={create}
               disabled={!!problem || busy}
@@ -139,9 +153,6 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
               Use grocery aisles
             </button>
           </div>
-          {(problem || error) && (
-            <p role="alert" className="mt-3 text-[14px] text-[var(--danger-ink)]">{error ?? problem}</p>
-          )}
           <p className="mt-4 text-[14px] text-[var(--boop-muted)]">
             Done is always there: checked items go to it. Items you put in an aisle keep it as a column; everything else, including items only sorted by name, starts in the first column.
           </p>

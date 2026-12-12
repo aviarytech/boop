@@ -94,7 +94,7 @@ async function seed(options) {
     ...(item.checked ? { checkedByDid: user.did, checkedAt: i + 1 } : {}),
   }));
   const account = { key, token, options, lists, items, published: options.published ?? false,
-    sequence: 0, receipts: [], calls: [], errors: [], nextId: 0, offline: false, dropReplayResponses: 0,
+    sequence: 0, receipts: [], calls: [], errors: [], refusals: [], nextId: 0, offline: false, dropReplayResponses: 0,
     actionRecords: [] };
   for (const list of lists) await recordAction(account, { action: 'list.created', subject: { createdAt: list.createdAt },
     after: { name: list.name, kind: 'list' } }, listAttested(list));
@@ -431,7 +431,7 @@ const backend = Bun.serve({
     const account = accounts.get(token);
     if (url.pathname === '/__e2e/state' && account) {
       return Response.json({ lists: account.lists, items: account.items, calls: account.calls,
-        errors: account.errors, published: account.published, receipts: account.receipts.map(r => r.ack) });
+        errors: account.errors, refusals: account.refusals, published: account.published, receipts: account.receipts.map(r => r.ack) });
     }
     if (url.pathname === '/__e2e/network' && account && request.method === 'POST') {
       // A backend outage for this account only: live sockets drop, and new ones
@@ -454,6 +454,10 @@ const backend = Bun.serve({
     if (url.pathname === '/__e2e/resume-template' && account && request.method === 'POST') {
       account.options.loseTemplateResponseOnce = false;
       return new Response(null, {status:204});
+    }
+    if (url.pathname === '/__e2e/refusals' && request.method === 'POST' && account) {
+      // Hands the refusals seen so far to the test and forgets them.
+      return Response.json(account.refusals.splice(0));
     }
     if (url.pathname === '/__e2e/account' && request.method === 'DELETE' && account) {
       accounts.delete(token);
@@ -509,7 +513,10 @@ const backend = Bun.serve({
           } catch (error) {
             // A ConvexError (like CategoryError) carries its data to the client, as in production.
             const errorData = error.errorData ?? (error.data && typeof error.data === 'object' ? error.data : undefined);
-            if (!error.message.startsWith('PLAN_LIMIT') && !errorData) account?.errors.push(error.message);
+            // Refusals a person can read (CategoryError) are kept apart so a test must claim them;
+            // any it doesn't claim still fail the run, like other unexpected errors.
+            if (errorData?.code === 'CATEGORY') account?.refusals.push(errorData.message);
+            else if (!error.message.startsWith('PLAN_LIMIT') && !errorData) account?.errors.push(error.message);
             ws.send(JSON.stringify({ type: 'MutationResponse', requestId: msg.requestId, success: false, result: error.message,
               ...(errorData ? { errorData } : {}), logLines: [] }));
           }

@@ -326,6 +326,51 @@ test("setUpBoard treats old aisle names that differ only in case or spaces as on
   assert.equal(aisle("rice"), named("bulk")[0].id);
 });
 
+test("setUpBoard counts one column or aisle in the singular", async () => {
+  const many = (n) => Array.from({ length: n }, (_, i) => ({ name: `Step ${i + 1}`, emoji: "" }));
+  const legacy = Array.from({ length: 19 }, (_, i) => ({ id: `old${i}`, name: `Old ${i}`, emoji: "", order: 90 + i }));
+  const ctx = makeCtx({
+    list: { customAisles: legacy },
+    items: legacy.map((a) => ({ _id: `in-${a.id}`, name: a.name, groceryAisle: a.id })),
+  });
+  await assert.rejects(() => call("setUpBoard", ctx, { columns: many(2) }), (e) => {
+    assert.equal(e.data.message, "This list already uses 19 other aisles, so the board would have more than 20 columns. Start with 1 column or fewer.");
+    return true;
+  });
+
+  const one = makeCtx({
+    list: { customAisles: [{ id: "old0", name: "Old 0", emoji: "", order: 90 }] },
+    items: [{ _id: "in-old0", name: "Old", groceryAisle: "old0" }],
+  });
+  await assert.rejects(() => call("setUpBoard", one, { columns: many(20) }), (e) => {
+    assert.match(e.data.message, /^This list already uses 1 other aisle, /);
+    return true;
+  });
+});
+
+test("setUpBoard names a blank old aisle Untitled, never its id", async () => {
+  const ctx = makeCtx({
+    list: { customAisles: [
+      { id: "blank1", name: "", emoji: "", order: 98 },
+      { id: "blank2", name: "   ", emoji: "", order: 99 },
+    ] },
+    items: [
+      { _id: "a", name: "A", groceryAisle: "blank1" },
+      { _id: "b", name: "B", groceryAisle: "blank2" },
+    ],
+  });
+
+  await call("setUpBoard", ctx, { columns: STARTER });
+
+  const cats = ctx.rows.lists[0].itemCategories;
+  assert.ok(!cats.some((c) => c.name === "blank1" || c.name === "blank2"));
+  const untitled = cats.filter((c) => c.name === "Untitled");
+  assert.equal(untitled.length, 1);
+  const aisle = (id) => ctx.rows.items.find((i) => i._id === id).groceryAisle;
+  assert.equal(aisle("a"), untitled[0].id);
+  assert.equal(aisle("b"), untitled[0].id);
+});
+
 test("setUpBoard never overwrites columns a list already has", async () => {
   const own = [
     { id: "luggage", name: "Luggage", emoji: "🧳", order: 0 },
