@@ -251,7 +251,9 @@ const listWithItemsOperation = actorQuery({
     // the list still uses the built-in grocery set, which is when
     // POST /api/lists/board/setup accepts it. It is not a board signal: editing
     // a grocery list's aisles in the app also gives it its own set. isBoard is:
-    // the list is saved to open as a board (the owner's view) and has columns.
+    // the list was set up as a board (boardSetUpAt, whoever did it, kept when
+    // anyone switches views), or, for boards set up before that mark existed,
+    // the owner's saved view is Board.
     const set = materialiseCategories(list.itemCategories, list.customAisles);
     const columns = set.map(({ id, name, emoji, order }) => ({ id, name, emoji, order }));
     const withColumns = (await withAssignmentsBatch(ctx, items)).map(item => ({
@@ -259,7 +261,7 @@ const listWithItemsOperation = actorQuery({
       column: item.parentId ? null : boardColumnOf(item.groceryAisle, set),
     }));
     const hasOwnColumns = hasOwnCategories(list.itemCategories);
-    const isBoard = list.itemViewMode === "board" && hasOwnColumns;
+    const isBoard = hasOwnColumns && (list.boardSetUpAt !== undefined || list.itemViewMode === "board");
     return { list, columns, hasOwnColumns, isBoard, items: withColumns };
   },
 });

@@ -288,6 +288,8 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     if (!await canUserEditList(ctx, item.listId, ctx.actor.did, ctx.actor.legacyDid)) throw resourceUnavailable();
     const list = await ctx.db.get(item.listId);
     if (!list) throw resourceUnavailable();
+    // The read gives a sub-item column null: it has none to expect or set.
+    if (item.parentId && (args.column !== undefined || args.expectedColumn !== undefined)) throw new CategoryError(SUB_ITEM_COLUMN);
     if (args.expectedName !== undefined && args.expectedName !== item.name) throw new ConvexError(CONFLICT);
     const categories = materialiseCategories(list.itemCategories, list.customAisles);
     if (args.expectedColumn !== undefined && args.expectedColumn !== boardColumnOf(item.groceryAisle, categories)) {
@@ -309,7 +311,6 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     // Other are all "No column", so moving between them is not a change.
     let columnBefore: string | undefined;
     if (args.column !== undefined) {
-      if (item.parentId) throw new CategoryError(SUB_ITEM_COLUMN);
       const target = requireColumn(args.column, categories);
       columnBefore = boardColumnOf(item.groceryAisle, categories);
       if (target !== columnBefore) after.column = target;

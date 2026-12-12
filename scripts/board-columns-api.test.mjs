@@ -120,10 +120,11 @@ test("setup is authorised like the other API-key routes", async () => {
   assert.deepEqual(await scoped.json(), { error: "Not authorized", code: "missing_scope", requiredScope: "items:write" });
 
   const editor = make();
-  assert.equal((await setup(editor, { listId: "L", columns: TEAM }, { key: "key-editor" })).status, 200, "an editor may set up columns");
+  const byEditor = await setup(editor, { listId: "L", columns: TEAM }, { key: "key-editor" });
+  assert.equal(byEditor.status, 200, "an editor may set up columns");
+  assert.equal((await byEditor.json()).isBoard, true);
   assert.equal(list(editor).itemViewMode, undefined, "only the owner's view mode changes");
-  assert.equal((await read(editor)).status, 200);
-  assert.equal((await (await read(editor)).json()).isBoard, false, "columns, but the owner has not opened it as a board yet");
+  assert.equal((await (await read(editor)).json()).isBoard, true, "a board an editor's key set up is a board straight away");
 });
 
 test("setup checks credentials and scope before it looks at the body", async () => {
@@ -262,7 +263,7 @@ test("setup refuses a note with a 400 and writes nothing to it", async () => {
   assert.deepEqual(note(), before, "no columns and no board view on the note");
 });
 
-test("isBoard is false for a grocery list whose aisles were edited in the app", async () => {
+test("isBoard: a grocery list with edited aisles is not a board; one set up before the board mark is, by the owner's view", async () => {
   const ctx = make();
   // What renaming an aisle in the app leaves behind: the list's own set, no board view.
   list(ctx).itemCategories = [
@@ -272,8 +273,11 @@ test("isBoard is false for a grocery list whose aisles were edited in the app", 
   const body = await (await read(ctx)).json();
   assert.equal(body.hasOwnColumns, true, "it owns its set");
   assert.equal(body.isBoard, false, "but it is not a board");
+  // A board set up before boardSetUpAt existed: its own columns and the owner's Board view.
   list(ctx).itemViewMode = "board";
-  assert.equal((await (await read(ctx)).json()).isBoard, true, "once the owner opens it as a board, it is one");
+  assert.equal((await (await read(ctx)).json()).isBoard, true, "the pre-mark fallback");
+  list(ctx).itemCategories = undefined;
+  assert.equal((await (await read(ctx)).json()).isBoard, false, "no own columns, no board, whatever the view");
 });
 
 test("a sub-item takes no column: update and add refuse it with a 400 and write nothing", async () => {
@@ -299,4 +303,36 @@ test("a sub-item takes no column: update and add refuse it with a 400 and write 
   assert.equal(ctx.rows.items.length, itemsBefore);
   await modules.items.addItemInternal._handler(ctx, { apiKey: "key-owner", listId: "L", name: "Nested", parentId: "I", createdAt: 5 });
   assert.equal(ctx.rows.items.length, itemsBefore + 1, "a sub-item without a column is still fine");
+});
+
+test("switching the list's view does not change isBoard, whoever set the board up", async () => {
+  for (const key of ["key-owner", "key-editor"]) {
+    const ctx = make();
+    assert.equal((await setup(ctx, { listId: "L", columns: TEAM }, { key })).status, 200);
+    assert.equal(typeof list(ctx).boardSetUpAt, "number", `${key}: the list is marked as a board`);
+    for (const itemViewMode of ["alphabetical", "categorized", "board", "alphabetical"]) {
+      // The owner's List / Categorized / Board buttons in the app.
+      await modules.lists.updateItemViewModeInternal._handler(ctx, { apiKey: "key-owner", listId: "L", itemViewMode });
+      assert.equal(list(ctx).itemViewMode, itemViewMode);
+      const body = await (await read(ctx)).json();
+      assert.equal(body.isBoard, true, `${key} setup, ${itemViewMode} view`);
+      assert.equal(body.items.find(i => i._id === "I").column, "waiting-on-brian", "cards stay in their columns");
+    }
+  }
+});
+
+test("a sub-item takes no expectedColumn either: the read gives it column null", async () => {
+  const ctx = await boarded();
+  const before = structuredClone(item(ctx, "CHILD"));
+  for (const body of [{ expectedColumn: "other", name: "Taken" }, { expectedColumn: "other", column: "held" }]) {
+    const response = await update(ctx, { itemId: "CHILD", ...body });
+    assert.equal(response.status, 400, JSON.stringify(body));
+    const error = await response.json();
+    assert.equal(error.code, "column");
+    assert.match(error.error, /Sub-items have no column/);
+  }
+  const nulled = await update(ctx, { itemId: "CHILD", expectedColumn: null, name: "Taken" });
+  assert.equal(nulled.status, 400);
+  assert.match((await nulled.json()).error, /sub-items have no column/);
+  assert.deepEqual(item(ctx, "CHILD"), before, "nothing written");
 });

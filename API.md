@@ -253,8 +253,11 @@ calls these endpoints with the session's JWT.
     set and `hasOwnColumns` is `false`. Each top-level item carries `column`:
     its column id, or `"other"` when it has none or its column was deleted; a
     sub-item's is `null`, since the Board shows top-level items only.
-  - `isBoard` is `true` when the list is a board: its saved view (the owner's)
-    is Board and it has its own columns. This is the signal for "columns mean
+  - `isBoard` is `true` when the list is a board: it was set up as one (by
+    any editor, in the app or with `POST /api/lists/board/setup`; stored as
+    `boardSetUpAt` on the list) and has its own columns. Switching the view to
+    List or Categorized doesn't change it. A board set up before
+    `boardSetUpAt` existed counts while its owner's saved view is Board. This is the signal for "columns mean
     status here". `hasOwnColumns` alone is not: editing a grocery list's aisles
     in the app gives it its own set too.
 - `GET /api/v1/action-records?itemId=<id>` — action records for an item (`items:read`).
@@ -285,7 +288,7 @@ column id from the read's `columns`). Names are trimmed (at most 500
 characters), and an empty `description` or `url` is left out. It returns
 `{ itemId }`. A malformed field, or a column the list doesn't have, is refused
 with `400` and nothing is written. Sub-items take no `column` (`400`) on add
-or update.
+or update, and no `expectedColumn`: the read gives them `column: null`.
 
 `POST /api/items/update` edits an item's details:
 
@@ -329,9 +332,8 @@ becomes Board when the caller owns it. Any editor may call it. It is refused
 with `400 { "code": "column" }` on a note and on a list that already has its
 own columns, so it never overwrites columns someone has edited. Response:
 `{ "columns": [{ "id", "name", "emoji", "order" }], "filed": n, "kept": n, "isBoard": bool }`,
-the whole set after setup; `isBoard` is `true` when the caller owns the list
-(an editor's setup adds the columns, and the list is a board once its owner
-opens it as one).
+the whole set after setup. `isBoard` is always `true`: the list is a board
+whoever set it up, even though only the owner's view switches to Board.
 
 An `itemId` that is malformed or belongs to another table gets the same `403`
 as a missing item. Each call that changes something writes one

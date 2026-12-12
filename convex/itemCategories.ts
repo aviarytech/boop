@@ -185,10 +185,14 @@ export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutatio
 
     const dids = [ctx.actor.did, ...(ctx.actor.legacyDid ? [ctx.actor.legacyDid] : [])];
     const isOwner = dids.includes(list.ownerDid);
-    await ctx.db.patch(args.listId, isOwner ? { itemCategories: set, itemViewMode: "board" } : { itemCategories: set });
+    // boardSetUpAt marks the list as a board whoever sets it up; only the
+    // owner's view preference switches to Board here.
+    await ctx.db.patch(args.listId, {
+      itemCategories: set,
+      boardSetUpAt: now,
+      ...(isOwner ? { itemViewMode: "board" as const } : {}),
+    });
     // The whole set, Other last: POST /api/lists/board/setup returns it as is.
-    // isBoard: only the owner's setup saves the list as a board (the view mode
-    // is the owner's); an editor's gives it columns, and the owner opens it as one.
-    return { filed, kept: open.length - filed, isBoard: isOwner, columns: set.map(({ id, name, emoji, order }) => ({ id, name, emoji, order })) };
+    return { filed, kept: open.length - filed, isBoard: true, columns: set.map(({ id, name, emoji, order }) => ({ id, name, emoji, order })) };
   },
 });

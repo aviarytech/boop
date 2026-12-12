@@ -155,7 +155,7 @@ export const updateItem = httpAction(async (ctx, request) => {
     const name = body.name === undefined ? undefined : parseName(body.name);
     if (name === null) return errorResponse(request, `name must be a non-empty string of at most ${NAME_MAX} characters`);
     if (expectedName !== undefined && typeof expectedName !== "string") return errorResponse(request, "expectedName must be a string");
-    if (expectedColumn !== undefined && typeof expectedColumn !== "string") return errorResponse(request, "expectedColumn must be a column id string");
+    if (expectedColumn !== undefined && typeof expectedColumn !== "string") return errorResponse(request, "expectedColumn must be a column id string (sub-items have no column)");
     const details = parseDetails(body, true);
     if (typeof details === "string") return errorResponse(request, details);
     const column = parseColumn(body.column, true);

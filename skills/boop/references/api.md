@@ -34,16 +34,17 @@ order, `"other"` ("No column") always last:
 | `emoji` | string | may be empty |
 | `order` | number | 0, 1, 2 … left to right |
 
-`isBoard` is `true` when the list is a board: its owner opens it as one and it
-has its own columns. Use `column` for status only when `isBoard` is `true`; on
+`isBoard` is `true` when the list is a board: it was set up as one (by anyone,
+through the app or `POST /api/lists/board/setup`). Switching the list's view to
+List or Categorized in the app doesn't change it; the cards stay in their
+columns. Use `column` for status only when `isBoard` is `true`; on
 any other list, columns are grocery aisles or unused, so use name prefixes
 (see [conventions](conventions.md)).
 
 `hasOwnColumns` is `true` once the list has its own column set. That is not
 the same as a board: editing a grocery list's aisles in the app gives it its
 own set too. While it is `false`, `POST /api/lists/board/setup` can set the
-list up. A list an editor (not the owner) set up has columns but `isBoard` is
-`false` until the owner opens it as a board.
+list up.
 
 An item has:
 
@@ -96,7 +97,8 @@ All writes need `items:write`.
   not its name: ids don't change when someone renames a column. On update,
   `null` (or `"other"`) moves the card to No column. A column the list doesn't
   have is `400` with `"code":"column"`, and nothing is written. So is any
-  `column` on a sub-item: the board shows top-level items only. A move is
+  `column` or `expectedColumn` on a sub-item (the read gives it `column:
+  null`): the board shows top-level items only. A move is
   recorded like any other field (`changed` includes `"column"`); moving a card
   to the column it is already in changes nothing. The card keeps its `order`.
 - **update with `expectedName` / `expectedColumn`**: applies only if the item's
@@ -109,10 +111,9 @@ All writes need `items:write`.
   column (`filed`); items already in an aisle keep it, and that aisle stays as a
   column after yours (`kept`). Refused with `400` `"code":"column"` once the
   list has its own columns, so it never overwrites columns someone edited.
-  Also refused on a note. Any editor may call it. Response `columns` is the
-  whole set after setup; `isBoard` is `true` when you own the list (an
-  editor's setup adds the columns, and the list becomes a board once its
-  owner opens it as one).
+  Also refused on a note. Any editor may call it, and the list is a board
+  (`isBoard: true`) straight away. Response `columns` is the whole set after
+  setup.
 - **reorder**: `itemIds` sets the order top to bottom (`order` 0, 1, 2 …). Send
   every item in the list in the order you want: items you leave out keep their
   old `order` and can end up interleaved.
