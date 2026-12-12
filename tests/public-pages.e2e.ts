@@ -40,6 +40,8 @@ test('skill page loads from the quickstart with install, key and work steps', as
   await expect(browser).toHaveURL('/docs/skill');
   await expect(screen.getByRole('heading', 'Give your agent a list to work.', { level: 1 }))
     .toBeVisible();
+  // The link sits near the bottom of the quickstart; the skill page opens at its top.
+  expect(await browser.evaluate(() => window.scrollY)).toBe(0);
   for (const heading of ['1 · Install', '2 · Give it a key', '3 · Ask it to work', 'Using another agent?']) {
     await expect(screen.getByRole('heading', heading, { level: 2 })).toBeVisible();
   }

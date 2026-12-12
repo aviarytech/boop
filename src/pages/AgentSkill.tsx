@@ -17,9 +17,9 @@ const API_BASE =
 
 const REPO = 'https://github.com/aviarytech/boop';
 
-/** Installs skills/boop from main into ~/.claude/skills/boop. */
+/** Installs skills/boop from main into ~/.claude/skills/boop, and removes its temp folder even when the download fails. */
 const SKILL_INSTALL_COMMAND =
-  'd=$(mktemp -d) && curl -fsSL https://codeload.github.com/aviarytech/boop/tar.gz/main | tar -xz -C "$d" --strip-components=2 boop-main/skills/boop && mkdir -p ~/.claude/skills && rm -rf ~/.claude/skills/boop && mv "$d/boop" ~/.claude/skills/ && rm -rf "$d"';
+  'd=$(mktemp -d) && { curl -fsSL https://codeload.github.com/aviarytech/boop/tar.gz/main | tar -xz -C "$d" --strip-components=2 boop-main/skills/boop && mkdir -p ~/.claude/skills && rm -rf ~/.claude/skills/boop && mv "$d/boop" ~/.claude/skills/; s=$?; rm -rf "$d"; [ $s = 0 ]; }';
 
 function Code({ children }: { children: string }) {
   return (
@@ -35,6 +35,8 @@ export function AgentSkill() {
 
   useEffect(() => {
     document.body.classList.add('scrollable-page');
+    // A link from the bottom of the other docs page would otherwise land here scrolled down.
+    window.scrollTo({ top: 0, behavior: 'instant' });
     return () => document.body.classList.remove('scrollable-page');
   }, []);
 

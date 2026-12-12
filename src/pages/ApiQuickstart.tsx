@@ -32,6 +32,8 @@ export function ApiQuickstart() {
 
   useEffect(() => {
     document.body.classList.add('scrollable-page');
+    // A link from the bottom of the other docs page would otherwise land here scrolled down.
+    window.scrollTo({ top: 0, behavior: 'instant' });
     trackQuickstartViewed();
     return () => document.body.classList.remove('scrollable-page');
   }, []);
