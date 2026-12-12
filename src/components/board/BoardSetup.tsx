@@ -5,7 +5,7 @@
  * the first column; nothing is guessed.
  */
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { Icon } from "../ui/Icon";
 import { errorText } from "./errorText";
 import { MAX_BOARD_COLUMNS, MAX_CATEGORY_NAME_LENGTH } from "../../lib/categories";
@@ -15,6 +15,12 @@ export interface StarterColumn {
   name: string;
   emoji: string;
 }
+
+/** How long after one Remove another is ignored (a double-click's second click). */
+export const REMOVE_GUARD_MS = 500;
+
+// Read only from the Remove click handler, never while rendering.
+const clickTime = () => Date.now();
 
 const STARTER_COLUMNS: Omit<StarterColumn, "key">[] = [
   { emoji: "👋", name: "Waiting on me" },
@@ -36,23 +42,41 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
   const [error, setError] = useState<string | null>(null);
   const createRef = useRef<HTMLButtonElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
+  // Set before the first await so an edit in the same tick as the click is refused too.
+  const creating = useRef(false);
+  // When the last Remove landed, so the second click of a double-click is ignored.
+  const lastRemoveAt = useRef(-Infinity);
 
   // A refused create leaves focus on the (re-enabled) Create board button and the
-  // reason in view, rather than dropping focus to the page on a phone.
+  // reason in view, rather than dropping focus to the page on a phone. If the person
+  // has already put focus somewhere else, such as a column name, it stays there.
   useEffect(() => {
     if (!error || busy) return;
-    createRef.current?.focus();
+    const active = document.activeElement;
+    if (!active || active === document.body || active === createRef.current) createRef.current?.focus();
     alertRef.current?.scrollIntoView({ block: "nearest" });
   }, [error, busy]);
 
   const alertId = useId();
   // Any edit to the columns makes an earlier refusal stale, so it gives way to the form's own reason.
+  // While Create board runs the columns are locked: the board is made from what was
+  // sent, so an edit then would be dropped without a word.
   const edit = (change: (cols: StarterColumn[]) => StarterColumn[]) => {
+    if (creating.current) return;
     setError(null);
     setColumns(change);
   };
   const update = (key: number, patch: Partial<StarterColumn>) =>
     edit((cols) => cols.map((c) => (c.key === key ? { ...c, ...patch } : c)));
+  // The next column's Remove slides under the pointer, so a fast double-click would
+  // remove two columns. Ignore the second click of a multi-click, and any Remove
+  // within REMOVE_GUARD_MS of the one before.
+  const onRemoveClick = (e: MouseEvent, key: number) => {
+    const now = clickTime();
+    if (e.detail > 1 || now - lastRemoveAt.current < REMOVE_GUARD_MS) return;
+    lastRemoveAt.current = now;
+    edit((cols) => cols.filter((c) => c.key !== key));
+  };
 
   const cleaned = columns.map((c) => ({ name: c.name.trim(), emoji: c.emoji.trim() })).filter((c) => c.name);
   const names = cleaned.map((c) => c.name.toLowerCase());
@@ -67,12 +91,14 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
         : null;
 
   const create = async () => {
-    if (problem || busy) return;
+    if (problem || creating.current) return;
+    creating.current = true;
     setBusy(true);
     setError(null);
     try {
       await onCreate(cleaned);
     } catch (e) {
+      creating.current = false;
       setError(errorText(e, "Couldn't create the board. Try again."));
       setBusy(false);
     }
@@ -100,6 +126,7 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
                 <input
                   value={col.emoji}
                   onChange={(e) => update(col.key, { emoji: e.target.value })}
+                  readOnly={busy}
                   aria-label={`Column ${i + 1} emoji`}
                   maxLength={8}
                   className="w-7 bg-transparent text-center text-[16px] outline-none"
@@ -107,6 +134,7 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
                 <input
                   value={col.name}
                   onChange={(e) => update(col.key, { name: e.target.value })}
+                  readOnly={busy}
                   aria-label={`Column ${i + 1} name`}
                   maxLength={MAX_CATEGORY_NAME_LENGTH}
                   size={Math.max(6, col.name.length)}
@@ -115,9 +143,10 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
                 />
                 <button
                   type="button"
-                  onClick={() => edit((cols) => cols.filter((c) => c.key !== col.key))}
+                  onClick={(e) => onRemoveClick(e, col.key)}
+                  disabled={busy}
                   aria-label={`Remove ${col.name || `column ${i + 1}`}`}
-                  className="board-focus inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--boop-muted)] hover:bg-[var(--boop-card)] hover:text-[var(--boop-ink)]"
+                  className="board-focus inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--boop-muted)] hover:bg-[var(--boop-card)] hover:text-[var(--boop-ink)] disabled:opacity-50"
                 >
                   <Icon name="x" className="h-3.5 w-3.5" />
                 </button>
@@ -128,7 +157,8 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
                 <button
                   type="button"
                   onClick={() => edit((cols) => [...cols, { key: Math.max(-1, ...cols.map((c) => c.key)) + 1, name: "", emoji: "" }])}
-                  className="board-focus inline-flex h-11 items-center gap-1.5 rounded-xl px-3 text-[15px] font-semibold text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"
+                  disabled={busy}
+                  className="board-focus inline-flex h-11 items-center gap-1.5 rounded-xl px-3 text-[15px] font-semibold text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)] disabled:opacity-50"
                 >
                   <Icon name="plus" className="h-4 w-4" />
                   Column
@@ -155,7 +185,7 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
               type="button"
               onClick={onUseGrocery}
               disabled={busy}
-              className="board-focus h-12 rounded-xl px-5 text-[16px] font-semibold text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"
+              className="board-focus h-12 rounded-xl px-5 text-[16px] font-semibold text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)] disabled:opacity-50"
             >
               Use grocery aisles
             </button>
