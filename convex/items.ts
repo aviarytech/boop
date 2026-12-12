@@ -14,9 +14,12 @@ import { internal } from "./_generated/api";
 import { withMutationObservability } from "./lib/observability";
 import { canUserEditList, canUserViewList } from "./lib/permissions";
 import { MAX_NOTE_LENGTH, isNote } from "./lib/noteBody";
-import { MAX_CATEGORY_ID_LENGTH, boardColumnOf, materialiseCategories, requireColumn } from "./lib/itemCategories";
+import { CategoryError, MAX_CATEGORY_ID_LENGTH, boardColumnOf, materialiseCategories, requireColumn } from "./lib/itemCategories";
 import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, itemUpdated, recordActions, type ListRef } from "./lib/actionRecords";
 import type { ItemDetailChanges } from "../shared/actionRecord";
+
+/** The Board shows top-level cards only, so a sub-item takes no column. */
+const SUB_ITEM_COLUMN = "Sub-items have no column: the board shows top-level items only. Set column on the parent item.";
 
 /**
  * Add an item to a list.
@@ -83,6 +86,7 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
       throw resourceUnavailable();
     }
 
+    if (args.column !== undefined && args.parentId) throw new CategoryError(SUB_ITEM_COLUMN);
     const column = args.column === undefined
       ? undefined
       : requireColumn(args.column, materialiseCategories(list.itemCategories, list.customAisles));
@@ -305,6 +309,7 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     // Other are all "No column", so moving between them is not a change.
     let columnBefore: string | undefined;
     if (args.column !== undefined) {
+      if (item.parentId) throw new CategoryError(SUB_ITEM_COLUMN);
       const target = requireColumn(args.column, categories);
       columnBefore = boardColumnOf(item.groceryAisle, categories);
       if (target !== columnBefore) after.column = target;

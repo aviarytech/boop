@@ -36,14 +36,16 @@ curl -sS "$BOOP_API_BASE/api/v1/lists" -H "X-API-Key: $BOOP_API_KEY"
 2. **Read it.** `GET /api/v1/lists/items?listId=<id>`. Items have `_id`,
    `name`, `checked`, `order` (lower is higher on the list), `column`, and
    optionally `description`, `priority`, `url`, `dueDate`. The response's
-   `columns` are the list's Board columns (`id`, `name`, `emoji`, `order`);
-   `hasOwnColumns` is `true` once the list is set up as a board.
+   `columns` are the list's Board columns (`id`, `name`, `emoji`, `order`).
+   `isBoard` is `true` when the list is a board: only then do columns mean
+   status. Don't use `hasOwnColumns` for that; a grocery list with edited
+   aisles has its own columns too.
 3. **Pick an item.** Unchecked only. Take what the person asked for; otherwise
    the top-most unchecked item with the highest priority (`high` > `medium` >
    `low` > none). Skip items another agent or person has marked as theirs (see
    conventions). Read its `description` first: it is the context the last
    person or agent left for you.
-4. **Claim it.** On a board (`hasOwnColumns`), `POST /api/items/update` with
+4. **Claim it.** On a board (`isBoard`), `POST /api/items/update` with
    `column` set to the in-progress column's id, `expectedColumn` set to the
    column you just read, and a description saying what you're doing. On a list
    without columns, use a name prefix with `expectedName` instead. The edit only
@@ -55,7 +57,8 @@ curl -sS "$BOOP_API_BASE/api/v1/lists" -H "X-API-Key: $BOOP_API_KEY"
    what you did, what's left, and anything the next agent needs to know.
 7. **Finish.** `POST /api/items/check` with `{ "itemId" }` when it is done.
    If it is blocked or waiting on review instead, leave it unchecked and move
-   it to the matching column (or set the matching name prefix).
+   it to the matching column on a board (or set the matching name prefix on a
+   list that isn't one).
 
 ```bash
 # claim (column ids come from the read's "columns")
@@ -73,12 +76,13 @@ curl -sS -X POST "$BOOP_API_BASE/api/items/check" \
 ```
 
 To add a follow-up task: `POST /api/items/add` with `listId`, `name` and,
-optionally, `description`, `priority`, `url`, `dueDate`, `column`. New items go
-to the top (of their column, on a board).
+optionally, `description`, `priority`, `url`, `dueDate`, and `column` on a
+board. New items go to the top (of their column, on a board). Sub-items have
+no column.
 
 To turn a list into a board: `POST /api/lists/board/setup` with
 `{ listId, columns: [{ name, emoji }] }`. Only when the person asked; it is
-refused (`400`) on a list that already has its own columns.
+refused (`400`) on a note and on a list that already has its own columns.
 
 ## Conventions
 

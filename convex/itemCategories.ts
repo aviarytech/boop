@@ -13,6 +13,7 @@ import { v } from "convex/values";
 import type { MutationCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { canUserEditList } from "./lib/permissions";
+import { isNote } from "./lib/noteBody";
 import {
   type Category,
   OTHER_CATEGORY_ID,
@@ -155,6 +156,8 @@ export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutatio
     if (!(await canUserEditList(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid))) {
       throw new Error("You do not have permission to edit this list");
     }
+    // A note has no items to file and no Board to show.
+    if (isNote(list)) throw new CategoryError("A note can't be set up as a board");
     if (hasOwnCategories(list.itemCategories)) {
       throw new CategoryError("This list already has its own columns");
     }
@@ -184,6 +187,8 @@ export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutatio
     const isOwner = dids.includes(list.ownerDid);
     await ctx.db.patch(args.listId, isOwner ? { itemCategories: set, itemViewMode: "board" } : { itemCategories: set });
     // The whole set, Other last: POST /api/lists/board/setup returns it as is.
-    return { filed, kept: open.length - filed, columns: set.map(({ id, name, emoji, order }) => ({ id, name, emoji, order })) };
+    // isBoard: only the owner's setup saves the list as a board (the view mode
+    // is the owner's); an editor's gives it columns, and the owner opens it as one.
+    return { filed, kept: open.length - filed, isBoard: isOwner, columns: set.map(({ id, name, emoji, order }) => ({ id, name, emoji, order })) };
   },
 });

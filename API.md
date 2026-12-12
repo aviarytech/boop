@@ -247,11 +247,16 @@ calls these endpoints with the session's JWT.
 - `GET /api/v1/lists` — list the caller's lists (`lists:read`).
   - response: `{ "lists": [...] }`
 - `GET /api/v1/lists/items?listId=<id>` — get a list and its items (`items:read`).
-  - response: `{ "list": {...}, "columns": [{ "id", "name", "emoji", "order" }], "hasOwnColumns": bool, "items": [...] }`
+  - response: `{ "list": {...}, "columns": [{ "id", "name", "emoji", "order" }], "hasOwnColumns": bool, "isBoard": bool, "items": [...] }`
   - `columns` is the list's Board column set in display order, `"other"` (No
-    column) last; until the list is set up as a board it is boop's built-in
-    grocery set and `hasOwnColumns` is `false`. Each item carries `column`: its
-    column id, or `"other"` when it has none or its column was deleted.
+    column) last; until the list has its own set it is boop's built-in grocery
+    set and `hasOwnColumns` is `false`. Each top-level item carries `column`:
+    its column id, or `"other"` when it has none or its column was deleted; a
+    sub-item's is `null`, since the Board shows top-level items only.
+  - `isBoard` is `true` when the list is a board: its saved view (the owner's)
+    is Board and it has its own columns. This is the signal for "columns mean
+    status here". `hasOwnColumns` alone is not: editing a grocery list's aisles
+    in the app gives it its own set too.
 - `GET /api/v1/action-records?itemId=<id>` — action records for an item (`items:read`).
 - `GET /api/v1/action-records?listId=<id>` — a list's own records, e.g. created/renamed (`lists:read`).
   - response: `{ "records": [...] }`, newest first, at most 50. Each record carries the exact
@@ -279,7 +284,8 @@ time in milliseconds between the years 2000 and 9999), and `column` (a Board
 column id from the read's `columns`). Names are trimmed (at most 500
 characters), and an empty `description` or `url` is left out. It returns
 `{ itemId }`. A malformed field, or a column the list doesn't have, is refused
-with `400` and nothing is written.
+with `400` and nothing is written. Sub-items take no `column` (`400`) on add
+or update.
 
 `POST /api/items/update` edits an item's details:
 
@@ -320,10 +326,12 @@ characters, and `"Other"` is reserved; `emoji` is optional. Open top-level items
 with no column are filed into the first column; an item already in an aisle
 keeps it and that aisle stays as a column after the new ones. The list's view
 becomes Board when the caller owns it. Any editor may call it. It is refused
-with `400 { "code": "column" }` on a list that already has its own columns, so
-it never overwrites columns someone has edited. Response:
-`{ "columns": [{ "id", "name", "emoji", "order" }], "filed": n, "kept": n }`,
-the whole set after setup.
+with `400 { "code": "column" }` on a note and on a list that already has its
+own columns, so it never overwrites columns someone has edited. Response:
+`{ "columns": [{ "id", "name", "emoji", "order" }], "filed": n, "kept": n, "isBoard": bool }`,
+the whole set after setup; `isBoard` is `true` when the caller owns the list
+(an editor's setup adds the columns, and the list is a board once its owner
+opens it as one).
 
 An `itemId` that is malformed or belongs to another table gets the same `403`
 as a missing item. Each call that changes something writes one

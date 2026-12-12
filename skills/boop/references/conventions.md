@@ -40,7 +40,7 @@ hold up to 50000 characters (2000 when adding an item).
 
 ## Columns on team boards
 
-On a shared team board set up as a board (`hasOwnColumns` in the read), an
+On a list that is a board (`isBoard` is `true` in the read), an
 unchecked item's `column` says where it stands, for example:
 
 | Column | Means |
@@ -60,7 +60,7 @@ unchecked item's `column` says where it stands, for example:
 - Checking an item off is what marks it done; you don't need to move it first.
 - Don't set up or change a list's columns unless the person asked.
 
-## Status prefixes on lists without columns
+## Status prefixes on lists that aren't boards
 
 On a team list that isn't a board, an unchecked item's name starts with where
 it stands:

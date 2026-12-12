@@ -15,7 +15,7 @@ H=(-H "X-API-Key: $BOOP_API_KEY" -H 'Content-Type: application/json')
 | Request | Scope | Response |
 |---|---|---|
 | `GET /api/v1/lists` | `lists:read` | `{ "lists": [list] }`, lists you own or that are shared with you |
-| `GET /api/v1/lists/items?listId=<id>` | `items:read` | `{ "list": list, "columns": [column], "hasOwnColumns": bool, "items": [item] }`; `404` if missing or not visible to you |
+| `GET /api/v1/lists/items?listId=<id>` | `items:read` | `{ "list": list, "columns": [column], "hasOwnColumns": bool, "isBoard": bool, "items": [item] }`; `404` if missing or not visible to you |
 | `GET /api/v1/action-records?itemId=<id>` | `items:read` | `{ "records": [...] }`, newest first, at most 50 |
 | `GET /api/v1/action-records?listId=<id>` | `lists:read` | the list's own records (created, renamed) |
 
@@ -34,8 +34,16 @@ order, `"other"` ("No column") always last:
 | `emoji` | string | may be empty |
 | `order` | number | 0, 1, 2 … left to right |
 
-`hasOwnColumns` is `false` while the list still uses boop's built-in grocery
-aisles; `POST /api/lists/board/setup` turns it into a board.
+`isBoard` is `true` when the list is a board: its owner opens it as one and it
+has its own columns. Use `column` for status only when `isBoard` is `true`; on
+any other list, columns are grocery aisles or unused, so use name prefixes
+(see [conventions](conventions.md)).
+
+`hasOwnColumns` is `true` once the list has its own column set. That is not
+the same as a board: editing a grocery list's aisles in the app gives it its
+own set too. While it is `false`, `POST /api/lists/board/setup` can set the
+list up. A list an editor (not the owner) set up has columns but `isBoard` is
+`false` until the owner opens it as a board.
 
 An item has:
 
@@ -49,7 +57,7 @@ An item has:
 | `description` | string | optional, up to 2000 characters |
 | `url` | string | optional, up to 2000 characters |
 | `dueDate` | number | optional, Unix time in milliseconds |
-| `column` | string | the column id the card sits in; `"other"` when it has none (or its column was deleted) |
+| `column` | string \| null | the column id the card sits in; `"other"` when it has none (or its column was deleted); `null` on a sub-item (the board shows top-level items only) |
 | `createdAt`, `checkedAt`, `updatedAt` | number | Unix ms |
 
 Items may carry other fields the app uses (tags, sub-items via `parentId`,
@@ -69,7 +77,7 @@ All writes need `items:write`.
 | `POST /api/items/remove` | `{ itemId }` | `{ "success": true }` |
 | `POST /api/lists/create` | `{ name }` | `{ "listId" }` |
 | `POST /api/lists/delete` | `{ listId }` | `{ "success": true }` |
-| `POST /api/lists/board/setup` | `{ listId, columns: [{ name, emoji? }] }` | `{ "columns": [column], "filed": n, "kept": n }` |
+| `POST /api/lists/board/setup` | `{ listId, columns: [{ name, emoji? }] }` | `{ "columns": [column], "filed": n, "kept": n, "isBoard": bool }` |
 
 - **Field rules** (add and update): `name` is trimmed and at most 500
   characters; `url` must be an `http` or `https` link of at most 2000
@@ -87,7 +95,8 @@ All writes need `items:write`.
 - **`column`** (add and update): a column **id** from the read's `columns`,
   not its name: ids don't change when someone renames a column. On update,
   `null` (or `"other"`) moves the card to No column. A column the list doesn't
-  have is `400` with `"code":"column"`, and nothing is written. A move is
+  have is `400` with `"code":"column"`, and nothing is written. So is any
+  `column` on a sub-item: the board shows top-level items only. A move is
   recorded like any other field (`changed` includes `"column"`); moving a card
   to the column it is already in changes nothing. The card keeps its `order`.
 - **update with `expectedName` / `expectedColumn`**: applies only if the item's
@@ -100,7 +109,10 @@ All writes need `items:write`.
   column (`filed`); items already in an aisle keep it, and that aisle stays as a
   column after yours (`kept`). Refused with `400` `"code":"column"` once the
   list has its own columns, so it never overwrites columns someone edited.
-  Any editor may call it. Response `columns` is the whole set after setup.
+  Also refused on a note. Any editor may call it. Response `columns` is the
+  whole set after setup; `isBoard` is `true` when you own the list (an
+  editor's setup adds the columns, and the list becomes a board once its
+  owner opens it as one).
 - **reorder**: `itemIds` sets the order top to bottom (`order` 0, 1, 2 …). Send
   every item in the list in the order you want: items you leave out keep their
   old `order` and can end up interleaved.
@@ -121,7 +133,7 @@ curl -sS -X POST "$BOOP_API_BASE/api/items/check" "${H[@]}" -d '{"itemId":"<item
 
 curl -sS -X POST "$BOOP_API_BASE/api/lists/board/setup" "${H[@]}" \
   -d '{"listId":"<listId>","columns":[{"name":"Planned","emoji":"🗓️"},{"name":"In progress","emoji":"🛠️"},{"name":"In review","emoji":"🔍"}]}'
-# → {"columns":[{"id":"planned","name":"Planned","emoji":"🗓️","order":0},…,{"id":"other","name":"Other","emoji":"🛒","order":3}],"filed":4,"kept":0}
+# → {"filed":4,"kept":0,"isBoard":true,"columns":[{"id":"planned","name":"Planned","emoji":"🗓️","order":0},…,{"id":"other","name":"Other","emoji":"🛒","order":3}]}
 
 curl -sS -X POST "$BOOP_API_BASE/api/items/update" "${H[@]}" \
   -d '{"itemId":"<itemId>","expectedColumn":"planned","column":"in-progress"}'
