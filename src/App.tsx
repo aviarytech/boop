@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, useEffect } from 'react'
-import { Routes, Route, Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
+import { Routes, Route, Link, NavLink, Navigate, Outlet, useLocation, useSearchParams } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
 import { useSettings } from './hooks/useSettings'
 import { AuthGuard } from './components/auth/AuthGuard'
@@ -10,6 +10,7 @@ import { OfflineRecovery } from './components/offline/OfflineRecovery'
 import { OfflineIndicator } from './components/offline/OfflineIndicator'
 import { ToastContainer } from './components/notifications/Toast'
 import { Settings } from './components/Settings'
+import { parseSettingsSection } from './lib/settingsSections'
 import { AppLockGuard } from './components/AppLockGuard'
 import { ReferralRedeemer } from './components/ReferralRedeemer'
 import { NativePushRegistrar } from './components/NativePushRegistrar'
@@ -53,6 +54,17 @@ const NoteView = lazy(() => import('./pages/NoteView').then(m => ({ default: m.N
 function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   const { haptic, darkMode, toggleDarkMode } = useSettings();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  // A link such as /d?settings=api-keys opens Settings at that section.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedSection = parseSettingsSection(searchParams.get('settings'));
+  const closeSettings = () => {
+    setIsSettingsOpen(false);
+    if (searchParams.has('settings')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('settings');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   return (
     <div className="min-h-screen-safe flex flex-col bg-[var(--boop-bg)] transition-colors">
@@ -148,7 +160,7 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
       </main>
 
       {/* Settings modal */}
-      {isSettingsOpen && <Settings onClose={() => setIsSettingsOpen(false)} />}
+      {(isSettingsOpen || linkedSection) && <Settings onClose={closeSettings} initialSection={linkedSection} />}
 
       {/* Silently redeem any pending referral code after login */}
       <ReferralRedeemer />

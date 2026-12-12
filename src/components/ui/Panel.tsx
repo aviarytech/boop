@@ -16,6 +16,8 @@ interface PanelProps {
   onClose: () => void;
   /** Called immediately when dismissal begins, before the closing animation. */
   onCloseStart?: () => void;
+  /** Called before any close (Escape, backdrop, swipe). Return false to keep the panel open. */
+  beforeClose?: () => boolean;
   children: ReactNode;
   title?: string;
   /** If true, panel takes full height minus safe area */
@@ -34,6 +36,7 @@ export function Panel({
   isOpen,
   onClose,
   onCloseStart,
+  beforeClose,
   children,
   title,
   fullHeight = false,
@@ -73,8 +76,9 @@ export function Panel({
   }, [isOpen]);
 
   // Close with animation
-  const handleClose = useCallback(() => {
-    if (!isOpen || closeRequestedRef.current) return;
+  const handleClose = useCallback((): boolean => {
+    if (!isOpen || closeRequestedRef.current) return false;
+    if (beforeClose && !beforeClose()) return false;
     closeRequestedRef.current = true;
     setIsClosing(true);
     closeTimerRef.current = setTimeout(() => {
@@ -83,7 +87,8 @@ export function Panel({
       onClose();
     }, 200); // Match animation duration
     onCloseStart?.();
-  }, [isOpen, onClose, onCloseStart]);
+    return true;
+  }, [isOpen, onClose, onCloseStart, beforeClose]);
 
   // Escape key handler
   useEffect(() => {
@@ -143,8 +148,8 @@ export function Panel({
       const velocity = deltaY / duration;
 
       // Close if dragged far enough or with enough velocity
-      if (deltaY > 100 || velocity > 0.5) {
-        handleClose();
+      if ((deltaY > 100 || velocity > 0.5) && handleClose()) {
+        // Closing; the slide-out animation takes over.
       } else {
         // Snap back
         panelRef.current.style.transform = "";
