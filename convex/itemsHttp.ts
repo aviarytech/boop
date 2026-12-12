@@ -6,6 +6,7 @@ import type { Id } from "./_generated/dataModel";
 import { authenticatedRequest } from "./lib/actor";
 import { jsonResponse, errorResponse, handlerErrorResponse } from "./lib/httpResponses";
 import { ADD_DESCRIPTION_MAX, EDIT_DESCRIPTION_MAX, NAME_MAX, URL_MAX, isValidDueDate, isWebUrl } from "./lib/itemFields";
+import { MAX_CATEGORY_ID_LENGTH } from "./lib/itemCategories";
 
 const PRIORITIES = ["high", "medium", "low"] as const;
 type Priority = (typeof PRIORITIES)[number];
@@ -46,6 +47,21 @@ function parseDetails(body: Record<string, unknown>, editing: boolean): Details 
   return details;
 }
 
+/**
+ * A Board column id, as GET /api/v1/lists/items returns it in `columns[].id`.
+ * Ids, not names: they survive a column being renamed, and never collide.
+ * `null` (update only) moves the card to "No column". Whether the list has the
+ * column is checked in the mutation, which answers 400 when it does not.
+ */
+function parseColumn(value: unknown, editing: boolean): string | null | undefined | { error: string } {
+  if (value === undefined) return undefined;
+  if (value === null && editing) return null;
+  if (typeof value !== "string" || value.trim() === "" || value.length > MAX_CATEGORY_ID_LENGTH) {
+    return { error: `column must be a column id (a non-empty string of at most ${MAX_CATEGORY_ID_LENGTH} characters)${editing ? " or null" : ""}` };
+  }
+  return value;
+}
+
 /** A name to store: trimmed, non-empty, at most NAME_MAX characters. */
 function parseName(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -68,7 +84,9 @@ async function readJsonObject(request: Request): Promise<Record<string, unknown>
  * Add an item to a list. Requires authentication and edit access.
  *
  * Request: { "listId": "...", "name": "...", "description"?: "...",
- *   "priority"?: "high" | "medium" | "low", "url"?: "...", "dueDate"?: <ms> }
+ *   "priority"?: "high" | "medium" | "low", "url"?: "...", "dueDate"?: <ms>,
+ *   "column"?: "<column id>" }
+ * `column` files the card in that Board column; 400 if the list has no such column.
  * Response: { "itemId": "..." }
  */
 export const addItem = httpAction(async (ctx, request) => {
@@ -85,6 +103,8 @@ export const addItem = httpAction(async (ctx, request) => {
     if (!name) return errorResponse(request, `name must be a non-empty string of at most ${NAME_MAX} characters`);
     const details = parseDetails(body, false);
     if (typeof details === "string") return errorResponse(request, details);
+    const column = parseColumn(body.column, false);
+    if (column && typeof column === "object") return errorResponse(request, column.error);
 
     // Call the mutation with server-verified acting DID
     const itemId = await ctx.runMutation(internal.items.addItemInternal, {
@@ -93,6 +113,7 @@ export const addItem = httpAction(async (ctx, request) => {
       name,
       createdAt: Date.now(),
       ...(details as { description?: string; priority?: Priority; url?: string; dueDate?: number }),
+      ...(typeof column === "string" ? { column } : {}),
     });
 
     return jsonResponse(request, { itemId });
@@ -115,9 +136,13 @@ export const addItem = httpAction(async (ctx, request) => {
  *
  * Request: { "itemId": "...", "name"?: "...", "description"?: "..." | null,
  *   "priority"?: "high" | "medium" | "low" | null, "url"?: "..." | null,
- *   "dueDate"?: <ms> | null, "expectedName"?: "..." }   (null clears a field)
- * `expectedName` applies the edit only if the item's name is still that,
- * otherwise 409 { code: "conflict" }: how an agent claims an item.
+ *   "dueDate"?: <ms> | null, "column"?: "<column id>" | null,
+ *   "expectedName"?: "...", "expectedColumn"?: "<column id>" }
+ *   (null clears a field; a null column is "No column")
+ * An unknown column is 400. A column change is recorded like any other field.
+ * `expectedName` / `expectedColumn` apply the edit only if the item's name /
+ * Board column is still that, otherwise 409 { code: "conflict" }: how an agent
+ * claims an item (e.g. move it to "in-progress" only if it is still "planned").
  * Response: { "success": true, "changed": ["name", ...] }; `changed` only for
  * callers that can read items (a write-only key could otherwise test guesses).
  */
@@ -125,15 +150,18 @@ export const updateItem = httpAction(async (ctx, request) => {
   try {
     const body = await readJsonObject(request);
     if (!body) return errorResponse(request, "Request body must be a JSON object");
-    const { itemId, expectedName } = body as { itemId?: unknown; expectedName?: unknown };
+    const { itemId, expectedName, expectedColumn } = body as { itemId?: unknown; expectedName?: unknown; expectedColumn?: unknown };
     if (typeof itemId !== "string" || !itemId) return errorResponse(request, "itemId is required");
     const name = body.name === undefined ? undefined : parseName(body.name);
     if (name === null) return errorResponse(request, `name must be a non-empty string of at most ${NAME_MAX} characters`);
     if (expectedName !== undefined && typeof expectedName !== "string") return errorResponse(request, "expectedName must be a string");
+    if (expectedColumn !== undefined && typeof expectedColumn !== "string") return errorResponse(request, "expectedColumn must be a column id string");
     const details = parseDetails(body, true);
     if (typeof details === "string") return errorResponse(request, details);
-    if (name === undefined && Object.keys(details).length === 0) {
-      return errorResponse(request, "Provide at least one of name, description, priority, url, dueDate");
+    const column = parseColumn(body.column, true);
+    if (column && typeof column === "object") return errorResponse(request, column.error);
+    if (name === undefined && column === undefined && Object.keys(details).length === 0) {
+      return errorResponse(request, "Provide at least one of name, description, priority, url, dueDate, column");
     }
 
     const result = await ctx.runMutation(internal.items.editItemInternal, {
@@ -141,6 +169,8 @@ export const updateItem = httpAction(async (ctx, request) => {
       itemId,
       ...(name !== undefined ? { name } : {}),
       ...(expectedName !== undefined ? { expectedName } : {}),
+      ...(expectedColumn !== undefined ? { expectedColumn } : {}),
+      ...(column !== undefined ? { column } : {}),
       ...details,
     });
     return jsonResponse(request, result.changed ? { success: true, changed: result.changed } : { success: true });

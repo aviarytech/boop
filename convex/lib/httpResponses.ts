@@ -1,5 +1,6 @@
 import { authErrorData } from "./authError";
 import { isConflictError } from "./itemFields";
+import { categoryErrorMessage } from "./itemCategories";
 /**
  * Shared HTTP response helpers for Convex HTTP actions.
  *
@@ -85,6 +86,9 @@ export function handlerErrorResponse(
   }
   if (auth) return errorResponse(request, "Authentication required", 401);
   if (isConflictError(error)) return jsonResponse(request, { error: "Item has changed", code: "conflict" }, 409);
+  // A broken column rule (lib/itemCategories CategoryError): its message is written for the caller.
+  const category = categoryErrorMessage(error);
+  if (category) return jsonResponse(request, { error: category, code: "column" }, 400);
   const message = error instanceof Error ? error.message : "";
   if (/Authentication required|Invalid or expired token|Invalid API key|User not found/i.test(message)) return errorResponse(request, "Authentication required", 401);
   if (/not authorized|Only the list|Missing scope|Identity assertion/i.test(message)) {

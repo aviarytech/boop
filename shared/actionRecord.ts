@@ -55,6 +55,8 @@ export type ItemDetailChanges = {
   priority?: "high" | "medium" | "low" | null;
   url?: string | null;
   dueDate?: number | null;
+  /** Board column (item category) id; "other" is "No column". */
+  column?: string;
 };
 
 export type ActionType = ActionChange["action"];

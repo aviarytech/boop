@@ -9,6 +9,7 @@ import { withMutationObservability } from "./lib/observability";
 import { hasScope } from "./lib/apiKeyHelpers";
 import { canUserEditList, canUserViewList } from "./lib/permissions";
 import { isNote } from "./lib/noteBody";
+import { boardColumnOf, hasOwnCategories, materialiseCategories } from "./lib/itemCategories";
 import { actionSignatureEnvelope, deleteActionRecords, listCreated, listRenamed, recordActions } from "./lib/actionRecords";
 
 /**
@@ -244,7 +245,14 @@ const listWithItemsOperation = actorQuery({
       (a, b) => (a.order ?? a.createdAt) - (b.order ?? b.createdAt)
     );
 
-    return { list, items: await withAssignmentsBatch(ctx, items) };
+    // Board columns as the app shows them, and each item's column by the Board's
+    // rule (explicit category still in the set, else "other"). hasOwnColumns is
+    // false while the list still uses the built-in grocery set, which is when
+    // POST /api/lists/board/setup accepts it.
+    const set = materialiseCategories(list.itemCategories, list.customAisles);
+    const columns = set.map(({ id, name, emoji, order }) => ({ id, name, emoji, order }));
+    const withColumns = (await withAssignmentsBatch(ctx, items)).map(item => ({ ...item, column: boardColumnOf(item.groceryAisle, set) }));
+    return { list, columns, hasOwnColumns: hasOwnCategories(list.itemCategories), items: withColumns };
   },
 });
 

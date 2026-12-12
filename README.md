@@ -52,7 +52,10 @@ Focused verification: `node --test scripts/originals-v5.test.mjs scripts/origina
 
 Agents work boop lists over a plain REST API with a scoped API key
 (Settings → API keys). The API is documented in [`API.md`](API.md); the
-5-minute walkthrough is at `/docs/quickstart`.
+5-minute walkthrough is at `/docs/quickstart`. Agents can also run a list as a
+Board: set it up with `POST /api/lists/board/setup`, read its `columns` from
+`GET /api/v1/lists/items`, and file or move cards with `column` on
+`/api/items/add` and `/api/items/update`.
 
 The **boop Agent Skill** ([`skills/boop`](skills/boop/SKILL.md), docs page at
 `/docs/skill`) teaches Claude Code and other skill-aware agents the task loop

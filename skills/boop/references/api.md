@@ -15,7 +15,7 @@ H=(-H "X-API-Key: $BOOP_API_KEY" -H 'Content-Type: application/json')
 | Request | Scope | Response |
 |---|---|---|
 | `GET /api/v1/lists` | `lists:read` | `{ "lists": [list] }`, lists you own or that are shared with you |
-| `GET /api/v1/lists/items?listId=<id>` | `items:read` | `{ "list": list, "items": [item] }`; `404` if missing or not visible to you |
+| `GET /api/v1/lists/items?listId=<id>` | `items:read` | `{ "list": list, "columns": [column], "hasOwnColumns": bool, "items": [item] }`; `404` if missing or not visible to you |
 | `GET /api/v1/action-records?itemId=<id>` | `items:read` | `{ "records": [...] }`, newest first, at most 50 |
 | `GET /api/v1/action-records?listId=<id>` | `lists:read` | the list's own records (created, renamed) |
 
@@ -24,7 +24,20 @@ curl -sS "$BOOP_API_BASE/api/v1/lists" "${H[@]}"
 curl -sS "$BOOP_API_BASE/api/v1/lists/items?listId=<listId>" "${H[@]}"
 ```
 
-A list has `_id` and `name`. An item has:
+A list has `_id` and `name`. `columns` are the list's Board columns in display
+order, `"other"` ("No column") always last:
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | what `column` takes on add and update; survives a rename |
+| `name` | string | what the board shows |
+| `emoji` | string | may be empty |
+| `order` | number | 0, 1, 2 … left to right |
+
+`hasOwnColumns` is `false` while the list still uses boop's built-in grocery
+aisles; `POST /api/lists/board/setup` turns it into a board.
+
+An item has:
 
 | Field | Type | Notes |
 |---|---|---|
@@ -36,6 +49,7 @@ A list has `_id` and `name`. An item has:
 | `description` | string | optional, up to 2000 characters |
 | `url` | string | optional, up to 2000 characters |
 | `dueDate` | number | optional, Unix time in milliseconds |
+| `column` | string | the column id the card sits in; `"other"` when it has none (or its column was deleted) |
 | `createdAt`, `checkedAt`, `updatedAt` | number | Unix ms |
 
 Items may carry other fields the app uses (tags, sub-items via `parentId`,
@@ -47,14 +61,15 @@ All writes need `items:write`.
 
 | Request | Body | Response |
 |---|---|---|
-| `POST /api/items/add` | `{ listId, name, description?, priority?, url?, dueDate? }` | `{ "itemId" }` |
-| `POST /api/items/update` | `{ itemId, name?, description?, priority?, url?, dueDate?, expectedName? }` | `{ "success": true, "changed": [field] }` |
+| `POST /api/items/add` | `{ listId, name, description?, priority?, url?, dueDate?, column? }` | `{ "itemId" }` |
+| `POST /api/items/update` | `{ itemId, name?, description?, priority?, url?, dueDate?, column?, expectedName?, expectedColumn? }` | `{ "success": true, "changed": [field] }` |
 | `POST /api/items/check` | `{ itemId }` | `{ "success": true }` |
 | `POST /api/items/uncheck` | `{ itemId }` | `{ "success": true }` |
 | `POST /api/items/reorder` | `{ listId, itemIds }` | `{ "success": true }` |
 | `POST /api/items/remove` | `{ itemId }` | `{ "success": true }` |
 | `POST /api/lists/create` | `{ name }` | `{ "listId" }` |
 | `POST /api/lists/delete` | `{ listId }` | `{ "success": true }` |
+| `POST /api/lists/board/setup` | `{ listId, columns: [{ name, emoji? }] }` | `{ "columns": [column], "filed": n, "kept": n }` |
 
 - **Field rules** (add and update): `name` is trimmed and at most 500
   characters; `url` must be an `http` or `https` link of at most 2000
@@ -69,9 +84,23 @@ All writes need `items:write`.
   changed; if it's empty, nothing was written. A key without `items:read` gets
   `{ "success": true }` with no `changed`. Check and uncheck have their own
   endpoints.
-- **update with `expectedName`**: applies only if the item's name is still
-  `expectedName`; otherwise `409` and nothing is written. Use it to claim an
-  item. Needs `items:read` as well as `items:write`.
+- **`column`** (add and update): a column **id** from the read's `columns`,
+  not its name: ids don't change when someone renames a column. On update,
+  `null` (or `"other"`) moves the card to No column. A column the list doesn't
+  have is `400` with `"code":"column"`, and nothing is written. A move is
+  recorded like any other field (`changed` includes `"column"`); moving a card
+  to the column it is already in changes nothing. The card keeps its `order`.
+- **update with `expectedName` / `expectedColumn`**: applies only if the item's
+  name / column id is still that value; otherwise `409` and nothing is written.
+  Use `expectedColumn` to claim a card on a board, `expectedName` on a list
+  without columns. Needs `items:read` as well as `items:write`.
+- **board setup**: gives the list these columns, in this order (1–20, names up
+  to 40 characters, unique; `"Other"` is reserved), and makes Board the list's
+  view when you own it. Open top-level items with no column go to the first
+  column (`filed`); items already in an aisle keep it, and that aisle stays as a
+  column after yours (`kept`). Refused with `400` `"code":"column"` once the
+  list has its own columns, so it never overwrites columns someone edited.
+  Any editor may call it. Response `columns` is the whole set after setup.
 - **reorder**: `itemIds` sets the order top to bottom (`order` 0, 1, 2 …). Send
   every item in the list in the order you want: items you leave out keep their
   old `order` and can end up interleaved.
@@ -89,6 +118,14 @@ curl -sS -X POST "$BOOP_API_BASE/api/items/update" "${H[@]}" \
 
 curl -sS -X POST "$BOOP_API_BASE/api/items/check" "${H[@]}" -d '{"itemId":"<itemId>"}'
 # → {"success":true}
+
+curl -sS -X POST "$BOOP_API_BASE/api/lists/board/setup" "${H[@]}" \
+  -d '{"listId":"<listId>","columns":[{"name":"Planned","emoji":"🗓️"},{"name":"In progress","emoji":"🛠️"},{"name":"In review","emoji":"🔍"}]}'
+# → {"columns":[{"id":"planned","name":"Planned","emoji":"🗓️","order":0},…,{"id":"other","name":"Other","emoji":"🛒","order":3}],"filed":4,"kept":0}
+
+curl -sS -X POST "$BOOP_API_BASE/api/items/update" "${H[@]}" \
+  -d '{"itemId":"<itemId>","expectedColumn":"planned","column":"in-progress"}'
+# → {"success":true,"changed":["column"]}
 ```
 
 ## Who did what
@@ -111,11 +148,12 @@ Every error is JSON with an `error` field.
 | Status | Body | Means | Do |
 |---|---|---|---|
 | `400` | `{ "error": "…" }` | the request is malformed | fix the body per `error`; don't resend it unchanged |
+| `400` | `{ "error": "…", "code": "column" }` | an unknown column id, or a board setup the list refuses | re-read the list's `columns`; don't guess ids |
 | `401` | `{ "error": "Authentication required" }` (or similar) | key missing, wrong or revoked | stop; ask the person for a working key |
 | `403` | `{ "error": "Not authorized", "code": "missing_scope", "requiredScope": "items:write" }` | the key lacks that scope | ask the person for a key with `requiredScope` |
 | `403` | `{ "error": "Not authorized" }` | that list or item doesn't exist or isn't yours to use (boop doesn't say which) | check the id came from a read; don't guess other ids |
 | `404` | `{ "error": "List not found" }` | from `GET /api/v1/lists/items` only: same as the plain `403` | as above |
-| `409` | `{ "error": "Item has changed", "code": "conflict" }` | from update with `expectedName`: the name no longer matches | re-read the item; someone else may have claimed it |
+| `409` | `{ "error": "Item has changed", "code": "conflict" }` | from update with `expectedName` or `expectedColumn`: it no longer matches | re-read the item; someone else may have claimed it |
 | `5xx` | `{ "error": "…" }` | server problem, or on some endpoints an id that isn't a boop id | use only ids from a read; retry once after a pause, then report it |
 
 Scopes are checked before anything is looked up, so a `missing_scope` answer

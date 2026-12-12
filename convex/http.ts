@@ -9,7 +9,7 @@ import { extractTokenFromRequest } from "./lib/jwt";
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { createList, deleteList } from "./listsHttp";
+import { createList, deleteList, setUpBoard } from "./listsHttp";
 import {
   createCategory,
   renameCategory,
@@ -392,6 +392,8 @@ http.route({ path: "/api/lists/create", method: "POST", handler: createList });
 http.route({ path: "/api/lists/create", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/lists/delete", method: "POST", handler: deleteList });
 http.route({ path: "/api/lists/delete", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/lists/board/setup", method: "POST", handler: setUpBoard });
+http.route({ path: "/api/lists/board/setup", method: "OPTIONS", handler: corsHandler });
 
 // --- Category endpoints ---
 http.route({ path: "/api/categories/create", method: "POST", handler: createCategory });

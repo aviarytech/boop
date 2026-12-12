@@ -183,6 +183,7 @@ export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutatio
     const dids = [ctx.actor.did, ...(ctx.actor.legacyDid ? [ctx.actor.legacyDid] : [])];
     const isOwner = dids.includes(list.ownerDid);
     await ctx.db.patch(args.listId, isOwner ? { itemCategories: set, itemViewMode: "board" } : { itemCategories: set });
-    return { filed, kept: open.length - filed, columns: set.map((c) => c.id) };
+    // The whole set, Other last: POST /api/lists/board/setup returns it as is.
+    return { filed, kept: open.length - filed, columns: set.map(({ id, name, emoji, order }) => ({ id, name, emoji, order })) };
   },
 });
