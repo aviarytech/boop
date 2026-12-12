@@ -176,6 +176,17 @@ test("a fast double-tap on one Remove removes one column, not two", () => {
   expect(names()).toEqual(["In review", "In progress", "Planned", "Held"]);
 });
 
+test("a double-tap whose second tap drifts a little still removes one column", () => {
+  setSystemTime(new Date("2026-12-12T12:00:00Z"));
+  const { byLabel, names } = render(async () => {});
+
+  // Loupe's repro: second tap 120 ms later, 20 px right and 10 px down, reported as a fresh single click.
+  pointerClick(byLabel("Remove In review"), "touch", 1, 100, 40);
+  setSystemTime(new Date(Date.now() + 120));
+  pointerClick(byLabel("Remove In progress"), "touch", 1, 120, 50);
+  expect(names()).toEqual(["Waiting on me", "In progress", "Planned", "Held"]);
+});
+
 test("quick Removes on different columns, by tap or mouse, all count", () => {
   setSystemTime(new Date("2026-12-12T12:00:00Z"));
   const { byLabel, names } = render(async () => {});

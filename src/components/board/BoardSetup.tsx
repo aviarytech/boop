@@ -23,7 +23,8 @@ export interface StarterColumn {
  * already says so with detail 2, and the keyboard has nothing sliding under it.
  */
 export const REMOVE_GUARD_MS = 500;
-export const REMOVE_GUARD_PX = 8;
+// A finger drifts; the nearest other Remove is a chip width across or a 52 px row down.
+export const REMOVE_GUARD_PX = 24;
 
 // Read only from the Remove click handler, never while rendering.
 const clickTime = () => Date.now();
