@@ -159,7 +159,10 @@ before the server has run anything.
 | `item.updated` | `{ itemId }` | the changed fields among `name`, `description`, `priority`, `url`, `dueDate`; `null` where cleared |
 
 For `item.updated`, `attested.before` holds the previous value of each changed
-field (`null` where it was unset).
+field (`null` where it was unset). Both `after` and `attested.before` are readable by
+anyone who can read the item's records, so a value cleared through the API
+stays readable here until the item is removed. App clients built before
+`item.updated` existed show these records as unreadable.
 
 The subject names identifiers the author has at action time. A new list has
 no Original yet (the owner's device mints it when the list is opened), so it

@@ -34,8 +34,9 @@ who has none of your context:
 - anything you checked and anything you didn't.
 
 Keep it current: replace it rather than appending a log. The action records
-(`GET /api/v1/action-records?itemId=`) already keep the history of every edit.
-Descriptions hold up to 2000 characters.
+(`GET /api/v1/action-records?itemId=`) keep the history of every edit made
+through the API (edits made in the app aren't recorded there). Descriptions
+hold up to 50000 characters (2000 when adding an item).
 
 ## Status prefixes on team boards
 
@@ -48,7 +49,8 @@ On a shared team board, an unchecked item's name starts with where it stands:
 | `In review · ` | the work is done and waiting for review; `url` points at it |
 | `Held · ` | paused on purpose; the description says why and until when |
 
-- No prefix means nobody has picked it up.
+- No prefix means nobody has picked it up. Claim it by renaming it with
+  `expectedName` set to its current name, so two agents can't both take it.
 - One prefix at most. Change it by updating `name`, keeping the rest of the
   name as it was.
 - Leave items with `In progress · ` or `Held · ` alone unless you're the one

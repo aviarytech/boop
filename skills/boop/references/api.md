@@ -48,7 +48,7 @@ All writes need `items:write`.
 | Request | Body | Response |
 |---|---|---|
 | `POST /api/items/add` | `{ listId, name, description?, priority?, url?, dueDate? }` | `{ "itemId" }` |
-| `POST /api/items/update` | `{ itemId, name?, description?, priority?, url?, dueDate? }` | `{ "success": true, "changed": [field] }` |
+| `POST /api/items/update` | `{ itemId, name?, description?, priority?, url?, dueDate?, expectedName? }` | `{ "success": true, "changed": [field] }` |
 | `POST /api/items/check` | `{ itemId }` | `{ "success": true }` |
 | `POST /api/items/uncheck` | `{ itemId }` | `{ "success": true }` |
 | `POST /api/items/reorder` | `{ listId, itemIds }` | `{ "success": true }` |
@@ -56,11 +56,22 @@ All writes need `items:write`.
 | `POST /api/lists/create` | `{ name }` | `{ "listId" }` |
 | `POST /api/lists/delete` | `{ listId }` | `{ "success": true }` |
 
-- **add**: the new item goes to the top of the list.
-- **update**: send only the fields to change, at least one. `null` clears
-  `description`, `priority`, `url` or `dueDate`; `name` can't be cleared.
-  `changed` lists the fields whose value actually changed; if it's empty,
-  nothing was written. Check and uncheck have their own endpoints.
+- **Field rules** (add and update): `name` is trimmed and at most 500
+  characters; `url` must be an `http` or `https` link of at most 2000
+  characters; `dueDate` is a whole number of milliseconds between the years
+  2000 and 9999 (seconds or nanoseconds are refused); `description` is at most
+  2000 characters on add and 50000 on update.
+- **add**: the new item goes to the top of the list. An empty `description` or
+  `url` is the same as leaving it out.
+- **update**: send only the fields to change, at least one. `null` (or `""` for
+  `description` and `url`) clears `description`, `priority`, `url` or `dueDate`;
+  `name` can't be cleared. `changed` lists the fields whose value actually
+  changed; if it's empty, nothing was written. A key without `items:read` gets
+  `{ "success": true }` with no `changed`. Check and uncheck have their own
+  endpoints.
+- **update with `expectedName`**: applies only if the item's name is still
+  `expectedName`; otherwise `409` and nothing is written. Use it to claim an
+  item. Needs `items:read` as well as `items:write`.
 - **reorder**: `itemIds` sets the order top to bottom (`order` 0, 1, 2 …). Send
   every item in the list in the order you want: items you leave out keep their
   old `order` and can end up interleaved.
@@ -89,6 +100,10 @@ edit's record has the new values in `after` and the old ones in
 person's own device holds their signing key. Read them with
 `GET /api/v1/action-records?itemId=<id>`.
 
+Edits made in the app itself are not recorded this way, so the records are not
+a complete history. They do keep every old value an API edit replaced:
+clearing a field doesn't remove what was in it.
+
 ## Errors
 
 Every error is JSON with an `error` field.
@@ -100,7 +115,8 @@ Every error is JSON with an `error` field.
 | `403` | `{ "error": "Not authorized", "code": "missing_scope", "requiredScope": "items:write" }` | the key lacks that scope | ask the person for a key with `requiredScope` |
 | `403` | `{ "error": "Not authorized" }` | that list or item doesn't exist or isn't yours to use (boop doesn't say which) | check the id came from a read; don't guess other ids |
 | `404` | `{ "error": "List not found" }` | from `GET /api/v1/lists/items` only: same as the plain `403` | as above |
-| `5xx` | `{ "error": "…" }` | server problem | retry once after a pause, then report it |
+| `409` | `{ "error": "Item has changed", "code": "conflict" }` | from update with `expectedName`: the name no longer matches | re-read the item; someone else may have claimed it |
+| `5xx` | `{ "error": "…" }` | server problem, or on some endpoints an id that isn't a boop id | use only ids from a read; retry once after a pause, then report it |
 
 Scopes are checked before anything is looked up, so a `missing_scope` answer
 says nothing about whether the list or item exists.

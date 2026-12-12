@@ -5,7 +5,9 @@ import { getReplaySequence } from "./lib/replay";
 import { noteConflict } from "./lib/noteConflict";
 import { resourceUnavailable } from "./lib/authError";
 import { actorMutation, actorQuery } from "./lib/authenticated";
-import { v } from "convex/values";
+import { requireScope } from "./lib/actor";
+import { CONFLICT, EDIT_DESCRIPTION_MAX, NAME_MAX, URL_MAX, isValidDueDate, isWebUrl } from "./lib/itemFields";
+import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 
 import { internal } from "./_generated/api";
@@ -210,8 +212,6 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
 
 /** Cap on a description written through editItem. It is copied into the item.updated
  * record, so it matches addItem's quick-entry cap, not the note editor's. */
-export const EDIT_ITEM_DESCRIPTION_MAX = 2000;
-
 /**
  * Edit an item's details and record the change (`item.updated`).
  *
@@ -219,38 +219,52 @@ export const EDIT_ITEM_DESCRIPTION_MAX = 2000;
  * app's editor, which autosaves descriptions and records nothing), every call
  * that changes something writes one unsigned action record naming the fields
  * it changed. A call that changes nothing writes nothing.
+ *
+ * `itemId` is a plain string so that a malformed id, or one from another table,
+ * gets the same 403 as a missing item instead of an argument-validation error,
+ * and so the scope check runs before anything about the id is looked at.
  */
 export const { public: editItem, internal: editItemInternal } = actorMutation({
-  resources: args => ({ items: [args.itemId] }),
+  resources: () => ({}),
   scope: "items:write",
   args: {
-    itemId: v.id("items"),
+    itemId: v.string(),
     name: v.optional(v.string()),
     description: v.optional(v.union(v.string(), v.null())),
     priority: v.optional(v.union(v.literal("high"), v.literal("medium"), v.literal("low"), v.null())),
     url: v.optional(v.union(v.string(), v.null())),
     dueDate: v.optional(v.union(v.number(), v.null())),
+    /** Apply the edit only if the item's name is still this (409 otherwise). Needs items:read. */
+    expectedName: v.optional(v.string()),
   },
   handler: async (ctx, args) => withMutationObservability("items.editItem", async () => {
-    if (args.name !== undefined) {
-      if (args.name.trim().length === 0) throw new Error("Item name cannot be empty");
-      if (args.name.length > 500) throw new Error("Item name cannot exceed 500 characters");
+    const name = args.name?.trim();
+    if (name !== undefined) {
+      if (name.length === 0) throw new Error("Item name cannot be empty");
+      if (name.length > NAME_MAX) throw new Error(`Item name cannot exceed ${NAME_MAX} characters`);
     }
-    if (typeof args.description === "string" && args.description.length > EDIT_ITEM_DESCRIPTION_MAX) {
-      throw new Error(`Description cannot exceed ${EDIT_ITEM_DESCRIPTION_MAX} characters`);
+    if (typeof args.description === "string" && args.description.length > EDIT_DESCRIPTION_MAX) {
+      throw new Error(`Description cannot exceed ${EDIT_DESCRIPTION_MAX} characters`);
     }
-    if (typeof args.url === "string" && args.url.length > 2000) throw new Error("URL cannot exceed 2000 characters");
-    if (typeof args.dueDate === "number" && !Number.isFinite(args.dueDate)) throw new Error("dueDate must be a finite number");
+    if (typeof args.url === "string" && args.url !== "" && (args.url.length > URL_MAX || !isWebUrl(args.url))) {
+      throw new Error("URL must be an http or https link of at most 2000 characters");
+    }
+    if (typeof args.dueDate === "number" && !isValidDueDate(args.dueDate)) throw new Error("dueDate is out of range");
+    // A precondition answers "is the name X?", which is a read.
+    const canRead = hasScope(ctx.actor.scopes, "items:read");
+    if (args.expectedName !== undefined) requireScope(ctx.actor, "items:read");
 
-    const item = await ctx.db.get(args.itemId);
-    if (!item) throw resourceUnavailable();
+    const itemId = ctx.db.normalizeId("items", args.itemId);
+    const item = itemId ? await ctx.db.get(itemId) : null;
+    if (!itemId || !item) throw resourceUnavailable();
     if (!await canUserEditList(ctx, item.listId, ctx.actor.did, ctx.actor.legacyDid)) throw resourceUnavailable();
     const list = await ctx.db.get(item.listId);
     if (!list) throw resourceUnavailable();
+    if (args.expectedName !== undefined && args.expectedName !== item.name) throw new ConvexError(CONFLICT);
 
     // Only fields whose value actually changes; an empty string clears like null.
     const after: ItemDetailChanges = {};
-    if (args.name !== undefined && args.name !== item.name) after.name = args.name;
+    if (name !== undefined && name !== item.name) after.name = name;
     for (const field of ["description", "url"] as const) {
       const value = args[field];
       if (value === undefined) continue;
@@ -261,13 +275,15 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     if (args.dueDate !== undefined && args.dueDate !== (item.dueDate ?? null)) after.dueDate = args.dueDate;
 
     const changed = Object.keys(after) as (keyof ItemDetailChanges)[];
-    if (changed.length === 0) return { itemId: args.itemId, changed };
-
-    const patch: Record<string, unknown> = { updatedAt: Date.now() };
-    for (const field of changed) patch[field] = after[field] ?? undefined;
-    await recordActions(ctx, [itemUpdated(list, item, after)]);
-    await ctx.db.patch(args.itemId, patch);
-    return { itemId: args.itemId, changed };
+    if (changed.length > 0) {
+      const patch: Record<string, unknown> = { updatedAt: Date.now() };
+      for (const field of changed) patch[field] = after[field] ?? undefined;
+      await recordActions(ctx, [itemUpdated(list, item, after)]);
+      await ctx.db.patch(itemId, patch);
+    }
+    // Without items:read, which fields changed would tell a write-only key
+    // whether its guess matched the stored value.
+    return canRead ? { itemId, changed } : { itemId };
   }),
 });
 

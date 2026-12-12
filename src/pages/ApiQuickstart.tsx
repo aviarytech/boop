@@ -111,11 +111,10 @@ curl -sS ${API_BASE}/api/v1/lists -H "X-API-Key: $BOOP_API_KEY"
 
         <section>
           <h2>4 · See what happened</h2>
-          <p>Pull the activity trail for the list — every add, check, and edit, attributed:</p>
-          <Code>{`curl -X POST ${API_BASE}/api/activity/list \\
-  -H "X-API-Key: $BOOP_API_KEY" \\
-  -H 'Content-Type: application/json' \\
-  -d '{"listId": "<listId>"}'`}</Code>
+          <p>Pull the item's action records: who added it, who checked it off, and when:</p>
+          <Code>{`curl -sS "${API_BASE}/api/v1/action-records?itemId=<itemId>" \\
+  -H "X-API-Key: $BOOP_API_KEY"
+# → {"records": [{"payload": "…", "status": "unsigned", …}, …]}`}</Code>
         </section>
 
         <section>
@@ -132,7 +131,7 @@ curl -sS ${API_BASE}/api/v1/lists -H "X-API-Key: $BOOP_API_KEY"
               <tr><td><code>POST /api/items/remove</code></td><td><code>{'{itemId}'}</code></td><td>Delete an item</td></tr>
               <tr><td><code>POST /api/lists/delete</code></td><td><code>{'{listId}'}</code></td><td>Delete a list</td></tr>
               <tr><td><code>POST /api/assignees/assign</code></td><td><code>{'{itemId, assigneeDid}'}</code></td><td>Assign an item</td></tr>
-              <tr><td><code>POST /api/activity/list</code></td><td><code>{'{listId}'}</code></td><td>Attributed activity trail</td></tr>
+              <tr><td><code>GET /api/v1/action-records?itemId=</code></td><td>(none)</td><td>Who did what to an item</td></tr>
               <tr><td><code>POST /api/presence/heartbeat</code></td><td><code>{'{listId}'}</code></td><td>Show the agent as active on a list</td></tr>
             </tbody>
           </table>

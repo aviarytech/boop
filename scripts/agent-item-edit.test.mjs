@@ -5,8 +5,8 @@ import { pathToFileURL } from "node:url";
 import { fixture, sessions, digest, PRIVATE_SHARING_JWT_SECRET } from "./helpers/private-sharing-fixture.mjs";
 import { parseActionRecordPayload } from "../shared/actionRecord.ts";
 
-// The agent write path the Boop MCP server (mcp/) uses: add with details,
-// edit through POST /api/items/update, and 401/403/scope errors an agent can act on.
+// The agent write path the boop skill (skills/boop) uses: add with details,
+// edit through POST /api/items/update, and 401/403/409/scope errors an agent can act on.
 const names = ["items", "itemsHttp", "agentReadHttp", "actionRecords", "actorSession", "lists", "notificationActions", "lib/httpResponses"];
 await build({
   entryPoints: names.map(name => `convex/${name}.ts`), outdir: "tmp/agent-item-edit-test",
@@ -89,7 +89,8 @@ test("update edits only the given fields and records exactly what changed", asyn
 
 test("an update that changes nothing writes nothing", async () => {
   const ctx = make();
-  const response = await update(ctx, { itemId: "I", name: "Secret item", priority: "high", dueDate: 100, url: "" });
+  item(ctx).dueDate = 1765500000000;
+  const response = await update(ctx, { itemId: "I", name: "Secret item", priority: "high", dueDate: 1765500000000, url: "" });
   assert.deepEqual(await response.json(), { success: true, changed: [] });
   assert.equal(records(ctx, "item.updated").length, 0);
 });
@@ -142,4 +143,71 @@ test("the edit record is readable through the agent action-records endpoint", as
   const edit = read.find(r => JSON.parse(r.payload).action === "item.updated");
   assert.ok(edit);
   assert.deepEqual(JSON.parse(edit.payload).after, { priority: null });
+});
+
+test("due dates must be whole milliseconds between 2000 and 9999", async () => {
+  // Nanoseconds made the item screen throw "Invalid Date"; seconds land in 1970.
+  for (const dueDate of [1765500000000000000, 1765500000, -1, 1765500000000.5, 253402300800000]) {
+    const ctx = make();
+    const edit = await update(ctx, { itemId: "I", dueDate });
+    assert.equal(edit.status, 400, `update ${dueDate}`);
+    assert.equal(item(ctx).dueDate, 100);
+    const add = await http(ctx, "itemsHttp.addItem", "/api/items/add", { key: "key-owner", body: { listId: "L", name: "x", dueDate } });
+    assert.equal(add.status, 400, `add ${dueDate}`);
+  }
+  assert.equal((await update(make(), { itemId: "I", dueDate: 946684800000 })).status, 200);
+});
+
+test("urls must be http or https; names are trimmed; an empty description on add is left out", async () => {
+  for (const url of ["javascript:alert(1)", "data:text/html,x", "//evil.example", "not a url"]) {
+    assert.equal((await update(make(), { itemId: "I", url })).status, 400, url);
+  }
+  const ctx = make();
+  await update(ctx, { itemId: "I", name: "  Padded  " });
+  assert.equal(item(ctx).name, "Padded");
+  const response = await http(ctx, "itemsHttp.addItem", "/api/items/add", { key: "key-owner", body: { listId: "L", name: " New ", description: "" } });
+  const added = item(ctx, (await response.json()).itemId);
+  assert.equal(added.name, "New");
+  assert.equal(added.description, undefined);
+});
+
+test("update takes descriptions as long as the app's editor allows", async () => {
+  const ctx = make();
+  assert.equal((await update(ctx, { itemId: "I", description: "d".repeat(50000) })).status, 200);
+  assert.equal((await update(ctx, { itemId: "I", description: "d".repeat(50001) })).status, 400);
+});
+
+test("malformed ids and ids from another table get the same 403 as a missing item", async () => {
+  for (const itemId of ["L", "not-an-id", "items-999"]) {
+    const response = await update(make(), { itemId, name: "x" });
+    assert.equal(response.status, 403, itemId);
+    assert.deepEqual(await response.json(), { error: "Not authorized" });
+  }
+  const ctx = make();
+  setScopes(ctx, "owner", ["lists:read", "items:read"]);
+  const response = await update(ctx, { itemId: "not-an-id", name: "x" });
+  assert.equal((await response.json()).requiredScope, "items:write", "the scope is checked before the id");
+});
+
+test("expectedName makes a claim exclusive: the second claim gets 409 and writes nothing", async () => {
+  const ctx = make();
+  const claim = name => update(ctx, { itemId: "I", expectedName: "Secret item", name });
+  const first = await claim("In progress · Secret item");
+  assert.equal(first.status, 200);
+  const second = await claim("In progress · Secret item (other agent)");
+  assert.equal(second.status, 409);
+  assert.deepEqual(await second.json(), { error: "Item has changed", code: "conflict" });
+  assert.equal(item(ctx).name, "In progress · Secret item");
+  assert.equal(records(ctx, "item.updated").length, 1);
+});
+
+test("a write-only key learns nothing about stored values", async () => {
+  const ctx = make();
+  setScopes(ctx, "owner", ["items:write"]);
+  const guess = await update(ctx, { itemId: "I", priority: "high" });
+  assert.deepEqual(await guess.json(), { success: true }, "no changed list without items:read");
+  const conditional = await update(ctx, { itemId: "I", expectedName: "Secret item", name: "x" });
+  assert.equal(conditional.status, 403);
+  assert.equal((await conditional.json()).requiredScope, "items:read");
+  assert.equal(item(ctx).name, "Secret item");
 });

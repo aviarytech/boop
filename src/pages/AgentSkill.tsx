@@ -19,7 +19,7 @@ const REPO = 'https://github.com/aviarytech/boop';
 
 /** Installs skills/boop from main into ~/.claude/skills/boop. */
 const SKILL_INSTALL_COMMAND =
-  'mkdir -p ~/.claude/skills && curl -sSL https://codeload.github.com/aviarytech/boop/tar.gz/main | tar -xz -C ~/.claude/skills --strip-components=2 boop-main/skills/boop';
+  'rm -rf ~/.claude/skills/boop && mkdir -p ~/.claude/skills && curl -sSL https://codeload.github.com/aviarytech/boop/tar.gz/main | tar -xz -C ~/.claude/skills --strip-components=2 boop-main/skills/boop';
 
 function Code({ children }: { children: string }) {
   return (
@@ -66,7 +66,7 @@ export function AgentSkill() {
           <p className="qs-note">
             That puts <code>SKILL.md</code> and its references in <code>~/.claude/skills/boop</code>.
             For one project only, use <code>.claude/skills</code> in that project instead. Run it
-            again to update. The source is <a href={`${REPO}/tree/main/skills/boop`}>skills/boop</a> in
+            again to update; it replaces the folder. The source is <a href={`${REPO}/tree/main/skills/boop`}>skills/boop</a> in
             the boop repo.
           </p>
         </section>
@@ -99,7 +99,7 @@ curl -sS "$BOOP_API_BASE/api/v1/lists" -H "X-API-Key: $BOOP_API_KEY"`}</Code>
           <table className="qs-table">
             <tbody>
               <tr><td>Find it</td><td>Unchecked, highest priority, top of the list first</td></tr>
-              <tr><td>Claim it</td><td>Prefixes the name with <code>In progress · </code> so nobody doubles up</td></tr>
+              <tr><td>Claim it</td><td>Renames it <code>In progress · …</code>, only if nobody else claimed it first</td></tr>
               <tr><td>Report</td><td>Sets <code>url</code> to the PR, and rewrites <code>description</code> as context for the next agent</td></tr>
               <tr><td>Finish</td><td>Checks it off. Checked means done; nothing else does</td></tr>
             </tbody>
@@ -107,7 +107,8 @@ curl -sS "$BOOP_API_BASE/api/v1/lists" -H "X-API-Key: $BOOP_API_KEY"`}</Code>
           <p className="qs-note">
             Team boards use name prefixes for where an item stands: <code>Waiting on Brian · </code>,{' '}
             <code>In progress · </code>, <code>In review · </code> and <code>Held · </code>. Every
-            add, edit and checkmark is recorded against your account, with the key that made it.
+            add, checkmark and edit the agent makes is recorded against your account, with the key
+            that made it.
           </p>
         </section>
 

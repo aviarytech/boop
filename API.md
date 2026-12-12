@@ -265,23 +265,38 @@ The existing mutation endpoints now also accept an `X-API-Key`. All require the
 
 `POST /api/items/add` takes `{ listId, name }` and, optionally, `description`
 (up to 2000 characters), `priority` (`"high"`, `"medium"` or `"low"`), `url`
-(up to 2000 characters) and `dueDate` (Unix time in milliseconds). It returns
-`{ itemId }`. A malformed field is refused with `400` and nothing is written.
+(an `http` or `https` link, up to 2000 characters) and `dueDate` (a whole Unix
+time in milliseconds between the years 2000 and 9999). Names are trimmed (at
+most 500 characters), and an empty `description` or `url` is left out. It
+returns `{ itemId }`. A malformed field is refused with `400` and nothing is
+written.
 
 `POST /api/items/update` edits an item's details:
 
 ```json
-{ "itemId": "...", "name": "New name", "description": "...", "priority": "low", "url": "https://...", "dueDate": 1704240000000 }
+{ "itemId": "...", "name": "New name", "description": "...", "priority": "low", "url": "https://...", "dueDate": 1704240000000, "expectedName": "Old name" }
 ```
 
-Pass only the fields to change; `null` clears `description`, `priority`, `url`
-or `dueDate` (an empty string clears `description` or `url` too). The response
-is `{ "success": true, "changed": ["name", "priority"] }`, naming the fields
-whose value actually changed. Each call that changes something writes one
+Pass only the fields to change, with the same rules as add (descriptions may be
+up to 50000 characters here, as in the app's editor); `null` clears
+`description`, `priority`, `url` or `dueDate` (an empty string clears
+`description` or `url` too). The response is
+`{ "success": true, "changed": ["name", "priority"] }`, naming the fields whose
+value actually changed; a key without `items:read` gets `{ "success": true }`
+only, so it can't test guesses against stored values.
+
+`expectedName` makes the edit conditional: it applies only if the item's name
+is still that value, otherwise `409 { "error": "Item has changed", "code": "conflict" }`
+and nothing is written. Agents claim an item this way (see the
+[skill](skills/boop/references/conventions.md)). It needs `items:read` too.
+
+An `itemId` that is malformed or belongs to another table gets the same `403`
+as a missing item. Each call that changes something writes one
 `item.updated` [action record](docs/action-records.md) with the new values in
 `after` and the previous ones in `attested.before`; a call that changes nothing
-writes nothing. Checking and unchecking stay on `/api/items/check` and
-`/api/items/uncheck`.
+writes nothing. The old values stay in that record, so clearing a field through
+the API does not erase what it held until the item is removed. Checking and
+unchecking stay on `/api/items/check` and `/api/items/uncheck`.
 
 Writes made via an API key are authorized by the key's owner account. Creating,
 completing, reopening and editing items and creating or renaming lists each write an
@@ -313,6 +328,7 @@ All errors return JSON with an `error` field:
 | 403 | Forbidden (valid credentials without the required scope or resource access) |
 | 404 | Not found |
 | 405 | Method not allowed |
+| 409 | Conflict (`POST /api/items/update` with an `expectedName` that no longer matches) |
 | 500 | Server error |
 
 A `403` caused by an API key missing a scope names it, so an agent can say

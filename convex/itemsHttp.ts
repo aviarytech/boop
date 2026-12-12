@@ -5,6 +5,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { authenticatedRequest } from "./lib/actor";
 import { jsonResponse, errorResponse, handlerErrorResponse } from "./lib/httpResponses";
+import { ADD_DESCRIPTION_MAX, EDIT_DESCRIPTION_MAX, NAME_MAX, URL_MAX, isValidDueDate, isWebUrl } from "./lib/itemFields";
 
 const PRIORITIES = ["high", "medium", "low"] as const;
 type Priority = (typeof PRIORITIES)[number];
@@ -13,31 +14,43 @@ type Priority = (typeof PRIORITIES)[number];
 type Details = { description?: string | null; priority?: Priority | null; url?: string | null; dueDate?: number | null };
 
 /**
- * Validate the optional detail fields shared by add and update. `null` clears a
- * field and is accepted only where `allowNull` (update); add just omits it.
+ * Validate the optional detail fields shared by add and update. On update
+ * (`editing`), `null` or an empty string clears a field; on add an empty
+ * string is the same as leaving the field out.
  */
-function parseDetails(body: Record<string, unknown>, allowNull: boolean): Details | string {
+function parseDetails(body: Record<string, unknown>, editing: boolean): Details | string {
   const details: Details = {};
-  const nullable = (field: string) => allowNull && body[field] === null;
+  const orNull = editing ? " or null" : "";
+  const nullable = (field: string) => editing && body[field] === null;
   for (const field of ["description", "url"] as const) {
     const value = body[field];
     if (value === undefined) continue;
     if (nullable(field)) { details[field] = null; continue; }
-    if (typeof value !== "string") return `${field} must be a string${allowNull ? " or null" : ""}`;
-    if (value.length > 2000) return `${field} cannot exceed 2000 characters`;
+    if (typeof value !== "string") return `${field} must be a string${orNull}`;
+    if (value === "") { if (editing) details[field] = null; continue; }
+    const max = field === "url" ? URL_MAX : editing ? EDIT_DESCRIPTION_MAX : ADD_DESCRIPTION_MAX;
+    if (value.length > max) return `${field} cannot exceed ${max} characters`;
+    if (field === "url" && !isWebUrl(value)) return "url must be an http or https link";
     details[field] = value;
   }
   if (body.priority !== undefined) {
     if (nullable("priority")) details.priority = null;
-    else if (!PRIORITIES.includes(body.priority as Priority)) return `priority must be one of ${PRIORITIES.join(", ")}${allowNull ? " or null" : ""}`;
+    else if (!PRIORITIES.includes(body.priority as Priority)) return `priority must be one of ${PRIORITIES.join(", ")}${orNull}`;
     else details.priority = body.priority as Priority;
   }
   if (body.dueDate !== undefined) {
     if (nullable("dueDate")) details.dueDate = null;
-    else if (typeof body.dueDate !== "number" || !Number.isFinite(body.dueDate)) return `dueDate must be a Unix time in milliseconds${allowNull ? " or null" : ""}`;
+    else if (!isValidDueDate(body.dueDate)) return `dueDate must be a whole Unix time in milliseconds between 2000 and 9999${orNull}`;
     else details.dueDate = body.dueDate;
   }
   return details;
+}
+
+/** A name to store: trimmed, non-empty, at most NAME_MAX characters. */
+function parseName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  return name && name.length <= NAME_MAX ? name : null;
 }
 
 async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
@@ -64,12 +77,12 @@ export const addItem = httpAction(async (ctx, request) => {
 
     const body = await readJsonObject(request);
     if (!body) return errorResponse(request, "Request body must be a JSON object");
-    const { listId, name } = body as { listId?: unknown; name?: unknown };
-
-    if (typeof listId !== "string" || typeof name !== "string" || !listId || !name.trim()) {
+    const { listId } = body as { listId?: unknown };
+    if (typeof listId !== "string" || !listId || body.name === undefined) {
       return errorResponse(request, "listId and name are required");
     }
-    if (name.length > 500) return errorResponse(request, "name cannot exceed 500 characters");
+    const name = parseName(body.name);
+    if (!name) return errorResponse(request, `name must be a non-empty string of at most ${NAME_MAX} characters`);
     const details = parseDetails(body, false);
     if (typeof details === "string") return errorResponse(request, details);
 
@@ -102,17 +115,21 @@ export const addItem = httpAction(async (ctx, request) => {
  *
  * Request: { "itemId": "...", "name"?: "...", "description"?: "..." | null,
  *   "priority"?: "high" | "medium" | "low" | null, "url"?: "..." | null,
- *   "dueDate"?: <ms> | null }   (null clears a field)
- * Response: { "success": true, "changed": ["name", ...] }
+ *   "dueDate"?: <ms> | null, "expectedName"?: "..." }   (null clears a field)
+ * `expectedName` applies the edit only if the item's name is still that,
+ * otherwise 409 { code: "conflict" }: how an agent claims an item.
+ * Response: { "success": true, "changed": ["name", ...] }; `changed` only for
+ * callers that can read items (a write-only key could otherwise test guesses).
  */
 export const updateItem = httpAction(async (ctx, request) => {
   try {
     const body = await readJsonObject(request);
     if (!body) return errorResponse(request, "Request body must be a JSON object");
-    const { itemId, name } = body as { itemId?: unknown; name?: unknown };
+    const { itemId, expectedName } = body as { itemId?: unknown; expectedName?: unknown };
     if (typeof itemId !== "string" || !itemId) return errorResponse(request, "itemId is required");
-    if (name !== undefined && (typeof name !== "string" || !name.trim())) return errorResponse(request, "name must be a non-empty string");
-    if (typeof name === "string" && name.length > 500) return errorResponse(request, "name cannot exceed 500 characters");
+    const name = body.name === undefined ? undefined : parseName(body.name);
+    if (name === null) return errorResponse(request, `name must be a non-empty string of at most ${NAME_MAX} characters`);
+    if (expectedName !== undefined && typeof expectedName !== "string") return errorResponse(request, "expectedName must be a string");
     const details = parseDetails(body, true);
     if (typeof details === "string") return errorResponse(request, details);
     if (name === undefined && Object.keys(details).length === 0) {
@@ -121,11 +138,12 @@ export const updateItem = httpAction(async (ctx, request) => {
 
     const result = await ctx.runMutation(internal.items.editItemInternal, {
       ...await authenticatedRequest(ctx, request),
-      itemId: itemId as Id<"items">,
-      ...(name !== undefined ? { name: name as string } : {}),
+      itemId,
+      ...(name !== undefined ? { name } : {}),
+      ...(expectedName !== undefined ? { expectedName } : {}),
       ...details,
     });
-    return jsonResponse(request, { success: true, changed: result.changed });
+    return jsonResponse(request, result.changed ? { success: true, changed: result.changed } : { success: true });
   } catch (error) {
     console.error("[itemsHttp] updateItem error:", error);
     return handlerErrorResponse(request, error, "Failed to update item");

@@ -41,8 +41,11 @@ curl -sS "$BOOP_API_BASE/api/v1/lists" -H "X-API-Key: $BOOP_API_KEY"
    `low` > none). Skip items another agent or person has marked as theirs (see
    conventions). Read its `description` first: it is the context the last
    person or agent left for you.
-4. **Claim it.** `POST /api/items/update` with a name prefix and a description
-   saying what you're doing, so nobody else starts the same work.
+4. **Claim it.** `POST /api/items/update` with a name prefix, a description
+   saying what you're doing, and `expectedName` set to the name you just read.
+   The edit only applies if nobody renamed the item in between; if someone did,
+   you get `409` `{"code":"conflict"}`: another agent got there first. Re-read
+   the list and pick a different item.
 5. **Do the work.**
 6. **Report.** Update the item: `url` = the PR or result link, `description` =
    what you did, what's left, and anything the next agent needs to know.
@@ -54,7 +57,7 @@ curl -sS "$BOOP_API_BASE/api/v1/lists" -H "X-API-Key: $BOOP_API_KEY"
 # claim
 curl -sS -X POST "$BOOP_API_BASE/api/items/update" \
   -H "X-API-Key: $BOOP_API_KEY" -H 'Content-Type: application/json' \
-  -d '{"itemId":"<itemId>","name":"In progress · Fix login redirect","description":"Picked up by <agent>. Plan: …"}'
+  -d '{"itemId":"<itemId>","expectedName":"Fix login redirect","name":"In progress · Fix login redirect","description":"Picked up by <agent>. Plan: …"}'
 
 # report and finish
 curl -sS -X POST "$BOOP_API_BASE/api/items/update" \
@@ -89,8 +92,12 @@ The short version (details in [references/conventions.md](references/conventions
   person which scope to add to a new key.
 - `403` `{"error":"Not authorized"}`: you can't use that list or item, or it
   doesn't exist. boop doesn't say which. Don't probe other ids.
+- `409` with `"code":"conflict"`: your `expectedName` no longer matches; the
+  item changed since you read it. Re-read before doing anything else with it.
 - `400`: your request body is wrong; the `error` says how. Fix it, don't retry
   unchanged.
+- `500`: on some endpoints an id that isn't a boop id gets a 500. Use only ids
+  from a read; retry a 500 once at most, then report it.
 - `404` on `GET /api/v1/lists/items`: that list doesn't exist or you can't see it.
 
 Every endpoint, body and response: [references/api.md](references/api.md).
@@ -101,4 +108,5 @@ Every endpoint, body and response: [references/api.md](references/api.md).
   Check items off instead.
 - Don't edit items you didn't pick up, except to add a follow-up.
 - Don't put secrets, keys, tokens or private data in names, descriptions or urls:
-  everyone on the list can read them.
+  everyone on the list can read them, and an API edit keeps the old value in
+  the item's history, so clearing a field later doesn't erase it.
