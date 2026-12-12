@@ -87,6 +87,18 @@ test("update edits only the given fields and records exactly what changed", asyn
   assert.ok(!record.payload.includes("key-owner") && !record.attested.includes(digest("key-owner")), "no key material in the record");
 });
 
+test("fields sent with their current value are left out of the item.updated record", async () => {
+  const ctx = make();
+  item(ctx).dueDate = 1765500000000;
+  const response = await update(ctx, { itemId: "I", name: "Secret item", description: "Secret description", dueDate: 1765500000000, priority: "low" });
+  assert.deepEqual(await response.json(), { success: true, changed: ["priority"] });
+  const [record, extra] = records(ctx, "item.updated");
+  assert.ok(record, "an item.updated record is written");
+  assert.equal(extra, undefined, "exactly one record");
+  assert.deepEqual(parseActionRecordPayload(record.payload).after, { priority: "low" });
+  assert.deepEqual(JSON.parse(record.attested).before, { priority: "high" });
+});
+
 test("an update that changes nothing writes nothing", async () => {
   const ctx = make();
   item(ctx).dueDate = 1765500000000;

@@ -11,6 +11,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { trackQuickstartViewed, trackLandingCtaClicked } from '../lib/analytics';
 import { PublicHeader, publicNavButton } from '../components/PublicHeader';
+import { settingsSectionHref } from '../lib/settingsSections';
 import './ApiQuickstart.css';
 
 const API_BASE =
@@ -65,10 +66,11 @@ export function ApiQuickstart() {
                    └────────────── listId ──────────────┘`}</Code>
         </section>
 
-        <section>
+        <section id="api-keys">
           <h2>1 · Get an API key</h2>
           <p>
-            In the app, open <strong>Settings → API keys</strong>, give the key a label, and pick its
+            In the app, open{' '}
+            <Link to={settingsSectionHref('api-keys')}>Settings → API keys</Link>, give the key a label, and pick its
             scopes (all three for this walkthrough). The key is shown once: copy it into wherever
             your agent keeps secrets.
           </p>
@@ -78,8 +80,9 @@ export function ApiQuickstart() {
 curl -sS ${API_BASE}/api/v1/lists -H "X-API-Key: $BOOP_API_KEY"
 # → {"lists": [{"_id": "…", "name": "…", …}]}`}</Code>
           <p className="qs-note">
-            Keys can be revoked from the same screen at any time. Scripts that sign in as a person
-            can use a session token instead; see <code>API.md</code>.
+            boop keeps only a hash of the key, so it can't show it again. Revoke it from the same
+            screen at any time. Scripts that sign in as a person can use a session token instead;
+            see <code>API.md</code>.
           </p>
         </section>
 
