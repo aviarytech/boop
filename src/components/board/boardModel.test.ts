@@ -1,0 +1,95 @@
+import { describe, expect, test } from "bun:test";
+import { boardCategories } from "../../../convex/lib/itemCategories";
+import { cardLabel, doneItems, dueChip, groupBoard, linkChip, orderAt, subItemProgress, type BoardItem } from "./boardModel";
+
+const cols = boardCategories([
+  { name: "Waiting on me", emoji: "👋" },
+  { name: "In review", emoji: "👀" },
+]);
+const item = (id: string, extra: Partial<BoardItem> = {}): BoardItem => ({ _id: id, name: id, checked: false, createdAt: 1, ...extra });
+
+describe("groupBoard", () => {
+  test("places cards by explicit category only, never by keyword guess", () => {
+    const columns = groupBoard([
+      item("a", { groceryAisle: "in-review", order: 2 }),
+      item("b", { groceryAisle: "in-review", order: 1 }),
+      // "Milk" would be guessed as Dairy in the list view; the board must not guess.
+      item("Milk"),
+      item("gone", { groceryAisle: "deleted-column" }),
+    ], cols);
+    expect(columns.map((c) => c.category.name)).toEqual(["Waiting on me", "In review", "No column"]);
+    expect(columns[1].items.map((i) => i._id)).toEqual(["b", "a"]);
+    expect(columns[2].items.map((i) => i._id)).toEqual(["Milk", "gone"]);
+  });
+
+  test("hides No column when empty, and leaves checked items and sub-items out", () => {
+    const columns = groupBoard([
+      item("done", { groceryAisle: "in-review", checked: true }),
+      item("child", { groceryAisle: "in-review", parentId: "p" }),
+    ], cols);
+    expect(columns.map((c) => c.category.id)).toEqual(["waiting-on-me", "in-review"]);
+    expect(columns.every((c) => c.items.length === 0)).toBe(true);
+  });
+
+  test("a filter narrows visible cards but keeps totals", () => {
+    const columns = groupBoard([
+      item("Mine", { groceryAisle: "in-review", assigneeDids: ["did:me"] }),
+      item("Theirs", { groceryAisle: "in-review", assigneeDids: ["did:them"] }),
+    ], cols, { assignedTo: ["did:me"] });
+    expect(columns[1].items).toHaveLength(2);
+    expect(columns[1].visible.map((i) => i._id)).toEqual(["Mine"]);
+  });
+});
+
+describe("orderAt", () => {
+  const siblings = [item("x", { order: 1 }), item("y", { order: 2 }), item("z", { order: 5 })];
+  test("top, middle, bottom and empty column", () => {
+    expect(orderAt(siblings, 0)).toBe(0);
+    expect(orderAt(siblings, 1)).toBe(1.5);
+    expect(orderAt(siblings, 3)).toBe(6);
+    expect(orderAt([], 0)).toBe(0);
+  });
+  test("lands strictly between distinct neighbours", () => {
+    const v = orderAt(siblings, 2);
+    expect(v).toBeGreaterThan(2);
+    expect(v).toBeLessThan(5);
+  });
+});
+
+describe("chips", () => {
+  test("GitHub pull requests read repo #n; other links read the bare domain", () => {
+    expect(linkChip("https://github.com/aviarytech/boop/pull/341")).toMatchObject({ kind: "pr", label: "boop #341" });
+    expect(linkChip("https://www.1keep.com/x")).toMatchObject({ kind: "link", label: "1keep.com" });
+    expect(linkChip("javascript:alert(1)")).toBeNull();
+    expect(linkChip("not a url")).toBeNull();
+  });
+
+  test("due reads Today, Overdue · date, or the date", () => {
+    const now = new Date(2026, 11, 12, 15).getTime();
+    expect(dueChip(new Date(2026, 11, 12, 9).getTime(), now)?.label).toBe("Today");
+    expect(dueChip(new Date(2026, 11, 9).getTime(), now)).toMatchObject({ tone: "overdue", label: "Overdue · Dec 9" });
+    expect(dueChip(new Date(2026, 11, 13).getTime(), now)).toMatchObject({ tone: "plain", label: "Dec 13" });
+  });
+
+  test("sub-item progress, done order and the card's accessible label", () => {
+    const items = [item("p"), item("c1", { parentId: "p", checked: true }), item("c2", { parentId: "p" })];
+    const progress = subItemProgress(items).get("p");
+    expect(progress).toEqual({ done: 1, total: 2 });
+    const now = new Date(2026, 11, 12).getTime();
+    expect(cardLabel(item("Ship it", { dueDate: now }), "In review", ["Loupe"], progress, now))
+      .toBe("Ship it. In review. Assigned to Loupe. Due today. 1 of 2 sub-items.");
+    expect(doneItems([item("old", { checked: true, checkedAt: 1 }), item("new", { checked: true, checkedAt: 2 })]).map((i) => i._id))
+      .toEqual(["new", "old"]);
+  });
+});
+
+describe("boardCategories", () => {
+  test("keeps the given columns in order, then Other", () => {
+    expect(cols.map((c) => [c.id, c.order])).toEqual([["waiting-on-me", 0], ["in-review", 1], ["other", 2]]);
+  });
+  test("rejects empty, duplicate and reserved names", () => {
+    expect(() => boardCategories([])).toThrow();
+    expect(() => boardCategories([{ name: "A", emoji: "" }, { name: "a", emoji: "" }])).toThrow();
+    expect(() => boardCategories([{ name: "Other", emoji: "" }])).toThrow();
+  });
+});

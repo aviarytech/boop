@@ -55,6 +55,7 @@ export const authenticatedOperations = new Set([
   api.itemCategories.moveListCategory,
   api.itemCategories.renameListCategory,
   api.itemCategories.setListCategoryEmoji,
+  api.itemCategories.setUpBoard,
   api.items.addItem,
   api.items.batchCheckItems,
   api.items.batchDeleteItems,

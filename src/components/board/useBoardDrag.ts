@@ -1,0 +1,298 @@
+/**
+ * Pointer drag for Board cards, with no library.
+ *
+ * Mouse/pen start after 4px of movement. Touch starts after a 300ms press that
+ * moves less than 6px, so a normal swipe still scrolls the pager. While a drag
+ * is live a fixed-position clone follows the pointer, the column under it is
+ * found from live rects, and the insertion index comes from card midpoints
+ * measured at drag start (so the slot opening up never feeds back into the
+ * hit test). Esc cancels. Keyboard and "Move to…" are the accessible paths;
+ * this is the pointer path only.
+ */
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+export type DropTarget = { kind: "column"; columnId: string; index: number } | { kind: "done" };
+
+export interface DragState {
+  itemId: string;
+  target: DropTarget | null;
+}
+
+interface Options {
+  boardRef: React.RefObject<HTMLElement | null>;
+  enabled: boolean;
+  onDrop: (itemId: string, target: DropTarget) => void;
+  onCancel: (itemId: string) => void;
+  onStart?: (itemId: string) => void;
+  /** A touch hold that never moved: open "Move to…" instead of dropping in place. */
+  onLongPress?: (itemId: string, el: HTMLElement) => void;
+}
+
+const MOUSE_THRESHOLD = 4;
+const TOUCH_HOLD_MS = 300;
+const TOUCH_SLOP = 6;
+const EDGE = 48;
+const MAX_SPEED = 18;
+
+interface Pending {
+  pointerId: number;
+  itemId: string;
+  el: HTMLElement;
+  startX: number;
+  startY: number;
+  touch: boolean;
+  timer?: number;
+}
+
+interface Live {
+  pointerId: number;
+  itemId: string;
+  clone: HTMLElement;
+  offsetX: number;
+  offsetY: number;
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  touch: boolean;
+  moved: boolean;
+  source: HTMLElement;
+  /** Per column: each other card's vertical midpoint in list-content coordinates. */
+  mids: Map<string, number[]>;
+  raf?: number;
+}
+
+function columnEls(board: HTMLElement) {
+  return [...board.querySelectorAll<HTMLElement>("[data-board-column]")];
+}
+
+function measure(board: HTMLElement, draggedId: string): Map<string, number[]> {
+  const mids = new Map<string, number[]>();
+  for (const column of columnEls(board)) {
+    const list = column.querySelector<HTMLElement>("[data-board-cards]");
+    const id = column.dataset.boardColumn!;
+    if (!list) { mids.set(id, []); continue; }
+    const top = list.getBoundingClientRect().top - list.scrollTop;
+    mids.set(id, [...list.querySelectorAll<HTMLElement>("[data-card-id]")]
+      .filter((card) => card.dataset.cardId !== draggedId)
+      .map((card) => {
+        const r = card.getBoundingClientRect();
+        return r.top - top + r.height / 2;
+      }));
+  }
+  return mids;
+}
+
+function contains(r: DOMRect, x: number, y: number) {
+  return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onLongPress }: Options) {
+  const [state, setState] = useState<DragState | null>(null);
+  const pending = useRef<Pending | null>(null);
+  const live = useRef<Live | null>(null);
+  const suppressClick = useRef(false);
+  const callbacks = useRef({ onDrop, onCancel, onStart, onLongPress });
+  useEffect(() => {
+    callbacks.current = { onDrop, onCancel, onStart, onLongPress };
+  });
+
+  const hitTest = useCallback((x: number, y: number): DropTarget | null => {
+    const board = boardRef.current;
+    const drag = live.current;
+    if (!board || !drag) return null;
+    const done = board.querySelector<HTMLElement>("[data-board-done]");
+    if (done && contains(done.getBoundingClientRect(), x, y)) return { kind: "done" };
+    for (const column of columnEls(board)) {
+      if (!contains(column.getBoundingClientRect(), x, y)) continue;
+      const id = column.dataset.boardColumn!;
+      const list = column.querySelector<HTMLElement>("[data-board-cards]");
+      const mids = drag.mids.get(id) ?? [];
+      if (!list) return { kind: "column", columnId: id, index: 0 };
+      const localY = y - (list.getBoundingClientRect().top - list.scrollTop);
+      const index = mids.filter((m) => m < localY).length;
+      return { kind: "column", columnId: id, index };
+    }
+    return null;
+  }, [boardRef]);
+
+  const teardown = useCallback(() => {
+    const drag = live.current;
+    if (drag) {
+      if (drag.raf) cancelAnimationFrame(drag.raf);
+      drag.clone.remove();
+    }
+    live.current = null;
+    document.documentElement.style.removeProperty("cursor");
+    setState(null);
+  }, []);
+
+  // The frame loop calls itself through a ref, so the callback can stay memoised.
+  const tick = useRef<() => void>(() => undefined);
+  const autoScroll = useCallback(() => {
+    const drag = live.current;
+    const board = boardRef.current;
+    if (!drag || !board) return;
+    const scroller = board.querySelector<HTMLElement>("[data-board-scroller]");
+    let moved = false;
+    if (scroller) {
+      const r = scroller.getBoundingClientRect();
+      const speed = drag.x < r.left + EDGE ? -(r.left + EDGE - drag.x) : drag.x > r.right - EDGE ? drag.x - (r.right - EDGE) : 0;
+      if (speed) {
+        scroller.scrollLeft += Math.sign(speed) * Math.min(MAX_SPEED, Math.abs(speed) / 2 + 2);
+        moved = true;
+      }
+    }
+    for (const list of board.querySelectorAll<HTMLElement>("[data-board-cards]")) {
+      const r = list.getBoundingClientRect();
+      if (drag.x < r.left || drag.x > r.right) continue;
+      const speed = drag.y < r.top + EDGE && drag.y > r.top - EDGE ? -(r.top + EDGE - drag.y) : drag.y > r.bottom - EDGE && drag.y < r.bottom + EDGE ? drag.y - (r.bottom - EDGE) : 0;
+      if (speed && list.scrollHeight > list.clientHeight) {
+        list.scrollTop += Math.sign(speed) * Math.min(MAX_SPEED, Math.abs(speed) / 2 + 2);
+        moved = true;
+      }
+    }
+    if (moved) {
+      const target = hitTest(drag.x, drag.y);
+      setState((s) => (s ? { ...s, target } : s));
+    }
+    drag.raf = requestAnimationFrame(() => tick.current());
+  }, [boardRef, hitTest]);
+  useEffect(() => {
+    tick.current = autoScroll;
+  }, [autoScroll]);
+
+  const begin = useCallback((p: Pending, x: number, y: number) => {
+    const board = boardRef.current;
+    if (!board) return;
+    const rect = p.el.getBoundingClientRect();
+    const clone = p.el.cloneNode(true) as HTMLElement;
+    clone.removeAttribute("data-card-id");
+    clone.removeAttribute("id");
+    clone.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+    clone.setAttribute("aria-hidden", "true");
+    clone.classList.add("board-lift");
+    clone.classList.remove("is-source");
+    Object.assign(clone.style, { width: `${rect.width}px`, left: `${rect.left}px`, top: `${rect.top}px` });
+    document.body.appendChild(clone);
+    document.documentElement.style.cursor = "grabbing";
+    live.current = {
+      pointerId: p.pointerId,
+      itemId: p.itemId,
+      clone,
+      offsetX: x - rect.left,
+      offsetY: y - rect.top,
+      x,
+      y,
+      startX: p.startX,
+      startY: p.startY,
+      touch: p.touch,
+      moved: false,
+      source: p.el,
+      mids: measure(board, p.itemId),
+    };
+    suppressClick.current = true;
+    pending.current = null;
+    try { navigator.vibrate?.(10); } catch { /* not supported */ }
+    callbacks.current.onStart?.(p.itemId);
+    setState({ itemId: p.itemId, target: hitTest(x, y) });
+    live.current.raf = requestAnimationFrame(autoScroll);
+  }, [boardRef, hitTest, autoScroll]);
+
+  const cancel = useCallback(() => {
+    if (pending.current?.timer) clearTimeout(pending.current.timer);
+    pending.current = null;
+    const drag = live.current;
+    if (!drag) return false;
+    teardown();
+    callbacks.current.onCancel(drag.itemId);
+    return true;
+  }, [teardown]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const onMove = (e: PointerEvent) => {
+      const p = pending.current;
+      if (p && e.pointerId === p.pointerId) {
+        const dist = Math.hypot(e.clientX - p.startX, e.clientY - p.startY);
+        if (p.touch) {
+          if (dist > TOUCH_SLOP) { clearTimeout(p.timer); pending.current = null; }
+        } else if (dist >= MOUSE_THRESHOLD) {
+          begin(p, e.clientX, e.clientY);
+        }
+      }
+      const drag = live.current;
+      if (drag && e.pointerId === drag.pointerId) {
+        e.preventDefault();
+        if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > TOUCH_SLOP) drag.moved = true;
+        drag.x = e.clientX;
+        drag.y = e.clientY;
+        drag.clone.style.left = `${e.clientX - drag.offsetX}px`;
+        drag.clone.style.top = `${e.clientY - drag.offsetY}px`;
+        const target = hitTest(e.clientX, e.clientY);
+        setState((s) => (s && JSON.stringify(s.target) !== JSON.stringify(target) ? { ...s, target } : s));
+      }
+    };
+    const onUp = (e: PointerEvent) => {
+      const p = pending.current;
+      if (p && e.pointerId === p.pointerId) {
+        clearTimeout(p.timer);
+        pending.current = null;
+      }
+      const drag = live.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const target = hitTest(e.clientX, e.clientY);
+      const itemId = drag.itemId;
+      const longPress = drag.touch && !drag.moved && callbacks.current.onLongPress;
+      const source = drag.source;
+      teardown();
+      if (longPress) callbacks.current.onLongPress!(itemId, source);
+      else if (target) callbacks.current.onDrop(itemId, target);
+      else callbacks.current.onCancel(itemId);
+      // The click that follows pointerup must not open the card.
+      setTimeout(() => { suppressClick.current = false; }, 0);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && live.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancel();
+        setTimeout(() => { suppressClick.current = false; }, 0);
+      }
+    };
+    // Once a touch drag is live the page must not scroll under it.
+    const onTouchMove = (e: TouchEvent) => { if (live.current) e.preventDefault(); };
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("touchmove", onTouchMove);
+    };
+  }, [enabled, begin, hitTest, teardown, cancel]);
+
+  useEffect(() => () => { teardown(); }, [teardown]);
+
+  /** Attach to a card's onPointerDown. Ignores presses on its buttons, links and checkbox. */
+  const onPointerDown = useCallback((itemId: string, e: React.PointerEvent<HTMLElement>) => {
+    if (!enabled || live.current) return;
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("[data-no-drag]")) return;
+    const el = e.currentTarget;
+    const touch = e.pointerType === "touch";
+    const p: Pending = { pointerId: e.pointerId, itemId, el, startX: e.clientX, startY: e.clientY, touch };
+    if (touch) p.timer = window.setTimeout(() => { if (pending.current === p) begin(p, p.startX, p.startY); }, TOUCH_HOLD_MS);
+    pending.current = p;
+  }, [enabled, begin]);
+
+  /** Call from a card's onClick: true when the click is the tail of a drag. */
+  const consumeClick = useCallback(() => suppressClick.current, []);
+
+  return { state, onPointerDown, consumeClick, cancel };
+}

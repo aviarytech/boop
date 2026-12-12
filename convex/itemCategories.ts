@@ -17,7 +17,10 @@ import {
   type Category,
   OTHER_CATEGORY_ID,
   addCategory,
+  boardCategories,
+  CategoryError,
   deleteCategory,
+  hasOwnCategories,
   materialiseCategories,
   moveCategory,
   renameCategory,
@@ -124,5 +127,51 @@ export const { public: deleteListCategory, internal: deleteListCategoryInternal 
 
     await persist(ctx, args.listId, next);
     return { reassigned };
+  },
+});
+
+/**
+ * First-time Board setup: gives a list that still uses the grocery defaults its
+ * own columns, files every open top-level item into the first one (their order
+ * is kept), and makes Board the list's default view when the caller owns it.
+ *
+ * Refuses on a list that already owns categories, so a stale setup card can
+ * never overwrite columns someone has since edited.
+ */
+export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutation({
+  resources: args => ({ lists: [args.listId] }),
+  scope: "items:write",
+  args: {
+    ...editorArgs,
+    columns: v.array(v.object({ name: v.string(), emoji: v.string() })),
+  },
+  handler: async (ctx, args) => {
+    const list = await ctx.db.get(args.listId);
+    if (!list) throw new Error("List not found");
+    if (!(await canUserEditList(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid))) {
+      throw new Error("You do not have permission to edit this list");
+    }
+    if (hasOwnCategories(list.itemCategories)) {
+      throw new CategoryError("This list already has its own columns");
+    }
+    const set = boardCategories(args.columns);
+    const first = set[0].id;
+
+    const items = await ctx.db
+      .query("items")
+      .withIndex("by_list", (q) => q.eq("listId", args.listId))
+      .collect();
+    const now = Date.now();
+    let filed = 0;
+    for (const item of items) {
+      if (item.checked || item.parentId) continue;
+      await ctx.db.patch(item._id, { groceryAisle: first, updatedAt: now });
+      filed += 1;
+    }
+
+    const dids = [ctx.actor.did, ...(ctx.actor.legacyDid ? [ctx.actor.legacyDid] : [])];
+    const isOwner = dids.includes(list.ownerDid);
+    await ctx.db.patch(args.listId, isOwner ? { itemCategories: set, itemViewMode: "board" } : { itemCategories: set });
+    return { filed, columns: set.map((c) => c.id) };
   },
 });

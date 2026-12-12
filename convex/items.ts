@@ -12,6 +12,7 @@ import { internal } from "./_generated/api";
 import { withMutationObservability } from "./lib/observability";
 import { canUserEditList, canUserViewList } from "./lib/permissions";
 import { MAX_NOTE_LENGTH, isNote } from "./lib/noteBody";
+import { MAX_CATEGORY_ID_LENGTH } from "./lib/itemCategories";
 import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, recordActions, type ListRef } from "./lib/actionRecords";
 
 /**
@@ -40,6 +41,10 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
     assigneeDid: v.optional(v.string()),
     assigneeDids: v.optional(v.array(v.string())),
     parentId: v.optional(v.id("items")), // For sub-items
+    // Board view: the column (item category id) and position to add into.
+    // Both optional; without them the item goes to the top with no explicit category.
+    groceryAisle: v.optional(v.string()),
+    order: v.optional(v.number()),
     signed: v.optional(actionSignatureEnvelope), // The author's action-record signature (lib/actionRecords.ts)
   },
   handler: async (ctx, args) => withMutationObservability("items.addItem", async () => {
@@ -50,6 +55,8 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
     // via updateItem, which allows up to 50000 chars. The caps differ on purpose.
     if (args.description && args.description.length > 2000) throw new Error("Description cannot exceed 2000 characters");
     if (args.url && args.url.length > 2000) throw new Error("URL cannot exceed 2000 characters");
+    if (args.groceryAisle !== undefined && args.groceryAisle.length > MAX_CATEGORY_ID_LENGTH) throw new Error("Category id is too long");
+    if (args.order !== undefined && !Number.isFinite(args.order)) throw new Error("Order must be a finite number");
 
     // Verify the list exists
     const list = await ctx.db.get(args.listId);
@@ -98,7 +105,7 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
       checkedByDid: undefined,
       createdAt: args.createdAt,
       checkedAt: undefined,
-      order: minOrder - 1,
+      order: args.order ?? minOrder - 1,
       updatedAt: now,
       // Enhanced fields
       description: args.description,
@@ -108,6 +115,7 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
       priority: args.priority,
       assignmentsVersion: 1,
       parentId: args.parentId,
+      groceryAisle: args.groceryAisle,
     });
 
     await changeAssignments(ctx, (await ctx.db.get(itemId))!, ctx.actor.did, { replace: args.assigneeDids ?? (args.assigneeDid ? [args.assigneeDid] : []) });
@@ -151,6 +159,9 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
     })),
     priority: v.optional(v.union(v.literal("high"), v.literal("medium"), v.literal("low"))),
     groceryAisle: v.optional(v.string()),
+    // Board view: a card's position in its column (lower is higher). Sent
+    // together with groceryAisle so a move is one replayable mutation.
+    order: v.optional(v.number()),
     assigneeDid: v.optional(v.string()),
     assigneeDids: v.optional(v.array(v.string())),
     clearGroceryAisle: v.optional(v.boolean()),
@@ -164,6 +175,7 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
     if (args.description !== undefined && args.description.length > MAX_NOTE_LENGTH) {
       throw new Error(`Description cannot exceed ${MAX_NOTE_LENGTH} characters`);
     }
+    if (args.order !== undefined && !Number.isFinite(args.order)) throw new Error("Order must be a finite number");
     const item = await ctx.db.get(args.itemId);
     if (!item) {
       throw new Error("Item not found");
@@ -189,6 +201,7 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
     if (args.recurrence !== undefined) updates.recurrence = args.recurrence;
     if (args.priority !== undefined) updates.priority = args.priority;
     if (args.groceryAisle !== undefined) updates.groceryAisle = args.groceryAisle;
+    if (args.order !== undefined) updates.order = args.order;
 
     // Clear fields if requested
     if (args.clearDueDate) updates.dueDate = undefined;

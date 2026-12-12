@@ -31,6 +31,12 @@ export const OTHER_CATEGORY_ID = "other";
 
 export const MAX_CATEGORY_NAME_LENGTH = 40;
 
+/** Ids come from categoryIdFor (≤32 chars plus a short -n suffix). */
+export const MAX_CATEGORY_ID_LENGTH = 64;
+
+/** A board set is small; this keeps one setup call bounded. */
+export const MAX_BOARD_COLUMNS = 20;
+
 /** The built-in grocery set, used until a list materialises its own. */
 export const DEFAULT_CATEGORIES: Category[] = [
   { id: "produce", name: "Produce", emoji: "🥬", order: 0 },
@@ -191,4 +197,26 @@ export function moveCategory(categories: Category[], id: string, direction: "up"
   const next = [...movable];
   [next[index], next[target]] = [next[target], next[index]];
   return normaliseOrder(withOtherLast(next));
+}
+
+/**
+ * The set a list gets when it is first shown as a board: exactly these columns,
+ * in this order, then Other. Unlike materialiseCategories it does not keep the
+ * grocery aisles, because a board's columns are the user's own stages.
+ */
+export function boardCategories(columns: { name: string; emoji: string }[]): Category[] {
+  if (columns.length === 0) throw new CategoryError("A board needs at least one column");
+  if (columns.length > MAX_BOARD_COLUMNS) {
+    throw new CategoryError(`A board can start with at most ${MAX_BOARD_COLUMNS} columns`);
+  }
+  let set: Category[] = [];
+  for (const column of columns) {
+    const name = cleanName(column.name);
+    if (name.toLowerCase() === "other") throw new CategoryError("\"Other\" is reserved for cards with no column");
+    if (set.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+      throw new CategoryError(`A category named "${name}" already exists`);
+    }
+    set = [...set, { id: categoryIdFor(name, [...set, { id: OTHER_CATEGORY_ID, name: "Other", emoji: "", order: 0 }]), name, emoji: [...column.emoji.trim()].slice(0, 8).join(""), order: set.length }];
+  }
+  return normaliseOrder(withOtherLast(set));
 }

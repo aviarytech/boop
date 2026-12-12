@@ -1,0 +1,153 @@
+/**
+ * First-time setup (spec §1.2): shown when Board is picked on a list that still
+ * uses the built-in grocery aisles. Starter columns are editable before saving.
+ * "Create board" makes them the list's categories and files every open item in
+ * the first column; nothing is guessed.
+ */
+
+import { useState } from "react";
+import { Icon } from "../ui/Icon";
+import { MAX_BOARD_COLUMNS, MAX_CATEGORY_NAME_LENGTH } from "../../lib/categories";
+
+export interface StarterColumn {
+  key: number;
+  name: string;
+  emoji: string;
+}
+
+const STARTER_COLUMNS: Omit<StarterColumn, "key">[] = [
+  { emoji: "👋", name: "Waiting on me" },
+  { emoji: "👀", name: "In review" },
+  { emoji: "🔨", name: "In progress" },
+  { emoji: "🗓️", name: "Planned" },
+  { emoji: "⏸️", name: "Held" },
+];
+
+interface BoardSetupProps {
+  canEdit: boolean;
+  onCreate: (columns: { name: string; emoji: string }[]) => Promise<void>;
+  onUseGrocery: () => void;
+}
+
+export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps) {
+  const [columns, setColumns] = useState<StarterColumn[]>(() => STARTER_COLUMNS.map((c, key) => ({ ...c, key })));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const update = (key: number, patch: Partial<StarterColumn>) =>
+    setColumns((cols) => cols.map((c) => (c.key === key ? { ...c, ...patch } : c)));
+
+  const cleaned = columns.map((c) => ({ name: c.name.trim(), emoji: c.emoji.trim() })).filter((c) => c.name);
+  const names = cleaned.map((c) => c.name.toLowerCase());
+  const duplicate = names.find((n, i) => names.indexOf(n) !== i);
+  const reserved = names.includes("other");
+  const problem = cleaned.length === 0
+    ? "Add at least one column."
+    : duplicate
+      ? `Two columns are called “${duplicate}”.`
+      : reserved
+        ? "“Other” is reserved. Pick another name."
+        : null;
+
+  const create = async () => {
+    if (problem || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onCreate(cleaned);
+    } catch (e) {
+      setError(e instanceof Error ? e.message.replace(/^.*Uncaught \w*Error: /, "").split("\n")[0] : "Couldn't create the board. Try again.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section
+      aria-labelledby="board-setup-title"
+      className="max-w-2xl rounded-[22px] bg-[var(--boop-card)] p-6 shadow-[var(--board-card-shadow)] sm:p-8"
+    >
+      <h2
+        id="board-setup-title"
+        className="text-[var(--boop-ink)]"
+        style={{ fontWeight: 760, fontVariationSettings: '"wdth" 86', fontSize: 28, letterSpacing: "-0.03em", lineHeight: 1.05 }}
+      >
+        Show this list as a board
+      </h2>
+      <p className="mt-2 text-[15px] text-[var(--boop-muted)]">Columns are this list's categories. Start with these, rename any time.</p>
+
+      {canEdit ? (
+        <>
+          <ul className="mt-5 flex flex-wrap gap-2" aria-label="Starter columns">
+            {columns.map((col, i) => (
+              <li key={col.key} className="flex h-11 items-center gap-1 rounded-xl bg-[var(--boop-panel)] pl-2 pr-1 focus-within:shadow-[0_0_0_2px_var(--boop-accent)]">
+                <input
+                  value={col.emoji}
+                  onChange={(e) => update(col.key, { emoji: e.target.value })}
+                  aria-label={`Column ${i + 1} emoji`}
+                  maxLength={8}
+                  className="w-7 bg-transparent text-center text-[16px] outline-none"
+                />
+                <input
+                  value={col.name}
+                  onChange={(e) => update(col.key, { name: e.target.value })}
+                  aria-label={`Column ${i + 1} name`}
+                  maxLength={MAX_CATEGORY_NAME_LENGTH}
+                  size={Math.max(6, col.name.length)}
+                  placeholder="Column name"
+                  className="bg-transparent text-[15px] font-semibold text-[var(--boop-ink)] outline-none placeholder:font-normal placeholder:text-[var(--boop-dim)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setColumns((cols) => cols.filter((c) => c.key !== col.key))}
+                  aria-label={`Remove ${col.name || `column ${i + 1}`}`}
+                  className="board-focus inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--boop-muted)] hover:bg-[var(--boop-card)] hover:text-[var(--boop-ink)]"
+                >
+                  <Icon name="x" className="h-3.5 w-3.5" />
+                </button>
+              </li>
+            ))}
+            {columns.length < MAX_BOARD_COLUMNS && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => setColumns((cols) => [...cols, { key: Math.max(-1, ...cols.map((c) => c.key)) + 1, name: "", emoji: "" }])}
+                  className="board-focus inline-flex h-11 items-center gap-1.5 rounded-xl px-3 text-[15px] font-semibold text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"
+                >
+                  <Icon name="plus" className="h-4 w-4" />
+                  Column
+                </button>
+              </li>
+            )}
+          </ul>
+
+          <div className="mt-6 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={create}
+              disabled={!!problem || busy}
+              className="board-focus h-12 rounded-xl bg-[var(--boop-accent)] px-5 text-[16px] font-semibold text-white hover:bg-[var(--boop-accent-deep)] disabled:opacity-50 dark:text-[var(--boop-bg)]"
+            >
+              {busy ? "Creating…" : "Create board"}
+            </button>
+            <button
+              type="button"
+              onClick={onUseGrocery}
+              disabled={busy}
+              className="board-focus h-12 rounded-xl px-5 text-[16px] font-semibold text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"
+            >
+              Use grocery aisles
+            </button>
+          </div>
+          {(problem || error) && (
+            <p role="alert" className="mt-3 text-[14px] text-[var(--danger-ink)]">{error ?? problem}</p>
+          )}
+          <p className="mt-4 text-[14px] text-[var(--boop-muted)]">
+            Done is always there: checked items go to it. Open items start in the first column.
+          </p>
+        </>
+      ) : (
+        <p className="mt-4 text-[14px] text-[var(--boop-muted)]">Only people who can edit this list can set up its columns.</p>
+      )}
+    </section>
+  );
+}

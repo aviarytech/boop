@@ -6,7 +6,11 @@ export const CHECKOUT_URL = 'https://checkout.stripe.com/pay/cs_test_e2e_fixture
 
 export interface ScenarioOptions {
   lists?: number;
-  items?: { name: string; checked?: boolean }[];
+  items?: { name: string; checked?: boolean; groceryAisle?: string; order?: number }[];
+  /** The first list's own categories (board columns). */
+  itemCategories?: { id: string; name: string; emoji: string; order: number }[];
+  /** The first list's saved view. */
+  itemViewMode?: 'alphabetical' | 'categorized' | 'board';
   published?: boolean;
   failCreateList?: boolean;
   loseTemplateResponseOnce?: boolean;
@@ -44,8 +48,8 @@ const AGENT_SCOPES = ['lists:read', 'items:read', 'items:write'];
 const fakeApiKey = (n: number) => `pa_live_E2EFIXTURE${String(n).padStart(4, '0')}`.padEnd(48, 'x');
 
 interface FixtureState {
-  lists: { _id: string; name: string }[];
-  items: { _id: string; name: string; checked: boolean }[];
+  lists: { _id: string; name: string; itemCategories?: { id: string; name: string }[]; itemViewMode?: string }[];
+  items: { _id: string; name: string; checked: boolean; groceryAisle?: string; order?: number }[];
   calls: { path: string; args: Record<string, unknown> }[];
   errors: string[];
   published: boolean;

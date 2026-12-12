@@ -193,3 +193,57 @@ test("a missing list is an error, not a silent no-op", async () => {
     {data:{kind:'auth',code:'FORBIDDEN',message:'Resource unavailable'}}
   );
 });
+
+const STARTER = [
+  { name: "Waiting on me", emoji: "👋" },
+  { name: "In review", emoji: "👀" },
+];
+
+test("setUpBoard files open top-level items into the first column and makes Board the owner's default", async () => {
+  const ctx = makeCtx({
+    items: [
+      { _id: "i1", name: "Ship it" },
+      { _id: "i2", name: "Done already", checked: true, groceryAisle: "produce" },
+      { _id: "i3", name: "A sub-item", parentId: "i1" },
+    ],
+  });
+
+  const result = await call("setUpBoard", ctx, { columns: STARTER });
+
+  const list = ctx.rows.lists[0];
+  assert.deepEqual(list.itemCategories.map((c) => c.name), ["Waiting on me", "In review", "Other"]);
+  assert.equal(list.itemViewMode, "board");
+  assert.equal(result.filed, 1);
+  const first = list.itemCategories[0].id;
+  assert.equal(ctx.rows.items.find((i) => i._id === "i1").groceryAisle, first);
+  assert.equal(ctx.rows.items.find((i) => i._id === "i2").groceryAisle, "produce", "done items keep their place");
+  assert.equal(ctx.rows.items.find((i) => i._id === "i3").groceryAisle, undefined, "sub-items follow their parent");
+});
+
+test("setUpBoard never overwrites columns a list already has", async () => {
+  const own = [
+    { id: "luggage", name: "Luggage", emoji: "🧳", order: 0 },
+    { id: "other", name: "Other", emoji: "🛒", order: 1 },
+  ];
+  const ctx = makeCtx({ list: { itemCategories: own } });
+  await assert.rejects(() => call("setUpBoard", ctx, { columns: STARTER }), /already has its own columns/);
+  assert.deepEqual(ctx.rows.lists[0].itemCategories, own);
+});
+
+test("setUpBoard validates its columns before writing anything", async () => {
+  const ctx = makeCtx({ items: [{ _id: "i1", name: "Ship it" }] });
+  await assert.rejects(() => call("setUpBoard", ctx, { columns: [] }));
+  await assert.rejects(() => call("setUpBoard", ctx, { columns: [{ name: "Other", emoji: "" }] }));
+  await assert.rejects(() => call("setUpBoard", ctx, { columns: [{ name: "A", emoji: "" }, { name: "a", emoji: "" }] }));
+  assert.equal(ctx.rows.lists[0].itemCategories, undefined);
+  assert.equal(ctx.rows.items[0].groceryAisle, undefined);
+});
+
+test("a non-editor cannot set up a board", async () => {
+  const ctx = makeCtx();
+  await assert.rejects(
+    () => unwrap(mod.setUpBoard)(ctx, { listId: "L1", authToken: strangerSession.authToken, columns: STARTER }),
+    {data:{kind:'auth',code:'FORBIDDEN',message:'Resource unavailable'}}
+  );
+  assert.equal(ctx.rows.lists[0].itemCategories, undefined);
+});
