@@ -266,6 +266,9 @@ test.describe("Settings → API keys", () => {
 
     await section.getByLabel("Key label").fill("Profile trip");
     await section.getByRole("button", "Create key").tap();
+    // Settings only asks once the new key is on screen and reported unsaved; the
+    // key field takes focus in the same effect, so wait for that before leaving.
+    await expect(section.getByLabel("New API key")).toBeFocused();
     await screen.getByRole("link", /Your Profile/).click();
     await expect(prompt).toBeVisible();
     await expect(browser).toHaveURL("/d");
@@ -280,6 +283,9 @@ test.describe("Settings → API keys", () => {
 
     await section.getByLabel("Key label").fill("Logout trip");
     await section.getByRole("button", "Create key").tap();
+    // Settings only asks once the new key is on screen and reported unsaved; the
+    // key field takes focus in the same effect, so wait for that before leaving.
+    await expect(section.getByLabel("New API key")).toBeFocused();
     await screen.getByRole("button", /^Log out$/).tap();
     await expect(prompt).toBeVisible();
     expect(scenario.httpCalls.some(call => call.path === "/auth/logout")).toBe(false);
