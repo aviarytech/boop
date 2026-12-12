@@ -20,14 +20,14 @@ function renderBrand(width, height) {
   ctx.translate(width / 2, height / 2);
   ctx.scale(scale, scale);
   // Dot and ripple proportions match the app icon.
-  ctx.strokeStyle = '#6b3cff';
+  ctx.strokeStyle = '#007750';
   ctx.lineWidth = 4;
   ctx.globalAlpha = 0.25;
   ctx.beginPath();
   ctx.arc(-200, -65, 48, 0, Math.PI * 2);
   ctx.stroke();
   ctx.globalAlpha = 1;
-  ctx.fillStyle = '#6b3cff';
+  ctx.fillStyle = '#007750';
   ctx.beginPath();
   ctx.arc(-200, -65, 28, 0, Math.PI * 2);
   ctx.fill();
