@@ -57,6 +57,7 @@ export function fixture(modules, { published = false } = {}) {
   const scheduled = [];
   const ctx = { rows, reads, scheduled, db: {
     get: async id => { reads.push({ id }); return find(id); },
+    normalizeId: (table, id) => typeof id === "string" && id.startsWith(`${table}-`) || (rows[table] ?? []).some(row => row._id === id) ? id : null,
     patch: async (id, patch) => { assert.ok(find(id), `Missing ${id}`); Object.assign(find(id), patch); },
     insert: async (table, values) => { const row = { ...values, _id: `${table}-${++next}`, _creationTime: Date.now() }; (rows[table] ??= []).push(row); return row._id; },
     delete: async id => { for (const table of Object.values(rows)) { const at = table.findIndex(r => r._id === id); if (at >= 0) table.splice(at, 1); } },

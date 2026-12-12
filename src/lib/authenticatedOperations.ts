@@ -61,6 +61,7 @@ export const authenticatedOperations = new Set([
   api.items.batchUncheckItems,
   api.items.checkItem,
   api.items.demoteItem,
+  api.items.editItem,
   api.items.getHighPriorityItems,
   api.items.getItemForEditor,
   api.items.getItemForSync,

@@ -40,12 +40,26 @@ export type ActionChange =
   | { action: "item.created"; subject: { listId: string }; after: { name: string } }
   | { action: "item.completed"; subject: { itemId: string }; after: { checked: true } }
   | { action: "item.reopened"; subject: { itemId: string }; after: { checked: false } }
+  | { action: "item.updated"; subject: { itemId: string }; after: ItemDetailChanges }
   | { action: "list.created"; subject: { createdAt: number }; after: { name: string; kind: "list" | "note" } }
   | { action: "list.renamed"; subject: { listId: string }; after: { name: string } };
 
+/**
+ * item.updated: the new value of each detail field the edit changed, and only
+ * those. `null` means the field was cleared. Written by the agent edit path
+ * (`editItem`, `POST /api/items/update`), unsigned.
+ */
+export type ItemDetailChanges = {
+  name?: string;
+  description?: string | null;
+  priority?: "high" | "medium" | "low" | null;
+  url?: string | null;
+  dueDate?: number | null;
+};
+
 export type ActionType = ActionChange["action"];
 const ACTION_TYPES: readonly string[] = [
-  "item.created", "item.completed", "item.reopened", "list.created", "list.renamed",
+  "item.created", "item.completed", "item.reopened", "item.updated", "list.created", "list.renamed",
 ] satisfies ActionType[];
 
 /** The signer: the author DID at the version whose `verificationMethod` is to be checked. */
@@ -70,7 +84,7 @@ export type ActionRecordAttested = {
   listId: string;
   itemId?: string;
   listAssetDid?: string;
-  before?: { checked: boolean } | { name: string } | null;
+  before?: { checked: boolean } | { name: string } | ItemDetailChanges | null;
   /** item.completed: the checkedAt stored on the item, when it was a finite number. */
   checkedAt?: number;
   origin?:

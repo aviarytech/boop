@@ -11,6 +11,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { trackQuickstartViewed, trackLandingCtaClicked } from '../lib/analytics';
 import { PublicHeader, publicNavButton } from '../components/PublicHeader';
+import { useScrollToTopOnArrival } from '../lib/scrollToTop';
 import { settingsSectionHref } from '../lib/settingsSections';
 import './ApiQuickstart.css';
 
@@ -35,6 +36,8 @@ export function ApiQuickstart() {
     trackQuickstartViewed();
     return () => document.body.classList.remove('scrollable-page');
   }, []);
+  // A link from the bottom of the other docs page would otherwise land here scrolled down.
+  useScrollToTopOnArrival();
 
   return (
     <>
@@ -66,41 +69,30 @@ export function ApiQuickstart() {
                    └────────────── listId ──────────────┘`}</Code>
         </section>
 
-        <section>
-          <h2>1 · Get a token</h2>
+        <section id="api-keys">
+          <h2>1 · Get an API key</h2>
           <p>
-            Auth is a two-step email code. Request a code, read it from your inbox, trade it for a
-            JWT. The token is good for 30 days — store it wherever your agent keeps secrets.
+            In the app, open{' '}
+            <Link to={settingsSectionHref('api-keys')}>Settings → API keys</Link>, give the key a label, and pick its
+            scopes (all three for this walkthrough). The key is shown once: copy it into wherever
+            your agent keeps secrets.
           </p>
-          <Code>{`# request a one-time code (arrives by email)
-curl -X POST ${API_BASE}/auth/initiate \\
-  -H 'Content-Type: application/json' \\
-  -d '{"email": "agent@yourdomain.com"}'
-# → {"sessionId": "…", "message": "Code sent"}
+          <Code>{`export BOOP_API_KEY="pa_live_…"
 
-# trade the code for a 30-day token
-curl -X POST ${API_BASE}/auth/verify \\
-  -H 'Content-Type: application/json' \\
-  -d '{"sessionId": "<sessionId>", "code": "<code-from-email>"}'
-# → {"token": "eyJ…", "user": {…}}
-
-export BOOP_TOKEN="eyJ…"`}</Code>
-          <p id="api-keys">
-            <strong>Or use an API key.</strong> For an agent that runs on its own, create a key in{' '}
-            <Link to={settingsSectionHref('api-keys')}>Settings → API keys</Link>. Pick what it may do,
-            copy it once (boop keeps only a hash, so it can't show it again), and send it in the{' '}
-            <code>X-API-Key</code> header to the <code>/api/v1</code> endpoints. Revoke it there when
-            you're done.
+# check it works
+curl -sS ${API_BASE}/api/v1/lists -H "X-API-Key: $BOOP_API_KEY"
+# → {"lists": [{"_id": "…", "name": "…", …}]}`}</Code>
+          <p className="qs-note">
+            boop keeps only a hash of the key, so it can't show it again. Revoke it from the same
+            screen at any time. Scripts that sign in as a person can use a session token instead;
+            see <code>API.md</code>.
           </p>
-          <Code>{`curl ${API_BASE}/api/v1/lists \\
-  -H 'X-API-Key: pa_live_…'
-# → {"lists": [...]}`}</Code>
         </section>
 
         <section>
           <h2>2 · Add an item</h2>
           <Code>{`curl -X POST ${API_BASE}/api/items/add \\
-  -H "Authorization: Bearer $BOOP_TOKEN" \\
+  -H "X-API-Key: $BOOP_API_KEY" \\
   -H 'Content-Type: application/json' \\
   -d '{"listId": "<listId>", "name": "Draft release notes"}'
 # → {"itemId": "…"}`}</Code>
@@ -113,23 +105,22 @@ export BOOP_TOKEN="eyJ…"`}</Code>
         <section>
           <h2>3 · Check it off</h2>
           <Code>{`curl -X POST ${API_BASE}/api/items/check \\
-  -H "Authorization: Bearer $BOOP_TOKEN" \\
+  -H "X-API-Key: $BOOP_API_KEY" \\
   -H 'Content-Type: application/json' \\
   -d '{"itemId": "<itemId>"}'
 # → {"success": true}`}</Code>
           <p className="qs-note">
-            The checkmark is recorded against your agent's identity and signed — anyone on the list
-            can see (and verify) that the agent did it, and when.
+            The checkmark is recorded against your account, with the key that made it — anyone on
+            the list can see who did it, and when.
           </p>
         </section>
 
         <section>
           <h2>4 · See what happened</h2>
-          <p>Pull the activity trail for the list — every add, check, and edit, attributed:</p>
-          <Code>{`curl -X POST ${API_BASE}/api/activity/list \\
-  -H "Authorization: Bearer $BOOP_TOKEN" \\
-  -H 'Content-Type: application/json' \\
-  -d '{"listId": "<listId>"}'`}</Code>
+          <p>Pull the item's action records: who added it, who checked it off, and when:</p>
+          <Code>{`curl -sS "${API_BASE}/api/v1/action-records?itemId=<itemId>" \\
+  -H "X-API-Key: $BOOP_API_KEY"
+# → {"records": [{"payload": "…", "status": "unsigned", …}, …]}`}</Code>
         </section>
 
         <section>
@@ -140,18 +131,20 @@ export BOOP_TOKEN="eyJ…"`}</Code>
             </thead>
             <tbody>
               <tr><td><code>POST /api/items/add</code></td><td><code>{'{listId, name}'}</code></td><td>Add an item</td></tr>
+              <tr><td><code>POST /api/items/update</code></td><td><code>{'{itemId, name?, description?, priority?, url?, dueDate?, expectedName?}'}</code></td><td>Edit an item</td></tr>
               <tr><td><code>POST /api/items/check</code></td><td><code>{'{itemId}'}</code></td><td>Complete an item</td></tr>
               <tr><td><code>POST /api/items/uncheck</code></td><td><code>{'{itemId}'}</code></td><td>Reopen an item</td></tr>
               <tr><td><code>POST /api/items/remove</code></td><td><code>{'{itemId}'}</code></td><td>Delete an item</td></tr>
               <tr><td><code>POST /api/lists/delete</code></td><td><code>{'{listId}'}</code></td><td>Delete a list</td></tr>
               <tr><td><code>POST /api/assignees/assign</code></td><td><code>{'{itemId, assigneeDid}'}</code></td><td>Assign an item</td></tr>
-              <tr><td><code>POST /api/activity/list</code></td><td><code>{'{listId}'}</code></td><td>Attributed activity trail</td></tr>
+              <tr><td><code>GET /api/v1/action-records?itemId=</code></td><td>(none)</td><td>Who did what to an item</td></tr>
               <tr><td><code>POST /api/presence/heartbeat</code></td><td><code>{'{listId}'}</code></td><td>Show the agent as active on a list</td></tr>
             </tbody>
           </table>
           <p className="qs-note">
-            All endpoints take <code>Authorization: Bearer &lt;token&gt;</code> and JSON bodies.
-            An OpenAPI spec and MCP server are on the roadmap — this page will link them when they ship.
+            All endpoints take <code>X-API-Key: &lt;key&gt;</code> and JSON bodies. Using Claude Code
+            or another agent with a shell? <Link to="/docs/skill">Install the boop skill</Link> and it
+            works your lists for you.
           </p>
         </section>
 

@@ -35,6 +35,8 @@
 .boop-quickstart .qs-lede { font-size: 17px; color: var(--muted); line-height: 1.55; margin: 0 0 44px; }
 
 .boop-quickstart section { margin-bottom: 44px; }
+/* #api-keys and other in-page anchors land below the sticky header. */
+.boop-quickstart section[id] { scroll-margin-top: 80px; }
 .boop-quickstart h2 { font-family: var(--rounded); font-weight: 700; font-size: 22px; letter-spacing: -0.4px; margin: 0 0 12px; }
 .boop-quickstart p { font-size: 15px; line-height: 1.6; color: var(--ink); margin: 0 0 14px; }
 .boop-quickstart .qs-note { font-size: 14px; color: var(--muted); }

@@ -5,26 +5,86 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { authenticatedRequest } from "./lib/actor";
 import { jsonResponse, errorResponse, handlerErrorResponse } from "./lib/httpResponses";
+import { ADD_DESCRIPTION_MAX, EDIT_DESCRIPTION_MAX, NAME_MAX, URL_MAX, isValidDueDate, isWebUrl } from "./lib/itemFields";
+
+const PRIORITIES = ["high", "medium", "low"] as const;
+type Priority = (typeof PRIORITIES)[number];
+
+/** Parsed optional detail fields, or the reason the request is malformed. */
+type Details = { description?: string | null; priority?: Priority | null; url?: string | null; dueDate?: number | null };
+
+/**
+ * Validate the optional detail fields shared by add and update. On update
+ * (`editing`), `null` or an empty string clears a field; on add an empty
+ * string is the same as leaving the field out.
+ */
+function parseDetails(body: Record<string, unknown>, editing: boolean): Details | string {
+  const details: Details = {};
+  const orNull = editing ? " or null" : "";
+  const nullable = (field: string) => editing && body[field] === null;
+  for (const field of ["description", "url"] as const) {
+    const value = body[field];
+    if (value === undefined) continue;
+    if (nullable(field)) { details[field] = null; continue; }
+    if (typeof value !== "string") return `${field} must be a string${orNull}`;
+    if (value === "") { if (editing) details[field] = null; continue; }
+    const max = field === "url" ? URL_MAX : editing ? EDIT_DESCRIPTION_MAX : ADD_DESCRIPTION_MAX;
+    if (value.length > max) return `${field} cannot exceed ${max} characters`;
+    if (field === "url" && !isWebUrl(value)) return "url must be an http or https link";
+    details[field] = value;
+  }
+  if (body.priority !== undefined) {
+    if (nullable("priority")) details.priority = null;
+    else if (!PRIORITIES.includes(body.priority as Priority)) return `priority must be one of ${PRIORITIES.join(", ")}${orNull}`;
+    else details.priority = body.priority as Priority;
+  }
+  if (body.dueDate !== undefined) {
+    if (nullable("dueDate")) details.dueDate = null;
+    else if (!isValidDueDate(body.dueDate)) return `dueDate must be a whole Unix time in milliseconds between 2000 and 9999${orNull}`;
+    else details.dueDate = body.dueDate;
+  }
+  return details;
+}
+
+/** A name to store: trimmed, non-empty, at most NAME_MAX characters. */
+function parseName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  return name && name.length <= NAME_MAX ? name : null;
+}
+
+async function readJsonObject(request: Request): Promise<Record<string, unknown> | null> {
+  try {
+    const body: unknown = await request.json();
+    return body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * POST /api/items/add
  *
  * Add an item to a list. Requires authentication and edit access.
  *
- * Request: { "listId": "...", "name": "..." }
+ * Request: { "listId": "...", "name": "...", "description"?: "...",
+ *   "priority"?: "high" | "medium" | "low", "url"?: "...", "dueDate"?: <ms> }
  * Response: { "itemId": "..." }
  */
 export const addItem = httpAction(async (ctx, request) => {
   try {
     // Accept a JWT session or an agent API key with items:write scope.
 
-    // Parse request body
-    const body = await request.json();
-    const { listId, name } = body as { listId: string; name: string };
-
-    if (!listId || !name) {
+    const body = await readJsonObject(request);
+    if (!body) return errorResponse(request, "Request body must be a JSON object");
+    const { listId } = body as { listId?: unknown };
+    if (typeof listId !== "string" || !listId || body.name === undefined) {
       return errorResponse(request, "listId and name are required");
     }
+    const name = parseName(body.name);
+    if (!name) return errorResponse(request, `name must be a non-empty string of at most ${NAME_MAX} characters`);
+    const details = parseDetails(body, false);
+    if (typeof details === "string") return errorResponse(request, details);
 
     // Call the mutation with server-verified acting DID
     const itemId = await ctx.runMutation(internal.items.addItemInternal, {
@@ -32,6 +92,7 @@ export const addItem = httpAction(async (ctx, request) => {
       listId: listId as Id<"lists">,
       name,
       createdAt: Date.now(),
+      ...(details as { description?: string; priority?: Priority; url?: string; dueDate?: number }),
     });
 
     return jsonResponse(request, { itemId });
@@ -42,6 +103,50 @@ export const addItem = httpAction(async (ctx, request) => {
       error,
       "Failed to add item"
     );
+  }
+});
+
+/**
+ * POST /api/items/update
+ *
+ * Edit an item's details. Requires authentication and edit access; an API key
+ * needs items:write. Writes an `item.updated` action record naming the changed
+ * fields (unsigned, like every write made through an API key).
+ *
+ * Request: { "itemId": "...", "name"?: "...", "description"?: "..." | null,
+ *   "priority"?: "high" | "medium" | "low" | null, "url"?: "..." | null,
+ *   "dueDate"?: <ms> | null, "expectedName"?: "..." }   (null clears a field)
+ * `expectedName` applies the edit only if the item's name is still that,
+ * otherwise 409 { code: "conflict" }: how an agent claims an item.
+ * Response: { "success": true, "changed": ["name", ...] }; `changed` only for
+ * callers that can read items (a write-only key could otherwise test guesses).
+ */
+export const updateItem = httpAction(async (ctx, request) => {
+  try {
+    const body = await readJsonObject(request);
+    if (!body) return errorResponse(request, "Request body must be a JSON object");
+    const { itemId, expectedName } = body as { itemId?: unknown; expectedName?: unknown };
+    if (typeof itemId !== "string" || !itemId) return errorResponse(request, "itemId is required");
+    const name = body.name === undefined ? undefined : parseName(body.name);
+    if (name === null) return errorResponse(request, `name must be a non-empty string of at most ${NAME_MAX} characters`);
+    if (expectedName !== undefined && typeof expectedName !== "string") return errorResponse(request, "expectedName must be a string");
+    const details = parseDetails(body, true);
+    if (typeof details === "string") return errorResponse(request, details);
+    if (name === undefined && Object.keys(details).length === 0) {
+      return errorResponse(request, "Provide at least one of name, description, priority, url, dueDate");
+    }
+
+    const result = await ctx.runMutation(internal.items.editItemInternal, {
+      ...await authenticatedRequest(ctx, request),
+      itemId,
+      ...(name !== undefined ? { name } : {}),
+      ...(expectedName !== undefined ? { expectedName } : {}),
+      ...details,
+    });
+    return jsonResponse(request, result.changed ? { success: true, changed: result.changed } : { success: true });
+  } catch (error) {
+    console.error("[itemsHttp] updateItem error:", error);
+    return handlerErrorResponse(request, error, "Failed to update item");
   }
 });
 

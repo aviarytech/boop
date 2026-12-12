@@ -113,14 +113,16 @@ replay, or the HTTP API:
 | `list.created` | `createList` (lists and notes) | yes |
 | `list.created` | `createListFromTemplate` | no (`origin` attested) |
 | `list.renamed` | `renameList` | yes |
+| `item.updated` | `editItem` (`POST /api/items/update`, the agent edit path) | no |
 
 A batch writes one record per item, identical in shape to the record the
 individual call writes, and the device signs each one. Recording happens inside
 the mutation and schedules nothing, unless [receipts](#receipts) are enabled:
 then it schedules the countersigning of the signed records it accepted.
 
-Not recorded: item edits other than the above, deletion, reordering, and
-assignment. Minting a list's Original (on the owner's device, when the list is
+Not recorded: edits through `updateItem` (the app's item and note editors,
+which autosave), deletion, reordering, and assignment. `editItem` records only
+the fields whose value changed; a call that changes nothing writes no record. Minting a list's Original (on the owner's device, when the list is
 opened) is recorded in the Original's own signed history, not here.
 
 ## Payload (version 2)
@@ -154,6 +156,13 @@ before the server has run anything.
 | `item.reopened` | `{ itemId }` | `{ checked: false }` |
 | `list.created` | `{ createdAt }` (the creation time the author chose) | `{ name, kind: "list" \| "note" }` |
 | `list.renamed` | `{ listId }` | `{ name }` |
+| `item.updated` | `{ itemId }` | the changed fields among `name`, `description`, `priority`, `url`, `dueDate`; `null` where cleared |
+
+For `item.updated`, `attested.before` holds the previous value of each changed
+field (`null` where it was unset). Both `after` and `attested.before` are readable by
+anyone who can read the item's records, so a value cleared through the API
+stays readable here until the item is removed. App clients built before
+`item.updated` existed show these records as unreadable.
 
 The subject names identifiers the author has at action time. A new list has
 no Original yet (the owner's device mints it when the list is opened), so it
