@@ -43,6 +43,7 @@ const Privacy = lazy(() => import('./pages/Privacy').then(m => ({ default: m.Pri
 const Terms = lazy(() => import('./pages/Terms').then(m => ({ default: m.Terms })))
 const Compare = lazy(() => import('./pages/Compare').then(m => ({ default: m.Compare })))
 const ApiQuickstart = lazy(() => import('./pages/ApiQuickstart').then(m => ({ default: m.ApiQuickstart })))
+const AgentSkill = lazy(() => import('./pages/AgentSkill').then(m => ({ default: m.AgentSkill })))
 const NoteEditor = lazy(() => import('./pages/NoteEditor').then(m => ({ default: m.NoteEditor })))
 const NoteView = lazy(() => import('./pages/NoteView').then(m => ({ default: m.NoteView })))
 
@@ -258,6 +259,7 @@ function App() {
           <Route path="/terms" element={<Terms />} />
           <Route path="/compare/:competitor" element={<Compare />} />
           <Route path="/docs/quickstart" element={<ApiQuickstart />} />
+          <Route path="/docs/skill" element={<AgentSkill />} />
 
           {/* Everything below stays behind the (opt-in) biometric app lock,
               including content-bearing public routes like invites and shared lists.

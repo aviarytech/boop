@@ -459,6 +459,7 @@ const ACTION_RECORD_LABELS: Record<ActionType, string> = {
   "item.created": "Creation record",
   "item.completed": "Completion record",
   "item.reopened": "Reopen record",
+  "item.updated": "Edit record",
   "list.created": "List creation record",
   "list.renamed": "Rename record",
 };
