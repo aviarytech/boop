@@ -11,6 +11,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { trackQuickstartViewed, trackLandingCtaClicked } from '../lib/analytics';
 import { PublicHeader, publicNavButton } from '../components/PublicHeader';
+import { scrollToTopOnArrival } from '../lib/scrollToTop';
 import { settingsSectionHref } from '../lib/settingsSections';
 import './ApiQuickstart.css';
 
@@ -33,9 +34,12 @@ export function ApiQuickstart() {
   useEffect(() => {
     document.body.classList.add('scrollable-page');
     // A link from the bottom of the other docs page would otherwise land here scrolled down.
-    window.scrollTo({ top: 0, behavior: 'instant' });
+    const cancelScroll = scrollToTopOnArrival();
     trackQuickstartViewed();
-    return () => document.body.classList.remove('scrollable-page');
+    return () => {
+      cancelScroll();
+      document.body.classList.remove('scrollable-page');
+    };
   }, []);
 
   return (
