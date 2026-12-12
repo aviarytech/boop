@@ -23,6 +23,7 @@ import {
   doneItems,
   groupBoard,
   orderAt,
+  placeAt,
   subItemProgress,
   type BoardColumnData,
   NO_COLUMN_LABEL,
@@ -53,6 +54,8 @@ export interface BoardViewProps {
   onShowAllDone: () => void;
   /** Called after the setup card creates the board, or picks grocery aisles. */
   onBoardReady?: () => void;
+  /** True once the server has answered for this list's items (not just a cache or a gap). */
+  itemsReady?: boolean;
   haptic: (style?: "light" | "medium" | "heavy" | "success" | "error") => void;
 }
 
@@ -121,6 +124,7 @@ export function BoardView({
   onOpenDetails,
   onShowAllDone,
   onBoardReady,
+  itemsReady = true,
   haptic,
 }: BoardViewProps) {
   const items = rawItems as Item[];
@@ -215,9 +219,20 @@ export function BoardView({
   });
 
   const allVisible = useMemo(() => columns.flatMap((c) => c.visible), [columns]);
-  const tabbableId = activeId && (allVisible.some((i) => i._id === activeId) || done.some((i) => i._id === activeId))
+  // Only a card that is on screen can hold the tab stop: a card that went to the
+  // collapsed Done rail is not rendered, and keeping its id would leave none.
+  const renderedDone = doneExpanded || phone ? (phone ? done : done.slice(0, 10)) : [];
+  const tabbableId = activeId && (allVisible.some((i) => i._id === activeId) || renderedDone.some((i) => i._id === activeId))
     ? activeId
     : allVisible[0]?._id ?? null;
+
+  /** Focuses a column's "+" (when there is no card left to focus). */
+  const focusColumnAdd = useCallback((columnId: string) => {
+    requestAnimationFrame(() => {
+      const col = boardRef.current?.querySelector<HTMLElement>(`[data-board-column="${CSS.escape(columnId)}"]`);
+      col?.querySelector<HTMLElement>('button[aria-label^="Add card to"]')?.focus();
+    });
+  }, []);
 
   // ── Writes ───────────────────────────────────────────────────────────────
   const watched = useRef(new Map<string, "move" | "done">());
@@ -243,22 +258,30 @@ export function BoardView({
       const from = columnOfItem(itemId);
       const fromIndex = from?.items.findIndex((i) => i._id === itemId) ?? -1;
       const targetName = target.category.name;
+      // Positions are spoken among the cards the person can see.
+      const seen = new Set(target.visible.map((i) => i._id));
+      const visibleIndex = siblings.slice(0, index).filter((i) => seen.has(i._id)).length;
+      const visibleTotal = siblings.filter((i) => seen.has(i._id)).length + 1;
+      const where = position(visibleIndex, visibleTotal);
       if (from?.category.id === columnId && fromIndex === index) {
-        if (how !== "drag") announce(`‘${item.name}’ stays in ${targetName}, ${position(index, siblings.length + 1)}.`);
+        if (how !== "drag") announce(`‘${item.name}’ stays in ${targetName}, ${where}.`);
         return;
       }
       haptic("medium");
       if (how !== "drag") focusCard(itemId, columnId);
       watched.current.set(itemId, "move");
+      const place = placeAt(siblings, index);
       try {
+        // Tied neighbours leave no gap: open one first, so the card lands in its slot.
+        await Promise.all(place.renumber.map((r) => updateItem({ itemId: r.id as Id<"items">, userDid: did, legacyDid, order: r.order })));
         await updateItem({
           itemId: item._id,
           userDid: did,
           legacyDid,
           groceryAisle: columnId,
-          order: orderAt(siblings, index),
+          order: place.order,
         });
-        announce(`‘${item.name}’ moved to ${targetName}, ${position(index, siblings.length + 1)}.`);
+        announce(`‘${item.name}’ moved to ${targetName}, ${where}.`);
       } catch {
         watched.current.delete(itemId);
         showGlobalToast("Couldn't move. Try again.", "error");
@@ -274,19 +297,23 @@ export function BoardView({
       // Keep the board's tab stop next door, not in the Done rail.
       const col = columnOfItem(itemId);
       const at = col?.visible.findIndex((i) => i._id === itemId) ?? -1;
-      const neighbour = col && at >= 0 ? col.visible[at + 1] ?? col.visible[at - 1] : undefined;
+      // Next card in the column, else the next (or previous) card on the board.
+      const flat = allVisible.findIndex((i) => i._id === itemId);
+      const neighbour = (col && at >= 0 ? col.visible[at + 1] ?? col.visible[at - 1] : undefined)
+        ?? (flat >= 0 ? allVisible[flat + 1] ?? allVisible[flat - 1] : undefined);
       haptic("success");
       watched.current.set(itemId, "done");
       try {
         await checkItem(item._id, did, legacyDid);
         announce(`‘${item.name}’ marked done.`);
         if (neighbour) focusCard(neighbour._id);
+        else if (col) focusColumnAdd(col.category.id);
       } catch {
         watched.current.delete(itemId);
         showGlobalToast("Couldn't mark done. Try again.", "error");
       }
     },
-    [itemById, canEdit, columnOfItem, haptic, checkItem, did, legacyDid, announce, focusCard]
+    [itemById, canEdit, columnOfItem, allVisible, haptic, checkItem, did, legacyDid, announce, focusCard, focusColumnAdd]
   );
 
   const markNotDone = useCallback(
@@ -301,11 +328,12 @@ export function BoardView({
         await uncheckItem(item._id, did, legacyDid);
         await updateItem({ itemId: item._id, userDid: did, legacyDid, order: orderAt(home?.items ?? [], 0) });
         announce(`‘${item.name}’ moved back to ${homeName}.`);
+        focusCard(item._id, home?.category.id);
       } catch {
         showGlobalToast("Couldn't update. Try again.", "error");
       }
     },
-    [itemById, canEdit, columns, columnById, haptic, uncheckItem, updateItem, did, legacyDid, announce]
+    [itemById, canEdit, columns, columnById, haptic, uncheckItem, updateItem, did, legacyDid, announce, focusCard]
   );
 
   const addCard = useCallback(
@@ -360,7 +388,8 @@ export function BoardView({
   const [carry, setCarry] = useState<{ itemId: string; columnId: string; index: number } | null>(null);
 
   // Empty board: the composer opens in the first column.
-  const emptyBoard = canEdit && !showSetup && items.length === 0;
+  // Only once the server has answered: a cache miss can look empty for a moment.
+  const emptyBoard = canEdit && !showSetup && itemsReady && items.length === 0;
   const autoComposer = useRef(false);
   useEffect(() => {
     if (emptyBoard && !autoComposer.current && userColumns[0]) {
@@ -381,7 +410,7 @@ export function BoardView({
       const item = itemById(itemId);
       const col = columnOfItem(itemId);
       if (item && col) {
-        announce(`Picked up ‘${item.name}’. ${col.category.name}, ${position(col.items.indexOf(item), col.items.length)}.`);
+        announce(`Picked up ‘${item.name}’. ${col.category.name}, ${position(Math.max(0, col.visible.indexOf(item)), col.visible.length)}.`);
       }
     },
     onDrop: (itemId, target: DropTarget) => {
@@ -494,13 +523,19 @@ export function BoardView({
           // Step past the neighbouring visible card, so a filtered move is still one visible step.
           const vis = col.visible.filter((i) => i._id !== item._id);
           const visIndex = col.visible.indexOf(item) + (key === "ArrowUp" ? -1 : 1);
-          if (visIndex < 0 || visIndex > vis.length) return;
+          if (visIndex < 0 || visIndex > vis.length) {
+            announce(`‘${item.name}’ is already at the ${visIndex < 0 ? "top" : "bottom"} of ${col.category.name}.`);
+            return;
+          }
           return void moveCard(item._id, columnId, toFullIndex(col, item._id, visIndex), "key");
         }
         if (key === "ArrowLeft" || key === "ArrowRight") {
           e.preventDefault();
           const next = columns[real + (key === "ArrowLeft" ? -1 : 1)];
-          if (!next) return;
+          if (!next) {
+            announce(`‘${item.name}’ is already in the ${key === "ArrowLeft" ? "first" : "last"} column.`);
+            return;
+          }
           const visIndex = Math.min(col.visible.indexOf(item), next.visible.length);
           return void moveCard(item._id, next.category.id, toFullIndex(next, item._id, visIndex), "key");
         }
@@ -623,7 +658,12 @@ export function BoardView({
         composer={composer?.columnId === id ? composer.place : null}
         renderCard={renderCard}
         onOpenComposer={(place) => setComposer({ columnId: id, place })}
-        onCloseComposer={() => setComposer(null)}
+        onCloseComposer={() => {
+          setComposer(null);
+          // Back to the card it was opened from, else the column's "+".
+          if (activeId && col.visible.some((i) => i._id === activeId)) focusCard(activeId, id);
+          else focusColumnAdd(id);
+        }}
         onAdd={(name, place) => void addCard(id, name, place)}
         onRename={(name) => columnEdit(() => renameCategory({ listId, categoryId: id, name }), "Couldn't rename the column.")}
         onSetEmoji={(emoji) => columnEdit(() => setCategoryEmoji({ listId, categoryId: id, emoji }), "Couldn't change the emoji.")}
@@ -766,6 +806,7 @@ export function BoardView({
           <div
             ref={pagerRef}
             data-board-scroller
+            data-board-pager
             onScroll={onPagerScroll}
             className="board-pager board-row -mx-4 mt-3 flex items-start gap-2.5 overflow-x-auto px-4 pb-24"
           >
@@ -786,6 +827,9 @@ export function BoardView({
                 onShowAll={onShowAllDone}
               />
             </div>
+            {/* The last page needs room past it to snap to the same 16px edge as the others:
+                24px (the peek) less the 10px gap. Not a snap point itself. */}
+            <div aria-hidden="true" className="w-3.5 flex-none" style={{ scrollSnapAlign: "none" }} />
           </div>
           {canEdit && pageColumn && (
             <form
@@ -941,9 +985,13 @@ export function BoardView({
           confirmVariant="danger"
           onConfirm={async () => {
             const col = confirmDelete;
-            await deleteCategory({ listId, categoryId: col.category.id });
             setConfirmDelete(null);
-            announce(`Deleted column ${col.category.name}.`);
+            try {
+              await deleteCategory({ listId, categoryId: col.category.id });
+              announce(`Deleted column ${col.category.name}.`);
+            } catch (e) {
+              showGlobalToast(errorText(e, "Couldn't delete the column. Try again."), "error");
+            }
           }}
           onCancel={() => setConfirmDelete(null)}
         />

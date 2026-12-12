@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { boardCategories } from "../../../convex/lib/itemCategories";
-import { cardLabel, doneItems, dueChip, groupBoard, linkChip, orderAt, subItemProgress, type BoardItem } from "./boardModel";
+import { cardLabel, doneItems, dueChip, groupBoard, linkChip, orderAt, placeAt, subItemProgress, type BoardItem } from "./boardModel";
 
 const cols = boardCategories([
   { name: "Waiting on me", emoji: "👋" },
@@ -53,6 +53,39 @@ describe("orderAt", () => {
     const v = orderAt(siblings, 2);
     expect(v).toBeGreaterThan(2);
     expect(v).toBeLessThan(5);
+  });
+});
+
+describe("placeAt", () => {
+  const sorted = (cards: { id: string; order: number }[]) => [...cards].sort((a, b) => a.order - b.order).map((c) => c.id);
+  const apply = (siblings: BoardItem[], index: number) => {
+    const p = placeAt(siblings, index);
+    const orders = new Map(siblings.map((s) => [s._id, s.order ?? s.createdAt]));
+    for (const r of p.renumber) orders.set(r.id, r.order);
+    return sorted([...[...orders].map(([id, order]) => ({ id, order })), { id: "new", order: p.order }]);
+  };
+
+  test("a gap needs no renumber", () => {
+    expect(placeAt([item("a", { order: 1 }), item("b", { order: 3 })], 1)).toEqual({ order: 2, renumber: [] });
+  });
+
+  test("tied neighbours: the card lands between them, not after both", () => {
+    const tied = [item("a", { order: 5 }), item("b", { order: 5 }), item("c", { order: 5 })];
+    expect(apply(tied, 1)).toEqual(["a", "new", "b", "c"]);
+    expect(apply(tied, 2)).toEqual(["a", "b", "new", "c"]);
+  });
+
+  test("exhausted precision still lands in the slot", () => {
+    let cards = [item("a", { order: 1000 }), item("b", { order: 1001 })];
+    for (let n = 0; n < 60; n++) {
+      const p = placeAt(cards, 1);
+      const orders = new Map(cards.map((c) => [c._id, c.order!]));
+      for (const r of p.renumber) orders.set(r.id, r.order);
+      cards = [...cards.map((c) => ({ ...c, order: orders.get(c._id)! })), item(`n${n}`, { order: p.order })]
+        .sort((x, y) => x.order! - y.order!);
+      expect(cards[1]._id).toBe(`n${n}`);
+      expect(cards[0]._id).toBe("a");
+    }
   });
 });
 

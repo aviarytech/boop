@@ -132,8 +132,12 @@ export const { public: deleteListCategory, internal: deleteListCategoryInternal 
 
 /**
  * First-time Board setup: gives a list that still uses the grocery defaults its
- * own columns, files every open top-level item into the first one (their order
- * is kept), and makes Board the list's default view when the caller owns it.
+ * own columns and makes Board the list's default view when the caller owns it.
+ *
+ * Nothing loses its place. An open item already filed in an aisle keeps it, and
+ * that aisle is kept as a column after the new ones; legacy per-list aisles are
+ * kept the same way. Only open top-level items with no category of their own
+ * are filed into the first column (their order is kept).
  *
  * Refuses on a list that already owns categories, so a stale setup card can
  * never overwrite columns someone has since edited.
@@ -154,17 +158,26 @@ export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutatio
     if (hasOwnCategories(list.itemCategories)) {
       throw new CategoryError("This list already has its own columns");
     }
-    const set = boardCategories(args.columns);
-    const first = set[0].id;
 
     const items = await ctx.db
       .query("items")
       .withIndex("by_list", (q) => q.eq("listId", args.listId))
       .collect();
+    const open = items.filter((item) => !item.checked && !item.parentId);
+
+    // What the list shows today: the defaults plus any legacy aisles.
+    const previous = materialiseCategories(undefined, list.customAisles);
+    const legacy = new Set((list.customAisles ?? []).map((c) => c.id));
+    const inUse = new Set(open.map((item) => item.groceryAisle).filter((id): id is string => !!id));
+    const keep = previous.filter((c) => c.id !== OTHER_CATEGORY_ID && (legacy.has(c.id) || inUse.has(c.id)));
+    const set = boardCategories(args.columns, keep);
+    const first = set[0].id;
+    const ids = new Set(set.map((c) => c.id));
+
     const now = Date.now();
     let filed = 0;
-    for (const item of items) {
-      if (item.checked || item.parentId) continue;
+    for (const item of open) {
+      if (item.groceryAisle && item.groceryAisle !== OTHER_CATEGORY_ID && ids.has(item.groceryAisle)) continue;
       await ctx.db.patch(item._id, { groceryAisle: first, updatedAt: now });
       filed += 1;
     }
@@ -172,6 +185,6 @@ export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutatio
     const dids = [ctx.actor.did, ...(ctx.actor.legacyDid ? [ctx.actor.legacyDid] : [])];
     const isOwner = dids.includes(list.ownerDid);
     await ctx.db.patch(args.listId, isOwner ? { itemCategories: set, itemViewMode: "board" } : { itemCategories: set });
-    return { filed, columns: set.map((c) => c.id) };
+    return { filed, kept: open.length - filed, columns: set.map((c) => c.id) };
   },
 });

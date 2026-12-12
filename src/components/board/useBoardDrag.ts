@@ -6,8 +6,11 @@
  * is live a fixed-position clone follows the pointer, the column under it is
  * found from live rects, and the insertion index comes from card midpoints
  * measured at drag start (so the slot opening up never feeds back into the
- * hit test). Esc cancels. Keyboard and "Move to…" are the accessible paths;
- * this is the pointer path only.
+ * hit test). Esc, a pointercancel (the browser taking the gesture), a lost
+ * pointerup and the window losing focus all cancel: only a real pointerup can
+ * drop. On the phone pager, holding at the screen edge pages over one column at
+ * a time, since the pager's scroll snap would undo a continuous scroll.
+ * Keyboard and "Move to…" are the accessible paths; this is the pointer path only.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -34,6 +37,9 @@ const TOUCH_HOLD_MS = 300;
 const TOUCH_SLOP = 6;
 const EDGE = 48;
 const MAX_SPEED = 18;
+/** How long the pointer rests at the pager's edge before it pages over, and between pages. */
+const PAGE_DWELL_MS = 450;
+const PAGE_REPEAT_MS = 700;
 
 interface Pending {
   pointerId: number;
@@ -61,6 +67,10 @@ interface Live {
   /** Per column: each other card's vertical midpoint in list-content coordinates. */
   mids: Map<string, number[]>;
   raf?: number;
+  /** Phone pager: when the pointer entered the edge zone, and on which side. */
+  edgeSince?: number;
+  edgeDir?: number;
+  lastScrollLeft?: number;
 }
 
 function columnEls(board: HTMLElement) {
@@ -86,6 +96,20 @@ function measure(board: HTMLElement, draggedId: string): Map<string, number[]> {
 
 function contains(r: DOMRect, x: number, y: number) {
   return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+}
+
+/** Scrolls a snapping pager one page left or right of the page nearest its start edge. */
+function pageOver(pager: HTMLElement, dir: number) {
+  const pages = [...pager.querySelectorAll<HTMLElement>("[data-page]")];
+  if (pages.length === 0) return;
+  const origin = pager.getBoundingClientRect().left + (parseFloat(getComputedStyle(pager).paddingLeft) || 0);
+  const lefts = pages.map((p) => p.getBoundingClientRect().left - origin + pager.scrollLeft);
+  let current = 0;
+  lefts.forEach((l, i) => { if (Math.abs(l - pager.scrollLeft) < Math.abs(lefts[current] - pager.scrollLeft)) current = i; });
+  const next = Math.max(0, Math.min(pages.length - 1, current + dir));
+  if (next === current) return;
+  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  pager.scrollTo({ left: lefts[next], behavior: reduce ? "auto" : "smooth" });
 }
 
 export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onLongPress }: Options) {
@@ -139,8 +163,24 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
     if (scroller) {
       const r = scroller.getBoundingClientRect();
       const speed = drag.x < r.left + EDGE ? -(r.left + EDGE - drag.x) : drag.x > r.right - EDGE ? drag.x - (r.right - EDGE) : 0;
-      if (speed) {
+      if (scroller.dataset.boardPager !== undefined) {
+        // Snap would pull a small scroll straight back, so page over after a dwell.
+        const dir = Math.sign(speed);
+        const now = performance.now();
+        if (!dir) drag.edgeSince = undefined;
+        else if (drag.edgeSince === undefined || drag.edgeDir !== dir) {
+          drag.edgeSince = now;
+          drag.edgeDir = dir;
+        } else if (now - drag.edgeSince >= PAGE_DWELL_MS) {
+          pageOver(scroller, dir);
+          drag.edgeSince = now - PAGE_DWELL_MS + PAGE_REPEAT_MS;
+        }
+      } else if (speed) {
         scroller.scrollLeft += Math.sign(speed) * Math.min(MAX_SPEED, Math.abs(speed) / 2 + 2);
+      }
+      // A smooth page-over keeps moving after this frame: re-hit-test while it does.
+      if (scroller.scrollLeft !== drag.lastScrollLeft) {
+        drag.lastScrollLeft = scroller.scrollLeft;
         moved = true;
       }
     }
@@ -200,6 +240,10 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
     live.current.raf = requestAnimationFrame(autoScroll);
   }, [boardRef, hitTest, autoScroll]);
 
+  const releaseClick = useCallback(() => {
+    setTimeout(() => { suppressClick.current = false; }, 0);
+  }, []);
+
   const cancel = useCallback(() => {
     if (pending.current?.timer) clearTimeout(pending.current.timer);
     pending.current = null;
@@ -224,6 +268,12 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
       }
       const drag = live.current;
       if (drag && e.pointerId === drag.pointerId) {
+        // No button held means the pointerup went somewhere we never heard it.
+        if (e.buttons === 0) {
+          cancel();
+          releaseClick();
+          return;
+        }
         e.preventDefault();
         if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > TOUCH_SLOP) drag.moved = true;
         drag.x = e.clientX;
@@ -251,31 +301,54 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
       else if (target) callbacks.current.onDrop(itemId, target);
       else callbacks.current.onCancel(itemId);
       // The click that follows pointerup must not open the card.
-      setTimeout(() => { suppressClick.current = false; }, 0);
+      releaseClick();
+    };
+    // The browser took the gesture (a pan, a system swipe, a call): never a drop.
+    const onCancelPointer = (e: PointerEvent) => {
+      const p = pending.current;
+      if (p && e.pointerId === p.pointerId) {
+        clearTimeout(p.timer);
+        pending.current = null;
+      }
+      const drag = live.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      cancel();
+      releaseClick();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && live.current) {
         e.preventDefault();
         e.stopPropagation();
         cancel();
-        setTimeout(() => { suppressClick.current = false; }, 0);
+        releaseClick();
       }
+    };
+    const onLoseFocus = () => {
+      if (document.visibilityState === "visible" && document.hasFocus()) return;
+      if (cancel()) releaseClick();
+    };
+    const onBlur = () => {
+      if (cancel()) releaseClick();
     };
     // Once a touch drag is live the page must not scroll under it.
     const onTouchMove = (e: TouchEvent) => { if (live.current) e.preventDefault(); };
     window.addEventListener("pointermove", onMove, { passive: false });
     window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    window.addEventListener("pointercancel", onCancelPointer);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onLoseFocus);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+      window.removeEventListener("pointercancel", onCancelPointer);
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onLoseFocus);
     };
-  }, [enabled, begin, hitTest, teardown, cancel]);
+  }, [enabled, begin, hitTest, teardown, cancel, releaseClick]);
 
   useEffect(() => () => { teardown(); }, [teardown]);
 

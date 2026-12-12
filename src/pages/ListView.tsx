@@ -116,6 +116,7 @@ export function ListView() {
     updateItem,
     isLoading: itemsLoading,
     usingCache,
+    serverReady: itemsServerReady,
   } = useOptimisticItems(listId);
 
   // Genesis commits to the list as it is when minted, so wait for its items.
@@ -1301,6 +1302,7 @@ export function ListView() {
               setViewMode("list");
               setDoneCollapsed(false);
             }}
+            itemsReady={itemsServerReady}
             onBoardReady={() => {
               if (userIsOwner && itemViewMode !== "board") {
                 setLocalItemViewMode("board");

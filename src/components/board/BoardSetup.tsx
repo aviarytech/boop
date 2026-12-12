@@ -142,7 +142,7 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
             <p role="alert" className="mt-3 text-[14px] text-[var(--danger-ink)]">{error ?? problem}</p>
           )}
           <p className="mt-4 text-[14px] text-[var(--boop-muted)]">
-            Done is always there: checked items go to it. Open items start in the first column.
+            Done is always there: checked items go to it. Open items start in the first column; items already in an aisle keep it as a column.
           </p>
         </>
       ) : (

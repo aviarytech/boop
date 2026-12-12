@@ -111,23 +111,45 @@ export function doneItems<T extends BoardItem>(items: T[]): T[] {
     .sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0));
 }
 
+const orderKey = (i: BoardItem) => i.order ?? i.createdAt;
+
 /**
- * The order value for a card placed at `index` among `siblings` (the target
- * column's cards with the moving card already removed). Midpoint between the
- * neighbours, so one move writes one item.
+ * The order value for a card placed at an end of `siblings` (the target
+ * column's cards with the moving card already removed). Ends always have room,
+ * so this never needs a renumber: use it for "add to top/bottom".
  */
 export function orderAt(siblings: BoardItem[], index: number): number {
-  const key = (i: BoardItem) => i.order ?? i.createdAt;
+  return placeAt(siblings, index).order;
+}
+
+export interface Placement {
+  /** The order value for the moving card. */
+  order: number;
+  /** Siblings that must be rewritten first, because their neighbours left no gap. */
+  renumber: { id: string; order: number }[];
+}
+
+/**
+ * Where a card placed at `index` among `siblings` goes. Normally the midpoint
+ * between its neighbours, so one move writes one item. When the neighbours tie
+ * (concurrent or offline "add to top", legacy data) or the gap has run out of
+ * float precision, the column is renumbered 0..n with the card's slot left
+ * open, so the card always lands exactly where it was dropped.
+ */
+export function placeAt(siblings: BoardItem[], index: number): Placement {
   const clamped = Math.max(0, Math.min(index, siblings.length));
-  const before = clamped > 0 ? key(siblings[clamped - 1]) : undefined;
-  const after = clamped < siblings.length ? key(siblings[clamped]) : undefined;
-  if (before === undefined && after === undefined) return 0;
-  if (before === undefined) return after! - 1;
-  if (after === undefined) return before + 1;
+  const before = clamped > 0 ? orderKey(siblings[clamped - 1]) : undefined;
+  const after = clamped < siblings.length ? orderKey(siblings[clamped]) : undefined;
+  if (before === undefined && after === undefined) return { order: 0, renumber: [] };
+  if (before === undefined) return { order: after! - 1, renumber: [] };
+  if (after === undefined) return { order: before + 1, renumber: [] };
   const mid = (before + after) / 2;
-  // Equal neighbours (legacy ties) or exhausted precision: step just past the
-  // card above. Display ties fall back to createdAt, which can only be close.
-  return mid === before || mid === after ? before + Number.EPSILON * Math.max(1, Math.abs(before)) * 4 : mid;
+  if (before < mid && mid < after) return { order: mid, renumber: [] };
+  const renumber = siblings
+    .map((s, i) => ({ id: s._id, order: i < clamped ? i : i + 1, was: orderKey(s) }))
+    .filter((r) => r.was !== r.order)
+    .map(({ id, order }) => ({ id, order }));
+  return { order: clamped, renumber };
 }
 
 /** Sub-item progress from the children already in the list's item set. */

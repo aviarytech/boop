@@ -200,11 +200,12 @@ export function moveCategory(categories: Category[], id: string, direction: "up"
 }
 
 /**
- * The set a list gets when it is first shown as a board: exactly these columns,
- * in this order, then Other. Unlike materialiseCategories it does not keep the
- * grocery aisles, because a board's columns are the user's own stages.
+ * The set a list gets when it is first shown as a board: these columns, in this
+ * order, then any categories in `keep` (aisles the list's items are already
+ * filed in, and legacy per-list aisles, so nothing loses its place), then Other.
+ * A kept category whose id or name matches a new column is folded into it.
  */
-export function boardCategories(columns: { name: string; emoji: string }[]): Category[] {
+export function boardCategories(columns: { name: string; emoji: string }[], keep: Category[] = []): Category[] {
   if (columns.length === 0) throw new CategoryError("A board needs at least one column");
   if (columns.length > MAX_BOARD_COLUMNS) {
     throw new CategoryError(`A board can start with at most ${MAX_BOARD_COLUMNS} columns`);
@@ -217,6 +218,11 @@ export function boardCategories(columns: { name: string; emoji: string }[]): Cat
       throw new CategoryError(`A category named "${name}" already exists`);
     }
     set = [...set, { id: categoryIdFor(name, [...set, { id: OTHER_CATEGORY_ID, name: "Other", emoji: "", order: 0 }]), name, emoji: [...column.emoji.trim()].slice(0, 8).join(""), order: set.length }];
+  }
+  for (const category of keep) {
+    if (category.id === OTHER_CATEGORY_ID) continue;
+    if (set.some((c) => c.id === category.id || c.name.toLowerCase() === category.name.toLowerCase())) continue;
+    set = [...set, { ...category, order: set.length }];
   }
   return normaliseOrder(withOtherLast(set));
 }

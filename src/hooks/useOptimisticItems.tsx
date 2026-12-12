@@ -100,5 +100,7 @@ export function useOptimisticItems(listId: Id<'lists'>) {
   const queueBatch = useCallback((type: BatchMutationType, payload: { itemIds: Id<'items'>[]; [key: string]: unknown }) => enqueue(type, payload), [enqueue]);
   return { items, addItem, checkItem, uncheckItem, reorderItems, updateItem, removeItem, queueBatch,
     isLoading: server === undefined && cached.scope !== scope && !last.current,
-    usingCache: !isOnline && server === undefined && cached.scope === scope };
+    usingCache: !isOnline && server === undefined && cached.scope === scope,
+    /** The server has answered for this list at least once (not only a cache). */
+    serverReady: server !== undefined };
 }

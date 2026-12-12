@@ -220,6 +220,41 @@ test("setUpBoard files open top-level items into the first column and makes Boar
   assert.equal(ctx.rows.items.find((i) => i._id === "i3").groceryAisle, undefined, "sub-items follow their parent");
 });
 
+test("setUpBoard keeps items already filed in an aisle, and legacy aisles, as columns", async () => {
+  const ctx = makeCtx({
+    list: { customAisles: [
+      { id: "pet", name: "Pet Supplies", emoji: "🐕", order: 98 },
+      { id: "party", name: "Party", emoji: "🎉", order: 99 },
+    ] },
+    items: [
+      { _id: "milk", name: "Milk", groceryAisle: "dairy" },
+      { _id: "dog", name: "Dog food", groceryAisle: "pet" },
+      { _id: "bread", name: "Bread" },
+      { _id: "misc", name: "Misc", groceryAisle: "other" },
+      { _id: "gone", name: "Old aisle", groceryAisle: "deleted-long-ago" },
+    ],
+  });
+
+  const result = await call("setUpBoard", ctx, { columns: STARTER });
+
+  const list = ctx.rows.lists[0];
+  const ids = list.itemCategories.map((c) => c.id);
+  const first = ids[0];
+  assert.deepEqual(list.itemCategories.slice(0, 2).map((c) => c.name), ["Waiting on me", "In review"]);
+  assert.ok(ids.includes("dairy") && ids.includes("pet"), "aisles in use stay as columns");
+  assert.ok(ids.includes("party"), "legacy per-list aisles are not dropped");
+  assert.ok(!ids.includes("produce"), "unused default aisles are not added");
+  assert.equal(ids[ids.length - 1], "other");
+  const aisle = (id) => ctx.rows.items.find((i) => i._id === id).groceryAisle;
+  assert.equal(aisle("milk"), "dairy");
+  assert.equal(aisle("dog"), "pet");
+  assert.equal(aisle("bread"), first);
+  assert.equal(aisle("misc"), first);
+  assert.equal(aisle("gone"), first);
+  assert.equal(result.filed, 3);
+  assert.equal(result.kept, 2);
+});
+
 test("setUpBoard never overwrites columns a list already has", async () => {
   const own = [
     { id: "luggage", name: "Luggage", emoji: "🧳", order: 0 },

@@ -145,6 +145,73 @@ test.describe('Board view', () => {
     await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Fix the login bug\./)).not.toBeVisible();
   });
 
+  test('a cancelled drag puts the card back instead of dropping it', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+
+    const from = await centreOf(browser, await cardSelector(browser, 'Fix the login bug'));
+    const to = await centreOf(browser, '[data-board-done]');
+    // Remember the mouse's pointer id so the cancel below belongs to this drag.
+    await browser.evaluate(() => {
+      window.addEventListener('pointermove', e => { (window as unknown as { lastPointerId: number }).lastPointerId = e.pointerId; });
+      return null;
+    });
+    await browser.mouse.move(from.x, from.y);
+    await browser.mouse.down();
+    for (let i = 1; i <= 12; i++) {
+      await browser.mouse.move(from.x + ((to.x - from.x) * i) / 12, from.y + ((to.y - from.y) * i) / 12);
+    }
+    // The browser takes the gesture (a scroll, a system sheet): no drop.
+    // It fires over the Done rail, where a drop would mark the card done.
+    await browser.evaluate((at: { x: number; y: number }) => {
+      const pointerId = (window as unknown as { lastPointerId: number }).lastPointerId;
+      window.dispatchEvent(new PointerEvent('pointercancel', { pointerId, isPrimary: true, clientX: at.x, clientY: at.y }));
+      return null;
+    }, to);
+    await browser.mouse.up();
+    await browser.evaluate(() => new Promise<null>(r => setTimeout(() => r(null), 300)));
+
+    expect((await itemIn(scenario, 'Fix the login bug')).checked).toBeFalsy();
+    await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Fix the login bug\./)).toBeVisible();
+  });
+
+  test('marking the last card done leaves focus on its column', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, { ...BOARD, items: [{ name: 'Fix the login bug', groceryAisle: 'doing', order: 0 }] });
+    await expect(screen.getByRole('region', 'Doing')).toBeVisible();
+
+    await screen.getByRole('checkbox', 'Mark ‘Fix the login bug’ done').click();
+    await expect.poll(async () => (await itemIn(scenario, 'Fix the login bug')).checked).toBe(true);
+    await expect(screen.getByRole('button', 'Add card to Doing')).toBeFocused();
+  });
+
+  test('setting up a board keeps cards already filed in an aisle', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, { items: [{ name: 'Milk', groceryAisle: 'dairy' }, { name: 'Ship the release' }] });
+
+    await screen.getByRole('button', 'Board').click();
+    await screen.getByRole('button', 'Create board').click();
+    await expect(screen.getByRole('region', 'Waiting on me')).toBeVisible();
+
+    const state = await scenario.state();
+    expect(state.items.find(i => i.name === 'Milk')?.groceryAisle).toBe('dairy');
+    expect(state.lists[0].itemCategories?.some(c => c.id === 'dairy')).toBe(true);
+    expect(state.lists[0].itemCategories?.at(-1)?.id).toBe('other');
+    await expect(screen.getByRole('button', /^Milk\./)).toBeVisible();
+  });
+
+  test('on a phone, the Done page lines up with the other pages', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    await openList(scenario, screen, BOARD);
+    const pageLeft = (id: string) => browser.evaluate((pid: string) => {
+      const el = document.getElementById(`board-page-${pid}`);
+      return el ? Math.round(el.getBoundingClientRect().left) : -1;
+    }, id);
+
+    await expect.poll(() => pageLeft('planned')).toBe(16);
+    await browser.locator('#board-tab-done').click();
+    await expect.poll(() => pageLeft('done')).toBe(16);
+  });
+
   test('marks a card done with its checkbox and back again from Done', async ({ screen, scenario, browser }) => {
     await openBoard(scenario, screen, browser);
 
