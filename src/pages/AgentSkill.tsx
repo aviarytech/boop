@@ -9,7 +9,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { trackLandingCtaClicked } from '../lib/analytics';
 import { PublicHeader, publicNavButton } from '../components/PublicHeader';
-import { scrollToTopOnArrival } from '../lib/scrollToTop';
+import { useScrollToTopOnArrival } from '../lib/scrollToTop';
 import './ApiQuickstart.css';
 
 const API_BASE =
@@ -36,13 +36,10 @@ export function AgentSkill() {
 
   useEffect(() => {
     document.body.classList.add('scrollable-page');
-    // A link from the bottom of the other docs page would otherwise land here scrolled down.
-    const cancelScroll = scrollToTopOnArrival();
-    return () => {
-      cancelScroll();
-      document.body.classList.remove('scrollable-page');
-    };
+    return () => document.body.classList.remove('scrollable-page');
   }, []);
+  // A link from the bottom of the other docs page would otherwise land here scrolled down.
+  useScrollToTopOnArrival();
 
   return (
     <>

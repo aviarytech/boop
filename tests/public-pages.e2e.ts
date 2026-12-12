@@ -46,3 +46,34 @@ test('skill page loads from the quickstart with install, key and work steps', as
     await expect(screen.getByRole('heading', heading, { level: 2 })).toBeVisible();
   }
 });
+
+test('Back and Forward between the docs pages keep the reader\'s place', async ({ app, screen, browser }) => {
+  const scrollY = () => browser.evaluate(() => window.scrollY);
+  // evaluate takes no arguments, so the target is written into the function's source.
+  const scrollTo = (top: number) =>
+    browser.evaluate(`() => { window.scrollTo({ top: ${Number(top)}, behavior: 'instant' }); return null; }`);
+  await app.open('/docs/quickstart');
+  const link = screen.getByRole('link', 'Install the boop skill');
+  await expect(link).toBeVisible();
+  // The link sits at the bottom, so the tap needs no scroll of its own.
+  await scrollTo(1_000_000);
+  const quickstartY = await scrollY();
+  expect(quickstartY).toBeGreaterThan(500);
+  await link.tap();
+  await expect(screen.getByRole('heading', 'Give your agent a list to work.', { level: 1 })).toBeVisible();
+  await expect.poll(scrollY).toBe(0);
+  await scrollTo(400);
+  await expect.poll(scrollY).toBe(400);
+
+  await browser.evaluate(() => { history.back(); return null; });
+  await expect(browser).toHaveURL('/docs/quickstart');
+  await expect(screen.getByRole('heading', '1 · Get an API key', { level: 2 })).toBeAttached();
+  // Not reset to the top. The browser restores the place itself, so the exact
+  // pixel is its business (it can clamp or race the lazy page), not this test's.
+  await expect.poll(async () => (await scrollY()) > 500).toBe(true);
+
+  await browser.evaluate(() => { history.forward(); return null; });
+  await expect(browser).toHaveURL('/docs/skill');
+  await expect(screen.getByRole('heading', '1 · Install', { level: 2 })).toBeAttached();
+  await expect.poll(async () => (await scrollY()) > 0).toBe(true);
+});
