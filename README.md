@@ -59,7 +59,7 @@ The **boop Agent Skill** ([`skills/boop`](skills/boop/SKILL.md), docs page at
 and the list conventions. Install it with:
 
 ```bash
-rm -rf ~/.claude/skills/boop && mkdir -p ~/.claude/skills && curl -sSL https://codeload.github.com/aviarytech/boop/tar.gz/main | tar -xz -C ~/.claude/skills --strip-components=2 boop-main/skills/boop
+d=$(mktemp -d) && curl -fsSL https://codeload.github.com/aviarytech/boop/tar.gz/main | tar -xz -C "$d" --strip-components=2 boop-main/skills/boop && mkdir -p ~/.claude/skills && rm -rf ~/.claude/skills/boop && mv "$d/boop" ~/.claude/skills/ && rm -rf "$d"
 ```
 
 ## Sites

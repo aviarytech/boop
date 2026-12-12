@@ -19,7 +19,7 @@ const REPO = 'https://github.com/aviarytech/boop';
 
 /** Installs skills/boop from main into ~/.claude/skills/boop. */
 const SKILL_INSTALL_COMMAND =
-  'rm -rf ~/.claude/skills/boop && mkdir -p ~/.claude/skills && curl -sSL https://codeload.github.com/aviarytech/boop/tar.gz/main | tar -xz -C ~/.claude/skills --strip-components=2 boop-main/skills/boop';
+  'd=$(mktemp -d) && curl -fsSL https://codeload.github.com/aviarytech/boop/tar.gz/main | tar -xz -C "$d" --strip-components=2 boop-main/skills/boop && mkdir -p ~/.claude/skills && rm -rf ~/.claude/skills/boop && mv "$d/boop" ~/.claude/skills/ && rm -rf "$d"';
 
 function Code({ children }: { children: string }) {
   return (
@@ -66,7 +66,7 @@ export function AgentSkill() {
           <p className="qs-note">
             That puts <code>SKILL.md</code> and its references in <code>~/.claude/skills/boop</code>.
             For one project only, use <code>.claude/skills</code> in that project instead. Run it
-            again to update; it replaces the folder. The source is <a href={`${REPO}/tree/main/skills/boop`}>skills/boop</a> in
+            again to update: it downloads first, then replaces the folder. The source is <a href={`${REPO}/tree/main/skills/boop`}>skills/boop</a> in
             the boop repo.
           </p>
         </section>

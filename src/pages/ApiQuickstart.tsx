@@ -125,7 +125,7 @@ curl -sS ${API_BASE}/api/v1/lists -H "X-API-Key: $BOOP_API_KEY"
             </thead>
             <tbody>
               <tr><td><code>POST /api/items/add</code></td><td><code>{'{listId, name}'}</code></td><td>Add an item</td></tr>
-              <tr><td><code>POST /api/items/update</code></td><td><code>{'{itemId, name?, description?, priority?, url?}'}</code></td><td>Edit an item</td></tr>
+              <tr><td><code>POST /api/items/update</code></td><td><code>{'{itemId, name?, description?, priority?, url?, dueDate?, expectedName?}'}</code></td><td>Edit an item</td></tr>
               <tr><td><code>POST /api/items/check</code></td><td><code>{'{itemId}'}</code></td><td>Complete an item</td></tr>
               <tr><td><code>POST /api/items/uncheck</code></td><td><code>{'{itemId}'}</code></td><td>Reopen an item</td></tr>
               <tr><td><code>POST /api/items/remove</code></td><td><code>{'{itemId}'}</code></td><td>Delete an item</td></tr>
