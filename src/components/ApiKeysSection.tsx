@@ -4,8 +4,8 @@
  *
  * Talks to the JWT-only /api/v1/keys endpoints with the signed-in session's
  * token. The raw key exists only in this component's state, from the create
- * response until the person presses Done or leaves Settings. The server keeps
- * only its hash, so it can't be shown again.
+ * response until the person presses Done or leaves Settings (which asks first).
+ * The server keeps only its hash, so it can't be shown again.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../hooks/useAuth";
@@ -55,7 +55,12 @@ function formatCreated(createdAt: number): string {
   return new Date(createdAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
-export function ApiKeysSection() {
+interface ApiKeysSectionProps {
+  /** Told true while a newly created key is on screen, so the parent can ask before closing. */
+  onUnsavedKeyChange?: (unsaved: boolean) => void;
+}
+
+export function ApiKeysSection({ onUnsavedKeyChange }: ApiKeysSectionProps = {}) {
   const { token } = useAuth();
 
   const [keys, setKeys] = useState<ApiKeySummary[] | null>(null);
@@ -68,8 +73,20 @@ export function ApiKeysSection() {
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
 
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokingIds, setRevokingIds] = useState<ReadonlySet<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
+
+  // A second submit in the same tick would see stale `creating` state.
+  const createInFlight = useRef(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const labelRef = useRef<HTMLInputElement>(null);
+  const keyFieldRef = useRef<HTMLInputElement>(null);
+  const focusRevokeButton = (id: string) => {
+    requestAnimationFrame(() => {
+      const buttons = rootRef.current?.querySelectorAll<HTMLButtonElement>("button[data-revoke-id]") ?? [];
+      for (const b of buttons) if (b.dataset.revokeId === id) { b.focus(); return; }
+    });
+  };
 
   // Only the newest list request may update the screen, so a slow response
   // from before a create or revoke can't bring back a stale list.
@@ -90,6 +107,20 @@ export function ApiKeysSection() {
     void load();
   }, [load]);
 
+  const hasUnsavedKey = created !== null;
+  useEffect(() => {
+    onUnsavedKeyChange?.(hasUnsavedKey);
+    if (!hasUnsavedKey) return;
+    keyFieldRef.current?.focus();
+    // A reload or closed tab would lose the key too.
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      onUnsavedKeyChange?.(false);
+    };
+  }, [hasUnsavedKey, onUnsavedKeyChange]);
+
   if (!token) return null;
 
   const trimmed = label.trim();
@@ -100,7 +131,8 @@ export function ApiKeysSection() {
   };
 
   const handleCreate = async () => {
-    if (!canCreate) return;
+    if (!canCreate || createInFlight.current) return;
+    createInFlight.current = true;
     setCreating(true);
     setError(null);
     setCopied("idle");
@@ -113,8 +145,15 @@ export function ApiKeysSection() {
     } catch (e) {
       setError(messageFor(e, "Couldn't create the key. Try again."));
     } finally {
+      createInFlight.current = false;
       setCreating(false);
     }
+  };
+
+  const handleDone = () => {
+    setCreated(null);
+    setCopied("idle");
+    requestAnimationFrame(() => labelRef.current?.focus());
   };
 
   const handleCopy = async () => {
@@ -123,47 +162,54 @@ export function ApiKeysSection() {
   };
 
   const handleRevoke = async (id: string) => {
-    setRevokingId(id);
+    if (revokingIds.has(id)) return;
+    setRevokingIds(current => new Set(current).add(id));
     setError(null);
+    const closeConfirm = () => setConfirmingId(current => (current === id ? null : current));
     try {
       await revokeApiKey({ baseUrl: getConvexHttpUrl(), token }, id);
-      latestLoad.current++; // a list fetched before the revoke would still show this key
       setKeys(current => current?.filter(k => k.id !== id) ?? current);
-      if (created?.id === id) setCreated(null);
-      setConfirmingId(null);
+      setCreated(current => (current?.id === id ? null : current));
+      closeConfirm();
+      // Refetch rather than drop in-flight responses: a list started before
+      // the revoke may be the only one that includes a key created meanwhile.
+      void load();
     } catch (e) {
       setError(messageFor(e, "Couldn't revoke the key. Try again."));
       // A key someone already revoked elsewhere: refresh so the row goes away.
       if (e instanceof ApiKeysError && e.status === 404) {
-        setConfirmingId(null);
+        closeConfirm();
         void load();
       }
     } finally {
-      setRevokingId(null);
+      setRevokingIds(current => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
   return (
-    <div className="space-y-4">
+    <div ref={rootRef} className="space-y-4">
       <div className="flex items-center gap-2">
         <span className="flex items-center justify-center w-9 h-9 rounded-xl bg-[var(--boop-card)] text-[var(--boop-muted)] shadow-[0_0_0_1px_var(--boop-line)] shrink-0">
           <Icon name="key" className="w-[18px] h-[18px]" />
         </span>
-        <div>
-          <p className="font-semibold text-[var(--boop-ink)] text-sm">API keys</p>
-          <p className="text-xs text-[var(--boop-muted)]">
-            Let an agent or script use your lists through the API. Send the key in the <code>X-API-Key</code> header.
-          </p>
-        </div>
+        <p className="text-xs text-[var(--boop-muted)]">
+          Let an agent or script use your lists through the API. Send the key in the <code>X-API-Key</code> header.
+        </p>
       </div>
 
       {created ? (
         <div className="space-y-2 p-3 rounded-lg bg-[var(--boop-card)] border border-amber-500/60" role="region" aria-label="Your new API key">
-          <p className="text-sm font-semibold text-[var(--boop-ink)]">Key created: {created.label}</p>
+          <p className="text-sm font-semibold text-[var(--boop-ink)] break-words">Key created: {created.label}</p>
           <div className="flex gap-2">
             <input
+              ref={keyFieldRef}
               readOnly
               value={created.key}
+              data-sentry-block
               aria-label="New API key"
               spellCheck={false}
               autoComplete="off"
@@ -186,7 +232,7 @@ export function ApiKeysSection() {
           </p>
           <button
             type="button"
-            onClick={() => { setCreated(null); setCopied("idle"); }}
+            onClick={handleDone}
             className="w-full py-2 rounded-lg border border-[var(--boop-line)] text-sm font-medium text-[var(--boop-ink)]"
           >
             Done, I've saved it
@@ -199,6 +245,7 @@ export function ApiKeysSection() {
           onSubmit={e => { e.preventDefault(); void handleCreate(); }}
         >
           <input
+            ref={labelRef}
             value={label}
             onChange={e => setLabel(e.target.value)}
             maxLength={API_KEY_LABEL_MAX}
@@ -262,12 +309,15 @@ export function ApiKeysSection() {
                       <code className="font-mono">{key.prefix}…</code> · Created {formatCreated(key.createdAt)}
                     </p>
                   </div>
-                  {confirmingId !== key.id && (
+                  {revokingIds.has(key.id) && confirmingId !== key.id ? (
+                    <span className="shrink-0 text-xs text-[var(--boop-muted)]">Revoking…</span>
+                  ) : confirmingId !== key.id && (
                     <button
                       type="button"
+                      data-revoke-id={key.id}
                       onClick={() => { setConfirmingId(key.id); setError(null); }}
                       aria-label={`Revoke ${key.label}`}
-                      className="shrink-0 text-xs font-medium text-red-600 dark:text-red-400"
+                      className="shrink-0 -my-2 -mr-2 px-3 min-h-[44px] text-xs font-medium text-red-600 dark:text-red-400"
                     >
                       Revoke
                     </button>
@@ -281,8 +331,9 @@ export function ApiKeysSection() {
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => setConfirmingId(null)}
-                        disabled={revokingId === key.id}
+                        autoFocus
+                        onClick={() => { setConfirmingId(null); focusRevokeButton(key.id); }}
+                        disabled={revokingIds.has(key.id)}
                         className="flex-1 py-1.5 rounded-lg border border-[var(--boop-line)] text-xs font-medium text-[var(--boop-ink)] disabled:opacity-50"
                       >
                         Keep key
@@ -290,10 +341,10 @@ export function ApiKeysSection() {
                       <button
                         type="button"
                         onClick={() => void handleRevoke(key.id)}
-                        disabled={revokingId === key.id}
+                        disabled={revokingIds.has(key.id)}
                         className="flex-1 py-1.5 rounded-lg bg-red-500 hover:bg-red-600 text-white text-xs font-semibold disabled:opacity-50"
                       >
-                        {revokingId === key.id ? "Revoking…" : "Revoke key"}
+                        {revokingIds.has(key.id) ? "Revoking…" : "Revoke key"}
                       </button>
                     </div>
                   </div>

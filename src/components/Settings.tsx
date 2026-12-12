@@ -3,7 +3,7 @@
  * Uses Panel for slide-up drawer experience.
  */
 
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useSettings } from '../hooks/useSettings';
 import { useNotifications } from '../hooks/useNotifications';
@@ -67,6 +67,23 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'updating' | 'current'>('idle');
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  // A new API key is on screen and can't be shown again: ask before closing.
+  const unsavedKeyRef = useRef(false);
+  const [leavePromptOpen, setLeavePromptOpen] = useState(false);
+  const handleUnsavedKeyChange = useCallback((unsaved: boolean) => {
+    unsavedKeyRef.current = unsaved;
+    if (!unsaved) setLeavePromptOpen(false);
+  }, []);
+  // Returns true when Settings may close now. Otherwise opens the prompt, or
+  // closes it if it's already open (Escape on the prompt means "stay").
+  const mayClose = useCallback(() => {
+    if (!unsavedKeyRef.current) return true;
+    setLeavePromptOpen(open => !open);
+    return false;
+  }, []);
+  const requestClose = () => {
+    if (mayClose()) onClose();
+  };
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [logoutSubmitting, setLogoutSubmitting] = useState(false);
@@ -106,6 +123,7 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
   };
 
   const handleLogout = async () => {
+    if (!mayClose()) return;
     haptic('medium');
     setLogoutSubmitting(true);
     try {
@@ -166,7 +184,7 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
         Settings
       </h2>
       <button
-        onClick={onClose}
+        onClick={requestClose}
         className="p-2 text-[var(--boop-dim)] hover:text-[var(--boop-muted)] rounded-lg hover:bg-[color-mix(in_oklch,var(--boop-ink)_7%,var(--boop-panel))] transition-colors"
         aria-label="Close settings"
       >
@@ -180,7 +198,7 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
   const footer = (
     <div className="p-4 bg-[var(--boop-panel)]">
       <button
-        onClick={onClose}
+        onClick={requestClose}
         className="w-full py-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-semibold transition-colors"
       >
         Done
@@ -287,8 +305,41 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
         </div>
       </div>
     )}
+    {leavePromptOpen && (
+      <div className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/50" onClick={() => setLeavePromptOpen(false)}>
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="unsaved-key-title"
+          aria-describedby="unsaved-key-message"
+          className="w-full sm:max-w-md bg-[var(--boop-card)] rounded-t-2xl sm:rounded-2xl p-6 space-y-4"
+          onClick={e => e.stopPropagation()}
+        >
+          <h3 id="unsaved-key-title" className="text-lg font-bold text-[var(--boop-ink)]">You haven't saved this key</h3>
+          <p id="unsaved-key-message" className="text-sm text-[var(--boop-muted)]">
+            If you close Settings now, you won't be able to see this API key again. The key still works until you revoke it.
+          </p>
+          <div className="flex gap-3">
+            <button
+              autoFocus
+              onClick={() => setLeavePromptOpen(false)}
+              className="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold"
+            >
+              Go back to the key
+            </button>
+            <button
+              onClick={() => { setLeavePromptOpen(false); onClose(); }}
+              className="flex-1 py-2 rounded-xl border border-[var(--boop-line)] text-[var(--boop-ink)] font-medium"
+            >
+              Close anyway
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     <Panel
       isOpen={true}
+      beforeClose={mayClose}
       onClose={onClose}
       header={header}
       footer={footer}
@@ -523,7 +574,7 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
             </h3>
             <div className="p-4 bg-[var(--boop-panel)] rounded-xl">
               {/* Keyed by account so a shown key never outlives the session that made it. */}
-              <ApiKeysSection key={user.turnkeySubOrgId} />
+              <ApiKeysSection key={user.turnkeySubOrgId} onUnsavedKeyChange={handleUnsavedKeyChange} />
             </div>
           </section>
         )}
@@ -536,7 +587,8 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
           
           <Link
             to="/profile"
-            onClick={() => {
+            onClick={e => {
+              if (!mayClose()) { e.preventDefault(); return; }
               haptic('light');
               onClose();
             }}

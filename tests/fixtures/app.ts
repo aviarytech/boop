@@ -65,6 +65,8 @@ export interface Scenario {
   apiKeyCalls: ApiKeyCall[];
   /** Fake raw keys the fixture has handed out, newest last. */
   issuedApiKeys(): string[];
+  /** Holds each key-list (GET) response this long; the answer is still taken when the request arrives. */
+  apiKeyTiming: { listDelayMs: number };
 }
 
 export const test = webTest.extend<{ scenario: Scenario }>({
@@ -73,6 +75,7 @@ export const test = webTest.extend<{ scenario: Scenario }>({
     const httpCalls: Scenario['httpCalls'] = [];
     const apiKeyCalls: ApiKeyCall[] = [];
     const apiKeys: FixtureApiKey[] = [];
+    const apiKeyTiming = { listDelayMs: 0 };
     // Mirrors convex/apiKeysHttp.ts: JWT only, label required, unknown scopes dropped,
     // the raw key returned once by create, never by list.
     const answerApiKeys = (method: string, url: URL, headers: Readonly<Record<string, string>>, postData?: string): { status: number; json: JsonValue } => {
@@ -114,6 +117,7 @@ export const test = webTest.extend<{ scenario: Scenario }>({
       await runTest({
         httpCalls, state, apiKeyCalls,
         issuedApiKeys: () => apiKeys.map(k => k.key),
+        apiKeyTiming,
         async resumeTemplateResponses() {
           const response = await fetch(new URL('/__e2e/resume-template', base), {method:'POST',headers:{authorization:`Bearer ${token}`}});
           if (!response.ok) throw new Error('Could not resume fixture responses');
@@ -150,6 +154,9 @@ export const test = webTest.extend<{ scenario: Scenario }>({
                 'access-control-allow-headers': 'Content-Type, Authorization, X-API-Key' };
               if (route.request.method === 'OPTIONS') { await route.fulfill({ status: 204, headers: cors }); return; }
               const { status, json } = answerApiKeys(route.request.method, url, route.request.headers, route.request.postData);
+              if (route.request.method === 'GET' && apiKeyTiming.listDelayMs > 0) {
+                await new Promise(resolve => setTimeout(resolve, apiKeyTiming.listDelayMs));
+              }
               await route.fulfill({ status, json, headers: cors });
               return;
             }

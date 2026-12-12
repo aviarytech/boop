@@ -202,4 +202,59 @@ test.describe("Settings → API keys", () => {
     await expect(browser).toHaveURL("/d?settings=api-keys", { timeout: 10000 });
     await expect(keysSection(screen).getByRole("heading", "API keys")).toBeVisible();
   });
+
+  test("16. closing Settings with a new key on screen asks first", async ({ screen, browser, scenario }) => {
+    await openSettings(scenario, screen);
+    const section = keysSection(screen);
+    await section.getByLabel("Key label").fill("Unsaved");
+    await section.getByRole("button", "Create key").tap();
+    const [raw] = scenario.issuedApiKeys();
+    await expect(section.getByLabel("New API key")).toHaveValue(raw);
+    // Focus moves to the key so it can be copied straight away.
+    await expect(section.getByLabel("New API key")).toBeFocused();
+
+    const prompt = screen.getByRole("alertdialog", /saved this key/);
+    // Escape asks instead of closing; "Go back to the key" keeps everything.
+    await browser.keyboard.press("Escape");
+    await expect(prompt).toBeVisible();
+    await prompt.getByRole("button", "Go back to the key").tap();
+    await expect(prompt).toHaveCount(0);
+    await expect(section.getByLabel("New API key")).toHaveValue(raw);
+
+    // The footer Done asks too, and "Close anyway" closes.
+    await screen.getByRole("button", /^Done$/).tap();
+    await prompt.getByRole("button", "Close anyway").tap();
+    await expect(screen.getByRole("heading", "Settings")).not.toBeVisible({ timeout: 3000 });
+    await expect(screen.getByDisplayValue(raw)).toHaveCount(0);
+  });
+
+  test("17. once the key is saved, Settings closes without asking", async ({ screen, browser, scenario }) => {
+    await openSettings(scenario, screen);
+    const section = keysSection(screen);
+    await section.getByLabel("Key label").fill("Saved");
+    await section.getByRole("button", "Create key").tap();
+    await section.getByRole("button", /Done, I've saved it/).tap();
+    await expect(section.getByLabel("Key label")).toBeFocused();
+
+    await browser.keyboard.press("Escape");
+    await expect(screen.getByRole("heading", "Settings")).not.toBeVisible({ timeout: 3000 });
+    await expect(screen.getByRole("alertdialog")).toHaveCount(0);
+  });
+
+  test("18. a key created while the list is reloading stays listed after a revoke", async ({ screen, scenario }) => {
+    await openSettings(scenario, screen, { apiKeys: [{ label: "Old script" }] });
+    const section = keysSection(screen);
+    await expect(section.getByRole("listitem").filter({ hasText: "Old script" })).toBeVisible();
+
+    scenario.apiKeyTiming.listDelayMs = 1500;
+    await section.getByLabel("Key label").fill("race-new");
+    await section.getByRole("button", "Create key").tap();
+    await expect(section.getByRole("region", "Your new API key")).toBeVisible();
+    // Revoke while the list reload started by the create is still in flight.
+    await section.getByRole("button", "Revoke Old script").tap();
+    await section.getByRole("group", "Confirm revoking Old script").getByRole("button", "Revoke key").tap();
+
+    await expect(section.getByRole("listitem").filter({ hasText: "race-new" })).toBeVisible({ timeout: 6000 });
+    await expect(section.getByRole("listitem").filter({ hasText: "Old script" })).toHaveCount(0);
+  });
 });
