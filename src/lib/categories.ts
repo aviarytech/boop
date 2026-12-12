@@ -29,15 +29,29 @@ export interface CategorisableItem {
  * Both are checked against the set, so a category that has since been deleted
  * degrades to Other instead of vanishing the item into a group nothing renders.
  */
-export function resolveItemCategory(item: CategorisableItem, categories: Category[]): string {
+export function resolveItemCategory(
+  item: CategorisableItem,
+  categories: Category[],
+  { guess: allowGuess = true }: { guess?: boolean } = {}
+): string {
   const has = (id: string) => categories.some((c) => c.id === id);
 
   if (item.groceryAisle && has(item.groceryAisle)) return item.groceryAisle;
+  if (!allowGuess) return OTHER_CATEGORY_ID;
 
   const guess = classifyItem(item.name);
   if (has(guess)) return guess;
 
   return OTHER_CATEGORY_ID;
+}
+
+/**
+ * The Board's rule: a card sits where someone put it. Only an explicit
+ * assignment that still exists in the set counts; everything else is Other
+ * ("No column"). No keyword guessing.
+ */
+export function explicitItemCategory(item: CategorisableItem, categories: Category[]): string {
+  return resolveItemCategory(item, categories, { guess: false });
 }
 
 /**

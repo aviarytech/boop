@@ -430,7 +430,7 @@ export const { public: updateItemViewMode, internal: updateItemViewModeInternal 
   scope: "items:write",
   args: {
     listId: v.id("lists"),
-    itemViewMode: v.union(v.literal("alphabetical"), v.literal("categorized")),
+    itemViewMode: v.union(v.literal("alphabetical"), v.literal("categorized"), v.literal("board")),
   },
   handler: async (ctx, args) => {
     const list = await ctx.db.get(args.listId);

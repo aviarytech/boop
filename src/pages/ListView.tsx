@@ -20,7 +20,7 @@ import { useTouchDrag } from "../hooks/useTouchDrag";
 import { useNotifications } from "../hooks/useNotifications";
 import { useKeyboardShortcuts, KeyboardShortcutsHelp, type Shortcut } from "../hooks/useKeyboardShortcuts";
 import { classifyItem } from "../lib/groceryAisles";
-import { groupByCategory, resolveCategories, type Category } from "../lib/categories";
+import { groupByCategory, hasOwnCategories, resolveCategories, type Category } from "../lib/categories";
 import { CategoryHeaderMenu } from "../components/CategoryHeaderMenu";
 import { useCategories } from "../hooks/useCategories";
 import { shareList } from "../lib/share";
@@ -39,6 +39,8 @@ import { StreakCelebration } from "../components/StreakCelebration";
 import { NoItemsEmptyState } from "../components/ui/EmptyState";
 import { ListViewSkeleton } from "../components/ui/Skeleton";
 import { CalendarView } from "../components/CalendarView";
+import { BoardView } from "../components/board/BoardView";
+import { BoardSkeleton } from "../components/board/BoardSkeleton";
 import { BatchOperations } from "../components/BatchOperations";
 import { HeaderActionsMenu, TOOLBAR_BUTTON } from "../components/HeaderActionsMenu";
 import { Icon } from "../components/ui/Icon";
@@ -54,8 +56,8 @@ const SaveAsTemplateModal = lazy(() => import("../components/SaveAsTemplateModal
 const RenameListDialog = lazy(() => import("../components/RenameListDialog").then(m => ({ default: m.RenameListDialog })));
 const ChangeCategoryDialog = lazy(() => import("../components/ChangeCategoryDialog").then(m => ({ default: m.ChangeCategoryDialog })));
 
-type ViewMode = "list" | "calendar";
-type ItemViewMode = "alphabetical" | "categorized";
+type ViewMode = "list" | "calendar" | "board";
+type ItemViewMode = "alphabetical" | "categorized" | "board";
 
 export function ListView() {
   const { id } = useParams<{ id: string }>();
@@ -114,6 +116,7 @@ export function ListView() {
     updateItem,
     isLoading: itemsLoading,
     usingCache,
+    serverReady: itemsServerReady,
   } = useOptimisticItems(listId);
 
   // Genesis commits to the list as it is when minted, so wait for its items.
@@ -249,6 +252,17 @@ export function ListView() {
   const serverItemViewMode: ItemViewMode = list?.itemViewMode ?? (isGroceryList ? "categorized" : "alphabetical");
   const [localItemViewMode, setLocalItemViewMode] = useState<ItemViewMode | null>(null);
   const itemViewMode: ItemViewMode = localItemViewMode ?? serverItemViewMode;
+  // "board" is a whole-page mode; the list view under it sorts as it did before.
+  const listSortMode: "alphabetical" | "categorized" =
+    itemViewMode === "board" ? (isGroceryList ? "categorized" : "alphabetical") : itemViewMode;
+
+  // A list saved as a board opens as one (once; the toggle is free after that).
+  const openedAsBoardRef = useRef(false);
+  useEffect(() => {
+    if (openedAsBoardRef.current || list === undefined) return;
+    openedAsBoardRef.current = true;
+    if (list?.itemViewMode === "board") setViewMode("board");
+  }, [list]);
 
   // Sync local override back to null when server catches up
   useEffect(() => {
@@ -257,9 +271,11 @@ export function ListView() {
     }
   }, [localItemViewMode, serverItemViewMode]);
 
+  const listItemCategories = (list as unknown as { itemCategories?: Category[] } | null | undefined)?.itemCategories;
+
   // Grocery aisle grouping when in categorized mode - only top-level items
   const aisleGroups = useMemo(() => {
-    if (itemViewMode !== "categorized") return null;
+    if (listSortMode !== "categorized") return null;
     const unchecked = sortedItems.filter(item => !item.checked && !item.parentId);
     const checked = sortedItems.filter(item => item.checked && !item.parentId);
     const listRow = list as unknown as { itemCategories?: Category[]; customAisles?: Category[] } | undefined;
@@ -271,7 +287,7 @@ export function ListView() {
       checked,
       categories,
     };
-  }, [itemViewMode, sortedItems, list]);
+  }, [listSortMode, sortedItems, list]);
 
   // Look up live items by ID to avoid stale snapshots in modals
   // This ensures tags and other fields update in real-time
@@ -653,6 +669,13 @@ export function ListView() {
     (list !== null && access === undefined) ||
     (list !== null && itemsLoading)
   ) {
+    if (list?.itemViewMode === "board") {
+      return (
+        <div className="w-full">
+          <BoardSkeleton />
+        </div>
+      );
+    }
     return <ListViewSkeleton />;
   }
 
@@ -694,7 +717,8 @@ export function ListView() {
   return (
     <div
 
-      className="max-w-3xl mx-auto"
+      // The board uses the page's full width; <main> clips horizontal overflow, so it cannot bleed past it.
+      className={viewMode === "board" ? "w-full" : "max-w-3xl mx-auto"}
     >
       {(access?.role === "viewer" || access?.role === "editor") && <Link to="/shared" className="inline-block mb-4 underline">Your access · Shared with me</Link>}
       {/* Header: back link, title row with toolbar, one progress line. */}
@@ -751,7 +775,7 @@ export function ListView() {
                 }
               }}
               className={`h-8 w-9 inline-flex items-center justify-center rounded-full transition-all active:scale-95 ${
-                viewMode === "list" && itemViewMode === "alphabetical"
+                viewMode === "list" && listSortMode === "alphabetical"
                   ? "bg-[var(--boop-card)] text-[var(--boop-accent)] shadow-[0_0_0_1px_var(--boop-line)]"
                   : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]"
               }`}
@@ -772,7 +796,7 @@ export function ListView() {
                 }
               }}
               className={`h-8 w-9 inline-flex items-center justify-center rounded-full transition-all active:scale-95 ${
-                viewMode === "list" && itemViewMode === "categorized"
+                viewMode === "list" && listSortMode === "categorized"
                   ? "bg-[var(--boop-card)] text-[var(--boop-accent)] shadow-[0_0_0_1px_var(--boop-line)]"
                   : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]"
               }`}
@@ -799,6 +823,27 @@ export function ListView() {
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
               </svg>
+            </button>
+            <button
+              onClick={() => {
+                haptic('light');
+                setViewMode("board");
+                // Remember it for the list once the board has columns to show.
+                if (userIsOwner && itemViewMode !== "board" && hasOwnCategories(listItemCategories)) {
+                  setLocalItemViewMode("board");
+                  updateItemViewModeMutation({ listId, itemViewMode: "board" });
+                }
+              }}
+              className={`h-8 w-9 inline-flex items-center justify-center rounded-full transition-all active:scale-95 ${
+                viewMode === "board"
+                  ? "bg-[var(--boop-card)] text-[var(--boop-accent)] shadow-[0_0_0_1px_var(--boop-line)]"
+                  : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]"
+              }`}
+              aria-label="Board"
+              aria-pressed={viewMode === "board"}
+              title="Board"
+            >
+              <Icon name="columns" className="w-4 h-4" />
             </button>
           </div>
 
@@ -872,7 +917,7 @@ export function ListView() {
         </div>
 
         {/* One progress line: bar, count, publication state. */}
-        {(totalCount > 0 || isPublished) && (
+        {viewMode !== "board" && (totalCount > 0 || isPublished) && (
           <div className="mt-4 flex items-center gap-3 text-[13px] tabular-nums text-[var(--boop-muted)]">
             {totalCount > 0 && (
               <>
@@ -1235,6 +1280,37 @@ export function ListView() {
       {canUserEdit && viewMode === "list" && (
         <div className="sticky bottom-0 z-10 pt-2 pb-3 mt-4 bg-gradient-to-t from-[var(--boop-bg)] via-[var(--boop-bg)] to-transparent animate-slide-up">
           <AddItemInput ref={addItemInputRef} onAddItem={addItem} />
+        </div>
+      )}
+
+      {/* Items - Board */}
+      {viewMode === "board" && did && (
+        <div className="mt-4">
+          <BoardView
+            listId={listId}
+            itemCategories={listItemCategories}
+            items={items}
+            did={did}
+            legacyDid={legacyDid ?? undefined}
+            canEdit={canUserEdit}
+            addItem={addItem}
+            updateItem={updateItem}
+            checkItem={checkItemWithStreak}
+            uncheckItem={uncheckItem}
+            onOpenDetails={(itemId) => setEditingItemId(itemId)}
+            onShowAllDone={() => {
+              setViewMode("list");
+              setDoneCollapsed(false);
+            }}
+            itemsReady={itemsServerReady}
+            onBoardReady={() => {
+              if (userIsOwner && itemViewMode !== "board") {
+                setLocalItemViewMode("board");
+                updateItemViewModeMutation({ listId, itemViewMode: "board" });
+              }
+            }}
+            haptic={haptic}
+          />
         </div>
       )}
 

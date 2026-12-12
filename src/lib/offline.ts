@@ -142,7 +142,7 @@ async function enqueueMutation(accountId: string, input: {
     const source = snapshots.find(i => resolveOperationId(i._id, identities, aliases) === resolvedId || (i._id.startsWith('temp-') && cached?._localKey === i._id.slice(5)));
     const doc = source ?? cached ?? await db.get('lists', resolvedId);
     if (input.type === 'updateItem' && source) {
-      for (const key of ['name', 'description', 'dueDate', 'url', 'recurrence', 'priority', 'groceryAisle', 'assigneeDids']) {
+      for (const key of ['name', 'description', 'dueDate', 'url', 'recurrence', 'priority', 'groceryAisle', 'order', 'assigneeDids']) {
         if (canonical(payload[key]) === canonical((source as unknown as Record<string, unknown>)[key])) delete payload[key];
       }
     }
@@ -510,7 +510,7 @@ export async function retainItemDraft(accountId: string, operationId: string, li
   await tx.done; changed();
 }
 
-const updateFields = ['name', 'description', 'dueDate', 'url', 'recurrence', 'priority', 'groceryAisle', 'assigneeDids', 'assigneeDid'];
+const updateFields = ['name', 'description', 'dueDate', 'url', 'recurrence', 'priority', 'groceryAisle', 'order', 'assigneeDids', 'assigneeDid'];
 async function recoveryBaselines(accountId: string) {
   const db = await getOfflineDB(accountId);
   const ids = [...new Set((await db.getAll('mutations'))

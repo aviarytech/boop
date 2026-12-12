@@ -17,7 +17,10 @@ import {
   type Category,
   OTHER_CATEGORY_ID,
   addCategory,
+  planBoard,
+  CategoryError,
   deleteCategory,
+  hasOwnCategories,
   materialiseCategories,
   moveCategory,
   renameCategory,
@@ -124,5 +127,62 @@ export const { public: deleteListCategory, internal: deleteListCategoryInternal 
 
     await persist(ctx, args.listId, next);
     return { reassigned };
+  },
+});
+
+/**
+ * First-time Board setup: gives a list that still uses the grocery defaults its
+ * own columns and makes Board the list's default view when the caller owns it.
+ *
+ * Nothing loses its place. An open item already filed in an aisle keeps it, and
+ * that aisle is kept as a column after the new ones; legacy per-list aisles are
+ * kept the same way. Only open top-level items with no category of their own
+ * are filed into the first column (their order is kept).
+ *
+ * Refuses on a list that already owns categories, so a stale setup card can
+ * never overwrite columns someone has since edited.
+ */
+export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutation({
+  resources: args => ({ lists: [args.listId] }),
+  scope: "items:write",
+  args: {
+    ...editorArgs,
+    columns: v.array(v.object({ name: v.string(), emoji: v.string() })),
+  },
+  handler: async (ctx, args) => {
+    const list = await ctx.db.get(args.listId);
+    if (!list) throw new Error("List not found");
+    if (!(await canUserEditList(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid))) {
+      throw new Error("You do not have permission to edit this list");
+    }
+    if (hasOwnCategories(list.itemCategories)) {
+      throw new CategoryError("This list already has its own columns");
+    }
+
+    const items = await ctx.db
+      .query("items")
+      .withIndex("by_list", (q) => q.eq("listId", args.listId))
+      .collect();
+    const open = items.filter((item) => !item.checked && !item.parentId);
+
+    // What the list shows today: the defaults plus any legacy aisles.
+    const previous = materialiseCategories(undefined, list.customAisles);
+    const legacy = new Set((list.customAisles ?? []).map((c) => c.id));
+    const inUse = new Set(open.map((item) => item.groceryAisle).filter((id): id is string => !!id));
+    const { categories: set, columnFor } = planBoard(args.columns, previous, inUse, legacy);
+
+    const now = Date.now();
+    let filed = 0;
+    for (const item of open) {
+      const column = columnFor(item.groceryAisle);
+      if (column === item.groceryAisle) continue;
+      await ctx.db.patch(item._id, { groceryAisle: column, updatedAt: now });
+      filed += 1;
+    }
+
+    const dids = [ctx.actor.did, ...(ctx.actor.legacyDid ? [ctx.actor.legacyDid] : [])];
+    const isOwner = dids.includes(list.ownerDid);
+    await ctx.db.patch(args.listId, isOwner ? { itemCategories: set, itemViewMode: "board" } : { itemCategories: set });
+    return { filed, kept: open.length - filed, columns: set.map((c) => c.id) };
   },
 });

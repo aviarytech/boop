@@ -56,6 +56,13 @@ const PATHS = {
   arrowUp: <path d="m5 12 7-7 7 7M12 19V5" />,
   arrowDown: <path d="M12 5v14M19 12l-7 7-7-7" />,
   minus: <path d="M5 12h14" />,
+  columns: <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M9 3v18M15 3v18" /></>,
+  pullRequest: <><circle cx="6" cy="6" r="3" /><circle cx="18" cy="18" r="3" /><path d="M6 9v12M13 6h3a2 2 0 0 1 2 2v7" /></>,
+  moreHorizontal: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
+  density: <path d="M3 5h18M3 10h18M3 15h18M3 20h18" />,
+  sortAZ: <path d="m3 16 4 4 4-4M7 20V4M15 4h5l-5 7h5M15 20l2.5-6 2.5 6M15.8 18h3.4" />,
+  chevronUp: <path d="m18 15-6-6-6 6" />,
+  arrowLeft: <path d="M19 12H5M12 19l-7-7 7-7" />,
 } as const;
 
 export type IconName = keyof typeof PATHS;

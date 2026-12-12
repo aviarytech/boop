@@ -238,7 +238,7 @@ export default defineSchema({
       order: v.number(),
     }))),
     // Item view mode preference: "alphabetical" (flat A-Z) or "categorized" (grouped by category)
-    itemViewMode: v.optional(v.union(v.literal("alphabetical"), v.literal("categorized"))),
+    itemViewMode: v.optional(v.union(v.literal("alphabetical"), v.literal("categorized"), v.literal("board"))),
     // Absent = list. Set once at creation; a note is never converted to or from a list.
     kind: v.optional(v.literal("note")),
     noteSummary: v.optional(v.object({

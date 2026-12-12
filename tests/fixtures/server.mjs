@@ -9,6 +9,9 @@ import {
   actionRecordSigningInput, buildActionRecord, canonicalize, ed25519Multikey, encodeSignature,
 } from '../../shared/actionRecord.ts';
 import { deriveExplorerRows } from '../../src/lib/explorer.ts';
+import {
+  addCategory, deleteCategory, hasOwnCategories, materialiseCategories, moveCategory, planBoard, renameCategory, setCategoryEmoji,
+} from '../../convex/lib/itemCategories.ts';
 
 const TS_ZERO = 'AAAAAAAAAAA=';
 
@@ -80,14 +83,18 @@ async function seed(options) {
     _id: `lists:mocklist${i}`, _creationTime: i + 1, name: `Test List ${i + 1}`,
     // Seeded lists are already Originals, so no page asks to re-mint them.
     ownerDid: user.did, assetDid: `did:vh:fixture-${i}`, createdAt: i + 1,
+    ...(i === 0 && options.itemCategories ? { itemCategories: options.itemCategories } : {}),
+    ...(i === 0 && options.itemViewMode ? { itemViewMode: options.itemViewMode } : {}),
   }));
   const items = (options.items ?? []).map((item, i) => ({
     _id: `items:mockitem${i}`, _creationTime: i + 1, listId: 'lists:mocklist0',
     name: item.name, checked: item.checked ?? false, createdByDid: user.did,
-    createdAt: i + 1, updatedAt: i + 1, order: i,
+    createdAt: i + 1, updatedAt: i + 1, order: item.order ?? i,
+    ...(item.groceryAisle ? { groceryAisle: item.groceryAisle } : {}),
+    ...(item.checked ? { checkedByDid: user.did, checkedAt: i + 1 } : {}),
   }));
   const account = { key, token, options, lists, items, published: options.published ?? false,
-    sequence: 0, receipts: [], calls: [], errors: [], nextId: 0, offline: false, dropReplayResponses: 0,
+    sequence: 0, receipts: [], calls: [], errors: [], refusals: [], nextId: 0, offline: false, dropReplayResponses: 0,
     actionRecords: [] };
   for (const list of lists) await recordAction(account, { action: 'list.created', subject: { createdAt: list.createdAt },
     after: { name: list.name, kind: 'list' } }, listAttested(list));
@@ -280,7 +287,9 @@ async function apply(account, endpoint, args) {
       result = `items:created${++account.nextId}`;
       account.items.push({ _id: result, _creationTime: Date.now(), listId: args.listId,
         name: args.name, checked: false, createdByDid: user.did,
-        createdAt: args.createdAt, updatedAt: args.createdAt, order: account.items.length });
+        createdAt: args.createdAt, updatedAt: args.createdAt,
+        order: Number.isFinite(args.order) ? args.order : account.items.length,
+        ...(args.groceryAisle ? { groceryAisle: args.groceryAisle } : {}) });
       await recordAction(account, { action: 'item.created', subject: { listId: args.listId },
         after: { name: args.name } }, itemAttested(account, account.items.at(-1)));
       break;
@@ -299,6 +308,63 @@ async function apply(account, endpoint, args) {
       item.checkedAt = item.checked ? (Number.isFinite(args.checkedAt) ? args.checkedAt : Date.now()) : undefined;
       item.updatedAt = Date.now();
       break;
+    case 'items:updateItem': {
+      if (!item) throw new Error('Item not found');
+      // Mirrors convex/items.ts updateItem for the fields the app sends; undefined leaves a field alone.
+      const { itemId: _itemId, userDid: _userDid, legacyDid: _legacyDid, authToken: _authToken, ...changes } = args;
+      const allowed = ['name', 'description', 'priority', 'dueDate', 'url', 'groceryAisle', 'order'];
+      for (const [field, value] of Object.entries(changes)) {
+        if (!allowed.includes(field)) throw new Error(`Fixture updateItem does not model ${field}`);
+        if (value !== undefined) item[field] = value;
+      }
+      item.updatedAt = Date.now();
+      break;
+    }
+    case 'lists:updateItemViewMode':
+      if (!list) throw new Error('List not found');
+      list.itemViewMode = args.itemViewMode;
+      break;
+    // Mirrors convex/itemCategories.ts: materialise the list's set, apply one pure edit, persist.
+    case 'itemCategories:addListCategory':
+    case 'itemCategories:renameListCategory':
+    case 'itemCategories:setListCategoryEmoji':
+    case 'itemCategories:moveListCategory':
+    case 'itemCategories:deleteListCategory': {
+      if (!list) throw new Error('List not found');
+      const set = materialiseCategories(list.itemCategories, list.customAisles);
+      const op = endpoint.split(':')[1];
+      list.itemCategories = op === 'addListCategory' ? addCategory(set, args.name, args.emoji)
+        : op === 'renameListCategory' ? renameCategory(set, args.categoryId, args.name)
+        : op === 'setListCategoryEmoji' ? setCategoryEmoji(set, args.categoryId, args.emoji)
+        : op === 'moveListCategory' ? moveCategory(set, args.categoryId, args.direction)
+        : deleteCategory(set, args.categoryId);
+      if (op === 'deleteListCategory') {
+        for (const i of account.items) if (i.listId === list._id && i.groceryAisle === args.categoryId) i.groceryAisle = 'other';
+      }
+      break;
+    }
+    case 'itemCategories:setUpBoard': {
+      // Mirrors convex/itemCategories.ts setUpBoard. The fixture account only holds
+      // lists it can edit, so any other list is the actorMutation's FORBIDDEN.
+      if (!list) throw Object.assign(new Error('Resource unavailable'), { errorData: { kind: 'auth', code: 'FORBIDDEN', message: 'Resource unavailable' } });
+      if (hasOwnCategories(list.itemCategories)) throw new Error('This list already has its own columns');
+      const open = account.items.filter(i => i.listId === list._id && !i.checked && !i.parentId);
+      const previous = materialiseCategories(undefined, list.customAisles);
+      const legacy = new Set((list.customAisles ?? []).map(c => c.id));
+      const inUse = new Set(open.map(i => i.groceryAisle).filter(Boolean));
+      const { categories: set, columnFor } = planBoard(args.columns, previous, inUse, legacy);
+      let filed = 0;
+      for (const i of open) {
+        const column = columnFor(i.groceryAisle);
+        if (column === i.groceryAisle) continue;
+        i.groceryAisle = column;
+        filed += 1;
+      }
+      list.itemCategories = set;
+      list.itemViewMode = 'board';
+      result = { filed, kept: open.length - filed, columns: set.map(c => c.id) };
+      break;
+    }
     case 'items:removeItem':
       account.items = account.items.filter(i => i._id !== args.itemId);
       account.actionRecords = account.actionRecords.filter(r => r.itemId !== args.itemId);
@@ -365,7 +431,7 @@ const backend = Bun.serve({
     const account = accounts.get(token);
     if (url.pathname === '/__e2e/state' && account) {
       return Response.json({ lists: account.lists, items: account.items, calls: account.calls,
-        errors: account.errors, published: account.published, receipts: account.receipts.map(r => r.ack) });
+        errors: account.errors, refusals: account.refusals, published: account.published, receipts: account.receipts.map(r => r.ack) });
     }
     if (url.pathname === '/__e2e/network' && account && request.method === 'POST') {
       // A backend outage for this account only: live sockets drop, and new ones
@@ -388,6 +454,10 @@ const backend = Bun.serve({
     if (url.pathname === '/__e2e/resume-template' && account && request.method === 'POST') {
       account.options.loseTemplateResponseOnce = false;
       return new Response(null, {status:204});
+    }
+    if (url.pathname === '/__e2e/refusals' && request.method === 'POST' && account) {
+      // Hands the refusals seen so far to the test and forgets them.
+      return Response.json(account.refusals.splice(0));
     }
     if (url.pathname === '/__e2e/account' && request.method === 'DELETE' && account) {
       accounts.delete(token);
@@ -441,9 +511,14 @@ const backend = Bun.serve({
             ws.send(JSON.stringify({ type: 'MutationResponse', requestId: msg.requestId, success: true, result, ts: TS_ZERO, logLines: [] }));
             for (const socket of sockets) if (socket.data.account === account) transition(socket);
           } catch (error) {
-            if (!error.message.startsWith('PLAN_LIMIT') && !error.errorData) account?.errors.push(error.message);
+            // A ConvexError (like CategoryError) carries its data to the client, as in production.
+            const errorData = error.errorData ?? (error.data && typeof error.data === 'object' ? error.data : undefined);
+            // Refusals a person can read (CategoryError) are kept apart so a test must claim them;
+            // any it doesn't claim still fail the run, like other unexpected errors.
+            if (errorData?.code === 'CATEGORY') account?.refusals.push(errorData.message);
+            else if (!error.message.startsWith('PLAN_LIMIT') && !errorData) account?.errors.push(error.message);
             ws.send(JSON.stringify({ type: 'MutationResponse', requestId: msg.requestId, success: false, result: error.message,
-              ...(error.errorData ? { errorData: error.errorData } : {}), logLines: [] }));
+              ...(errorData ? { errorData } : {}), logLines: [] }));
           }
           return;
         }
