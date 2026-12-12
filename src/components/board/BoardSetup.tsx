@@ -36,6 +36,12 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
   const [error, setError] = useState<string | null>(null);
   const createRef = useRef<HTMLButtonElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
+  const addRef = useRef<HTMLButtonElement>(null);
+  const removeRefs = useRef(new Map<number, HTMLButtonElement>());
+  // Where focus goes once a removed column has left the page: a column's key, or "add".
+  const focusAfterRemove = useRef<number | "add" | null>(null);
+  // Bumped on every edit, so a create that answers after the columns changed can tell.
+  const editVersion = useRef(0);
 
   // A refused create leaves focus on the (re-enabled) Create board button and the
   // reason in view, rather than dropping focus to the page on a phone.
@@ -48,9 +54,23 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
   const alertId = useId();
   // Any edit to the columns makes an earlier refusal stale, so it gives way to the form's own reason.
   const edit = (change: (cols: StarterColumn[]) => StarterColumn[]) => {
+    editVersion.current += 1;
     setError(null);
     setColumns(change);
   };
+  // Removing a column takes its button with it, so focus moves to the next column's
+  // Remove button, else the previous one's, else Add column, never to the page.
+  const remove = (key: number) => {
+    const i = columns.findIndex((c) => c.key === key);
+    focusAfterRemove.current = columns[i + 1]?.key ?? columns[i - 1]?.key ?? "add";
+    edit((cols) => cols.filter((c) => c.key !== key));
+  };
+  useEffect(() => {
+    const target = focusAfterRemove.current;
+    if (target === null) return;
+    focusAfterRemove.current = null;
+    (target === "add" ? addRef.current : removeRefs.current.get(target))?.focus();
+  }, [columns]);
   const update = (key: number, patch: Partial<StarterColumn>) =>
     edit((cols) => cols.map((c) => (c.key === key ? { ...c, ...patch } : c)));
 
@@ -70,10 +90,15 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
     if (problem || busy) return;
     setBusy(true);
     setError(null);
+    const version = editVersion.current;
     try {
       await onCreate(cleaned);
     } catch (e) {
-      setError(errorText(e, "Couldn't create the board. Try again."));
+      // A refusal describes the columns that were sent. If they were edited while it was
+      // on its way, its reason may no longer be true, so say only that nothing was created.
+      setError(version === editVersion.current
+        ? errorText(e, "Couldn't create the board. Try again.")
+        : "The board wasn't created. Check the columns and try again.");
       setBusy(false);
     }
   };
@@ -114,8 +139,12 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
                   className="bg-transparent text-[15px] font-semibold text-[var(--boop-ink)] outline-none placeholder:font-normal placeholder:text-[var(--boop-dim)]"
                 />
                 <button
+                  ref={(el) => {
+                    if (el) removeRefs.current.set(col.key, el);
+                    else removeRefs.current.delete(col.key);
+                  }}
                   type="button"
-                  onClick={() => edit((cols) => cols.filter((c) => c.key !== col.key))}
+                  onClick={() => remove(col.key)}
                   aria-label={`Remove ${col.name || `column ${i + 1}`}`}
                   className="board-focus inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--boop-muted)] hover:bg-[var(--boop-card)] hover:text-[var(--boop-ink)]"
                 >
@@ -126,6 +155,7 @@ export function BoardSetup({ canEdit, onCreate, onUseGrocery }: BoardSetupProps)
             {columns.length < MAX_BOARD_COLUMNS && (
               <li>
                 <button
+                  ref={addRef}
                   type="button"
                   onClick={() => edit((cols) => [...cols, { key: Math.max(-1, ...cols.map((c) => c.key)) + 1, name: "", emoji: "" }])}
                   className="board-focus inline-flex h-11 items-center gap-1.5 rounded-xl px-3 text-[15px] font-semibold text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"
