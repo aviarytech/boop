@@ -9,10 +9,12 @@ const config: CapacitorConfig = {
     // Use https scheme on both platforms for proper cookie/CORS handling
     androidScheme: 'https',
     iosScheme: 'https',
-    // Allow WebSocket and HTTP connections to backend
+    // Production Convex deployment (VITE_CONVEX_URL on boop.ad): .convex.cloud serves
+    // functions, .convex.site serves HTTP actions. allowNavigation only governs WebView
+    // navigation; fetch and WebSocket traffic do not depend on it.
     allowNavigation: [
-      'convex-backend-production-8e02.up.railway.app',
-      'convex.x51.ca',
+      'effervescent-jay-955.convex.cloud',
+      'effervescent-jay-955.convex.site',
     ],
   },
   plugins: {
