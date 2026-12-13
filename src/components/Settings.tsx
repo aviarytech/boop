@@ -3,13 +3,15 @@
  * Uses Panel for slide-up drawer experience.
  */
 
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useSettings } from '../hooks/useSettings';
 import { useNotifications } from '../hooks/useNotifications';
 import { useAuth } from '../hooks/useAuth';
 import { ReferralInviteCurrentUser } from './ReferralInvite';
 import { AgentEnrollmentCode } from './AgentEnrollmentCode';
+import { ApiKeysSection } from './ApiKeysSection';
+import type { SettingsSection } from '../lib/settingsSections';
 import { AGENT_ENROLLMENT_CODES_ENABLED } from '../lib/featureFlags';
 import { supportsHaptics } from '../lib/haptics';
 import { supportsPushNotifications } from '../lib/notifications';
@@ -20,9 +22,12 @@ import { Icon, type IconName } from './ui/Icon';
 import { useMutation, useQuery } from "../lib/authenticatedConvex";
 import { api } from '../../convex/_generated/api';
 import { useToast } from '../hooks/useToast';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 
 interface SettingsProps {
   onClose: () => void;
+  /** Scroll to this section when the panel opens. */
+  initialSection?: SettingsSection | null;
 }
 
 /** A row's icon: one muted tile so every setting reads the same. */
@@ -40,7 +45,46 @@ function RowIcon({ name, tone = 'muted' }: { name: IconName; tone?: 'muted' | 'd
   );
 }
 
-export function Settings({ onClose }: SettingsProps) {
+/** Asks before Settings closes while a new API key is still on screen. */
+function UnsavedKeyPrompt({ onStay, onLeave }: { onStay: () => void; onLeave: () => void }) {
+  // Keeps Tab inside the prompt. Escape is left to the Panel, which treats it as "stay".
+  const dialogRef = useFocusTrap<HTMLDivElement>({ onEscape: () => {} });
+  return (
+    <div className="fixed inset-0 z-[150] flex items-end sm:items-center justify-center bg-black/50" onClick={onStay}>
+      <div
+        ref={dialogRef}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="unsaved-key-title"
+        aria-describedby="unsaved-key-message"
+        className="w-full sm:max-w-md bg-[var(--boop-card)] rounded-t-2xl sm:rounded-2xl p-6 space-y-4"
+        onClick={e => e.stopPropagation()}
+      >
+        <h3 id="unsaved-key-title" className="text-lg font-bold text-[var(--boop-ink)]">You haven't saved this key</h3>
+        <p id="unsaved-key-message" className="text-sm text-[var(--boop-muted)]">
+          If you close Settings now, you won't be able to see this API key again. The key still works until you revoke it.
+        </p>
+        <div className="flex gap-3">
+          <button
+            autoFocus
+            onClick={onStay}
+            className="flex-1 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold"
+          >
+            Go back to the key
+          </button>
+          <button
+            onClick={onLeave}
+            className="flex-1 py-2 rounded-xl border border-[var(--boop-line)] text-[var(--boop-ink)] font-medium"
+          >
+            Close anyway
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Settings({ onClose, initialSection = null }: SettingsProps) {
   const { darkMode, toggleDarkMode, hapticsEnabled, setHapticsEnabled, biometricLockEnabled, setBiometricLockEnabled, haptic } = useSettings();
   const { user, logout } = useAuth();
   const { addToast } = useToast();
@@ -63,6 +107,45 @@ export function Settings({ onClose }: SettingsProps) {
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'updating' | 'current'>('idle');
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  // A new API key is on screen and can't be shown again: ask before closing.
+  const unsavedKeyRef = useRef(false);
+  const [leavePromptOpen, setLeavePromptOpen] = useState(false);
+  const handleUnsavedKeyChange = useCallback((unsaved: boolean) => {
+    unsavedKeyRef.current = unsaved;
+    if (!unsaved) setLeavePromptOpen(false);
+  }, []);
+  // What "Close anyway" should do: close, or finish the action that asked
+  // (sign out, go to Profile).
+  const afterLeaveRef = useRef<(() => void) | null>(null);
+  // Returns true when Settings may close now. Otherwise opens the prompt, or
+  // closes it if it's already open (Escape on the prompt means "stay").
+  const mayClose = useCallback((after?: () => void) => {
+    if (!unsavedKeyRef.current) return true;
+    setLeavePromptOpen(open => {
+      afterLeaveRef.current = open ? null : after ?? null;
+      return !open;
+    });
+    return false;
+  }, []);
+  const panelMayClose = useCallback(() => mayClose(), [mayClose]);
+  const requestClose = () => {
+    if (mayClose()) onClose();
+  };
+  const stayWithKey = () => {
+    afterLeaveRef.current = null;
+    setLeavePromptOpen(false);
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLInputElement>('#settings-api-keys input[aria-label="New API key"]')?.focus();
+    });
+  };
+  const leaveAnyway = () => {
+    const after = afterLeaveRef.current;
+    afterLeaveRef.current = null;
+    setLeavePromptOpen(false);
+    if (after) after();
+    else onClose();
+  };
+  const navigate = useNavigate();
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
   const [logoutSubmitting, setLogoutSubmitting] = useState(false);
@@ -77,6 +160,15 @@ export function Settings({ onClose }: SettingsProps) {
   useEffect(() => {
     biometrics.isAvailable().then(setBiometricsAvailable);
   }, []);
+
+  useEffect(() => {
+    if (!initialSection) return;
+    // After the panel has rendered its content.
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(`settings-${initialSection}`)?.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [initialSection]);
 
   const handleFeedbackSubmit = async () => {
     if (!feedbackBody.trim() || !convexUser?._id) return;
@@ -93,6 +185,11 @@ export function Settings({ onClose }: SettingsProps) {
   };
 
   const handleLogout = async () => {
+    if (!mayClose(() => void signOut())) return;
+    await signOut();
+  };
+
+  const signOut = async () => {
     haptic('medium');
     setLogoutSubmitting(true);
     try {
@@ -153,7 +250,7 @@ export function Settings({ onClose }: SettingsProps) {
         Settings
       </h2>
       <button
-        onClick={onClose}
+        onClick={requestClose}
         className="p-2 text-[var(--boop-dim)] hover:text-[var(--boop-muted)] rounded-lg hover:bg-[color-mix(in_oklch,var(--boop-ink)_7%,var(--boop-panel))] transition-colors"
         aria-label="Close settings"
       >
@@ -167,7 +264,7 @@ export function Settings({ onClose }: SettingsProps) {
   const footer = (
     <div className="p-4 bg-[var(--boop-panel)]">
       <button
-        onClick={onClose}
+        onClick={requestClose}
         className="w-full py-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-semibold transition-colors"
       >
         Done
@@ -274,8 +371,10 @@ export function Settings({ onClose }: SettingsProps) {
         </div>
       </div>
     )}
+    {leavePromptOpen && <UnsavedKeyPrompt onStay={stayWithKey} onLeave={leaveAnyway} />}
     <Panel
       isOpen={true}
+      beforeClose={panelMayClose}
       onClose={onClose}
       header={header}
       footer={footer}
@@ -502,6 +601,19 @@ export function Settings({ onClose }: SettingsProps) {
           </section>
         )}
 
+        {/* API keys: for agents and scripts using the v1 API */}
+        {user && (
+          <section id="settings-api-keys" aria-labelledby="settings-api-keys-title" className="scroll-mt-4">
+            <h3 id="settings-api-keys-title" className="text-[13px] font-semibold text-[var(--boop-muted)] mb-2">
+              API keys
+            </h3>
+            <div className="p-4 bg-[var(--boop-panel)] rounded-xl">
+              {/* Keyed by account so a shown key never outlives the session that made it. */}
+              <ApiKeysSection key={user.turnkeySubOrgId} onUnsavedKeyChange={handleUnsavedKeyChange} />
+            </div>
+          </section>
+        )}
+
         {/* Account Section */}
         <section>
           <h3 className="text-[13px] font-semibold text-[var(--boop-muted)] mb-2">
@@ -510,9 +622,10 @@ export function Settings({ onClose }: SettingsProps) {
           
           <Link
             to="/profile"
-            onClick={() => {
-              haptic('light');
-              onClose();
+            onClick={e => {
+              const goToProfile = () => { haptic('light'); onClose(); };
+              if (!mayClose(() => { goToProfile(); navigate('/profile'); })) { e.preventDefault(); return; }
+              goToProfile();
             }}
             className="flex items-center justify-between py-3 px-4 bg-[var(--boop-panel)] hover:bg-[color-mix(in_oklch,var(--boop-ink)_7%,var(--boop-panel))] rounded-xl transition-colors"
           >

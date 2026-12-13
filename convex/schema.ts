@@ -236,8 +236,13 @@ export default defineSchema({
       emoji: v.string(),
       order: v.number(),
     }))),
+    // When the list was set up as a Board (itemCategories.setUpBoard), by anyone
+    // who may edit it. Unlike itemViewMode, the owner's view preference, it stays
+    // set when someone switches views: the list is still a board. Lists set up
+    // before this field existed have only itemViewMode "board" (see lists.ts).
+    boardSetUpAt: v.optional(v.number()),
     // Item view mode preference: "alphabetical" (flat A-Z) or "categorized" (grouped by category)
-    itemViewMode: v.optional(v.union(v.literal("alphabetical"), v.literal("categorized"))),
+    itemViewMode: v.optional(v.union(v.literal("alphabetical"), v.literal("categorized"), v.literal("board"))),
     // Absent = list. Set once at creation; a note is never converted to or from a list.
     kind: v.optional(v.literal("note")),
     noteSummary: v.optional(v.object({
@@ -681,6 +686,10 @@ export default defineSchema({
     // State hash and snapshot
     contentHash: v.string(), // SHA-256 hash of list/item state at anchor time
     stateSnapshot: v.optional(v.string()), // JSON of state at anchor time (for verification)
+    // Snapshot format, written only by createAnchorRecordInternal. Absent on every row from before
+    // version 3, including any written while the anchor mutations were public; verification trusts
+    // this column, never the version inside stateSnapshot.
+    snapshotVersion: v.optional(v.number()),
     // Network and status
     network: v.optional(v.union(v.literal("signet"), v.literal("mainnet"), v.literal("regtest"))),
     status: v.union(

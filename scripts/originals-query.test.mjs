@@ -3,6 +3,12 @@ import assert from "node:assert/strict";
 import { mkdir, rm } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { createHash } from "node:crypto";
+
+// What createAnchorRecordInternal writes: only such a row passes the record check the explorer now applies.
+const SNAPSHOT = '{"items":[],"list":{"id":"L1"},"version":3}';
+const GENUINE = { contentHash: createHash("sha256").update(SNAPSHOT).digest("hex"), stateSnapshot: SNAPSHOT, snapshotVersion: 3 };
+const TX = (c) => c.repeat(64);
 import { createAuthFixture } from "./helpers/auth-fixture.mjs";
 
 const outdir = "tmp/originals-query-test";
@@ -99,7 +105,7 @@ test("joins all source tables and produces rows in updatedAt desc order", async 
       sites: [{ _id: "S1", _creationTime: 50, ownerDid: "me", scid: "scid", did: "did:webvh:s1", primaryHostnameId: "H1", fileId: "F1", createdAt: 50, updatedAt: 9999 }],
       siteHostnames: [{ _id: "H1", siteId: "S1", hostname: "brisk-paper-07.boop.ad", kind: "boop_sub", status: "active", isPrimary: true, createdAt: 50, updatedAt: 50 }],
       publications: [{ _id: "P1", listId: "L1", webvhDid: "did:webvh:L1", status: "active", publishedAt: 200, publishedByDid: "me" }],
-      bitcoinAnchors: [{ _id: "A1", listId: "L1", status: "confirmed", confirmedAt: 300, txid: "tx-abc", contentHash: "h", requestedByDid: "me", createdAt: 300 }],
+      bitcoinAnchors: [{ _id: "A1", listId: "L1", status: "confirmed", confirmedAt: 300, txid: TX("a"), ...GENUINE, requestedByDid: "me", createdAt: 300 }],
       activities: [{ _id: "ACT1", listId: "L1", actorDid: "me", type: "list_updated", createdAt: 500 }],
       items: ["I1", "I2", "I3"].map(_id => ({ _id, listId: "L1" })),
       itemAssignees: [
@@ -115,7 +121,7 @@ test("joins all source tables and produces rows in updatedAt desc order", async 
   assert.equal(rows[1].source, "list");
   assert.equal(rows[1].layer, "did:webvh");
   assert.equal(rows[1].verification, "anchored");
-  assert.equal(rows[1].anchorTxId, "tx-abc");
+  assert.equal(rows[1].anchorTxId, TX("a"));
   assert.equal(rows[1].collaborators, 2);
   assert.equal(rows[1].updatedAt, 500);
 });
@@ -162,15 +168,32 @@ test("multiple confirmed anchors → most recent confirmedAt wins", async () => 
       siteHostnames: [],
       publications: [],
       bitcoinAnchors: [
-        { _id: "A1", listId: "L1", status: "confirmed", confirmedAt: 100, txid: "older", contentHash: "h", requestedByDid: "me", createdAt: 1 },
-        { _id: "A2", listId: "L1", status: "confirmed", confirmedAt: 500, txid: "newer", contentHash: "h", requestedByDid: "me", createdAt: 2 },
+        { _id: "A1", listId: "L1", status: "confirmed", confirmedAt: 100, txid: TX("b"), ...GENUINE, requestedByDid: "me", createdAt: 1 },
+        { _id: "A2", listId: "L1", status: "confirmed", confirmedAt: 500, txid: TX("c"), ...GENUINE, requestedByDid: "me", createdAt: 2 },
       ],
       activities: [],
       itemAssignees: [],
     }),
   };
   const rows = await handler(ctx, { authToken: ownerSession.authToken });
-  assert.equal(rows[0].anchorTxId, "newer");
+  assert.equal(rows[0].anchorTxId, TX("c"));
+});
+
+test("a confirmed anchor the record check rejects → 'unverified', no txid", async () => {
+  const ctx = {
+    db: makeDb({
+      lists: [{ _id: "L1", _creationTime: 100, name: "Forged", ownerDid: "me", assetDid: "did:vh:L1" }],
+      sites: [],
+      siteHostnames: [],
+      publications: [],
+      bitcoinAnchors: [{ _id: "A1", listId: "L1", status: "confirmed", confirmedAt: 100, txid: TX("d"), contentHash: "h", requestedByDid: "me", createdAt: 1 }],
+      activities: [],
+      itemAssignees: [],
+    }),
+  };
+  const rows = await handler(ctx, { authToken: ownerSession.authToken });
+  assert.equal(rows[0].verification, "unverified");
+  assert.equal(rows[0].anchorTxId, undefined);
 });
 
 await rm(outdir, { recursive: true, force: true });

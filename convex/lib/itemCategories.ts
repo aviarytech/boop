@@ -17,6 +17,8 @@
  * mutations share one implementation of the rules.
  */
 
+import { ConvexError } from "convex/values";
+
 
 
 export interface Category {
@@ -30,6 +32,12 @@ export interface Category {
 export const OTHER_CATEGORY_ID = "other";
 
 export const MAX_CATEGORY_NAME_LENGTH = 40;
+
+/** Ids come from categoryIdFor (≤32 chars plus a short -n suffix). */
+export const MAX_CATEGORY_ID_LENGTH = 64;
+
+/** A board set is small; this keeps one setup call bounded. */
+export const MAX_BOARD_COLUMNS = 20;
 
 /** The built-in grocery set, used until a list materialises its own. */
 export const DEFAULT_CATEGORIES: Category[] = [
@@ -105,7 +113,26 @@ function withOtherLast(categories: Category[]): Category[] {
   return other ? [...rest, other] : [...rest, { id: OTHER_CATEGORY_ID, name: "Other", emoji: "🛒", order: rest.length }];
 }
 
-export class CategoryError extends Error {}
+type CategoryErrorData = { code: "CATEGORY"; message: string };
+
+/**
+ * A rule a person broke while editing columns. Its message is written for them,
+ * so it is a ConvexError: production keeps its text, where a plain Error's is redacted.
+ */
+export class CategoryError extends ConvexError<CategoryErrorData> {
+  constructor(message: string) {
+    super({ code: "CATEGORY", message });
+    this.message = message;
+  }
+}
+
+/** The person-facing message of a CategoryError that crossed the wire, if this is one. */
+export function categoryErrorMessage(error: unknown): string | null {
+  if (!error || typeof error !== "object" || !("data" in error)) return null;
+  const data = (error as { data: unknown }).data;
+  if (!data || typeof data !== "object" || !("code" in data) || !("message" in data)) return null;
+  return data.code === "CATEGORY" && typeof data.message === "string" ? data.message : null;
+}
 
 function assertEditable(id: string, action: string): void {
   if (id === OTHER_CATEGORY_ID) {
@@ -191,4 +218,124 @@ export function moveCategory(categories: Category[], id: string, direction: "up"
   const next = [...movable];
   [next[index], next[target]] = [next[target], next[index]];
   return normaliseOrder(withOtherLast(next));
+}
+
+export interface BoardPlan {
+  categories: Category[];
+  /** Where each open item's current aisle goes; anything missing is filed into the first column. */
+  columnFor: (aisle: string | undefined) => string;
+}
+
+/**
+ * Plans turning a list into a board without losing anyone's filing.
+ * `previous` is what the list shows today; `inUse` are aisles open items sit in;
+ * `legacy` are the list's old custom aisles.
+ * - An aisle in use keeps its place as a column, after the new columns.
+ * - An aisle whose name matches a new column is merged into it (its items move with it).
+ * - Unused legacy aisles are kept only while there is room under MAX_BOARD_COLUMNS.
+ * - If the aisles in use don't fit beside the new columns, it refuses rather than refile them.
+ */
+export function planBoard(
+  columns: { name: string; emoji: string }[],
+  previous: Category[],
+  inUse: Set<string>,
+  legacy: Set<string>
+): BoardPlan {
+  const fresh = boardCategories(columns);
+  const freshIds = new Set(fresh.map((c) => c.id));
+  // Old data can hold names that differ only in case or spaces: those are one column.
+  const key = (name: string) => name.trim().toLowerCase();
+  const byName = new Map(fresh.map((c) => [key(c.name), c.id]));
+  const alias = new Map<string, string>();
+  const candidates: Category[] = [];
+  for (const c of previous) {
+    if (c.id === OTHER_CATEGORY_ID || !(inUse.has(c.id) || legacy.has(c.id))) continue;
+    if (freshIds.has(c.id)) continue;
+    // A blank legacy name reads as "Untitled" rather than its internal id.
+    const name = c.name.trim() || "Untitled";
+    const same = byName.get(key(name));
+    if (same) {
+      alias.set(c.id, same);
+      continue;
+    }
+    byName.set(key(name), c.id);
+    candidates.push({ ...c, name });
+  }
+  // An aisle that only merged into another is still "in use" through it.
+  const used = (c: Category) => inUse.has(c.id) || [...alias].some(([from, to]) => to === c.id && inUse.has(from));
+  const room = MAX_BOARD_COLUMNS - columns.length;
+  const needed = candidates.filter(used);
+  if (needed.length > room) {
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const uses = `This list already uses ${plural(needed.length, "other aisle")}`;
+    throw new CategoryError(
+      needed.length >= MAX_BOARD_COLUMNS
+        ? `${uses}, and a board holds at most ${MAX_BOARD_COLUMNS} columns. Put items in fewer aisles first.`
+        : `${uses}, so the board would have more than ${MAX_BOARD_COLUMNS} columns. Start with ${plural(MAX_BOARD_COLUMNS - needed.length, "column")} or fewer.`
+    );
+  }
+  let spare = room - needed.length;
+  const keep = candidates.filter((c) => used(c) || (spare-- > 0));
+  const categories = boardCategories(columns, keep);
+  const ids = new Set(categories.map((c) => c.id));
+  const first = categories[0].id;
+  return {
+    categories,
+    columnFor: (aisle) => {
+      if (!aisle || aisle === OTHER_CATEGORY_ID) return first;
+      const target = alias.get(aisle) ?? aisle;
+      return ids.has(target) ? target : first;
+    },
+  };
+}
+
+/**
+ * The set a list gets when it is first shown as a board: these columns, in this
+ * order, then any categories in `keep` (aisles the list's items are already
+ * filed in, and legacy per-list aisles, so nothing loses its place), then Other.
+ * A kept category whose id or name matches a new column is folded into it.
+ */
+export function boardCategories(columns: { name: string; emoji: string }[], keep: Category[] = []): Category[] {
+  if (columns.length === 0) throw new CategoryError("A board needs at least one column");
+  if (columns.length > MAX_BOARD_COLUMNS) {
+    throw new CategoryError(`A board can start with at most ${MAX_BOARD_COLUMNS} columns`);
+  }
+  let set: Category[] = [];
+  for (const column of columns) {
+    const name = cleanName(column.name);
+    if (name.toLowerCase() === "other") throw new CategoryError("\"Other\" is reserved for cards with no column");
+    if (set.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
+      throw new CategoryError(`A category named "${name}" already exists`);
+    }
+    set = [...set, { id: categoryIdFor(name, [...set, { id: OTHER_CATEGORY_ID, name: "Other", emoji: "", order: 0 }]), name, emoji: [...column.emoji.trim()].slice(0, 8).join(""), order: set.length }];
+  }
+  for (const category of keep) {
+    if (category.id === OTHER_CATEGORY_ID) continue;
+    if (set.some((c) => c.id === category.id || c.name.toLowerCase() === category.name.toLowerCase())) continue;
+    set = [...set, { ...category, order: set.length }];
+  }
+  return normaliseOrder(withOtherLast(set));
+}
+
+/**
+ * The column a card sits in on a Board: its explicit category when the list's
+ * set still has it, otherwise Other ("No column"). No keyword guessing, so the
+ * server and the Board (src/lib/categories explicitItemCategory) agree.
+ */
+export function boardColumnOf(aisle: string | undefined | null, categories: Category[]): string {
+  return aisle && categories.some((c) => c.id === aisle) ? aisle : OTHER_CATEGORY_ID;
+}
+
+/**
+ * Checks a column id an API caller sent against the list's set. `null` means
+ * "No column" and resolves to Other. Throws a CategoryError (HTTP 400) for an
+ * id the list does not have, naming no other column, so a write-only key
+ * learns nothing about the set beyond whether its guess exists.
+ */
+export function requireColumn(column: string | null, categories: Category[]): string {
+  const id = column ?? OTHER_CATEGORY_ID;
+  if (!categories.some((c) => c.id === id)) {
+    throw new CategoryError(`Unknown column "${column}". Use a column id from GET /api/v1/lists/items (columns[].id), or null for no column.`);
+  }
+  return id;
 }

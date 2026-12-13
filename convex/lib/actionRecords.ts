@@ -28,6 +28,7 @@ import {
   type ActionChange,
   type ActionRecordAttested,
   type ActionSignatureEnvelope,
+  type ItemDetailChanges,
 } from "../../shared/actionRecord";
 
 /** Mutation argument: the author's signatures over the records this call will write. */
@@ -59,6 +60,22 @@ export const itemCompleted = (list: ListRef, item: Pick<Doc<"items">, "_id" | "c
 export const itemReopened = (list: ListRef, item: Pick<Doc<"items">, "_id" | "checked">): RecordedAction => ({
   change: { action: "item.reopened", subject: { itemId: item._id }, after: { checked: false } },
   attested: { ...listContext(list), itemId: item._id, before: { checked: item.checked } },
+});
+
+/** An edit of an item's details: `after` holds only the fields that changed, `before`
+ * their previous values (`null` where the field was unset). */
+/** `column` is not stored on the item under that name, so its previous value is passed in `current`. */
+// `column` and `tags` are not stored on the item as recorded (a category id the
+// Board may read as "other"; tag ids), so the caller passes their current values.
+export const itemUpdated = (list: ListRef, item: Pick<Doc<"items">, "_id" | "name" | "description" | "priority" | "url" | "dueDate">, after: ItemDetailChanges, current: Pick<ItemDetailChanges, "column" | "tags"> = {}): RecordedAction => ({
+  change: { action: "item.updated", subject: { itemId: item._id }, after },
+  attested: {
+    ...listContext(list), itemId: item._id,
+    before: Object.fromEntries(Object.keys(after).map(field => [field,
+      field === "column" ? current.column ?? null
+        : field === "tags" ? current.tags ?? []
+          : item[field as Exclude<keyof ItemDetailChanges, "column" | "tags">] ?? null])) as ItemDetailChanges,
+  },
 });
 
 // A new list has no Original yet (its owner mints it later), so the author names it by their creation time.

@@ -9,7 +9,7 @@ import { extractTokenFromRequest } from "./lib/jwt";
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { createList, deleteList } from "./listsHttp";
+import { createList, deleteList, setUpBoard } from "./listsHttp";
 import {
   createCategory,
   renameCategory,
@@ -22,6 +22,7 @@ import {
   uncheckItem,
   removeItem,
   reorderItems,
+  updateItem as updateItemHttp,
 } from "./itemsHttp";
 import { updateUserDID, remintUserDID } from "./userHttp";
 import { storeDidLog, getDidLog } from "./didLogsHttp";
@@ -391,6 +392,8 @@ http.route({ path: "/api/lists/create", method: "POST", handler: createList });
 http.route({ path: "/api/lists/create", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/lists/delete", method: "POST", handler: deleteList });
 http.route({ path: "/api/lists/delete", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/lists/board/setup", method: "POST", handler: setUpBoard });
+http.route({ path: "/api/lists/board/setup", method: "OPTIONS", handler: corsHandler });
 
 // --- Category endpoints ---
 http.route({ path: "/api/categories/create", method: "POST", handler: createCategory });
@@ -409,6 +412,8 @@ http.route({ path: "/api/items/check", method: "POST", handler: checkItem });
 http.route({ path: "/api/items/check", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/items/uncheck", method: "POST", handler: uncheckItem });
 http.route({ path: "/api/items/uncheck", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/items/update", method: "POST", handler: updateItemHttp });
+http.route({ path: "/api/items/update", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/items/remove", method: "POST", handler: removeItem });
 http.route({ path: "/api/items/remove", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/items/reorder", method: "POST", handler: reorderItems });

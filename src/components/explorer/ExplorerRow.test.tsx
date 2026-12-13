@@ -133,3 +133,13 @@ test("anchor txid column shows prefix when 'anchored'", () => {
   expect(col?.textContent).toContain("abcdef01");
   cleanup();
 });
+
+test("anchor txid column empty for an unverified anchor", () => {
+  const { container, cleanup } = renderRow(
+    { ...baseList, verification: "unverified", anchorTxId: "abcdef0123456789" },
+    { ...DEFAULT_COLUMN_PREFS, anchorTxidPrefix: true },
+  );
+  expect(container.querySelector("[data-column='anchorTxidPrefix']")?.textContent).toBe("");
+  expect(container.textContent).toContain("Unverified");
+  cleanup();
+});

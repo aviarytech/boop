@@ -5,14 +5,22 @@ import { getReplaySequence } from "./lib/replay";
 import { noteConflict } from "./lib/noteConflict";
 import { resourceUnavailable } from "./lib/authError";
 import { actorMutation, actorQuery } from "./lib/authenticated";
-import { v } from "convex/values";
+import { requireScope } from "./lib/actor";
+import { CONFLICT, EDIT_DESCRIPTION_MAX, NAME_MAX, URL_MAX, isValidDueDate, isWebUrl } from "./lib/itemFields";
+import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 
 import { internal } from "./_generated/api";
 import { withMutationObservability } from "./lib/observability";
 import { canUserEditList, canUserViewList } from "./lib/permissions";
 import { MAX_NOTE_LENGTH, isNote } from "./lib/noteBody";
-import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, recordActions, type ListRef } from "./lib/actionRecords";
+import { CategoryError, MAX_CATEGORY_ID_LENGTH, boardColumnOf, materialiseCategories, requireColumn } from "./lib/itemCategories";
+import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, itemUpdated, recordActions, type ListRef } from "./lib/actionRecords";
+import type { ItemDetailChanges } from "../shared/actionRecord";
+import { MAX_TAGS_PER_ITEM, TagError, itemTagCapMessage, requireTagNames, resolveTagNames, tagNameKey, tagNamesOf } from "./lib/itemTags";
+
+/** The Board shows top-level cards only, so a sub-item takes no column. */
+const SUB_ITEM_COLUMN = "Sub-items have no column: the board shows top-level items only. Set column on the parent item.";
 
 /**
  * Add an item to a list.
@@ -40,6 +48,18 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
     assigneeDid: v.optional(v.string()),
     assigneeDids: v.optional(v.array(v.string())),
     parentId: v.optional(v.id("items")), // For sub-items
+    // Board view: the column (item category id) and position to add into.
+    // Both optional; without them the item goes to the top with no explicit category.
+    groceryAisle: v.optional(v.string()),
+    order: v.optional(v.number()),
+    // The API's column (POST /api/items/add): like groceryAisle, but it must be
+    // a column the list has, or the add is refused (400). Wins over groceryAisle.
+    column: v.optional(v.string()),
+    // The API's tags, by name (lib/itemTags.ts): a name the list lacks becomes a new tag on it.
+    tagNames: v.optional(v.array(v.string())),
+    // The app's tags, by id: the Board files a new card under its active tag filter.
+    // Each must be a tag of this list.
+    tagIds: v.optional(v.array(v.id("tags"))),
     signed: v.optional(actionSignatureEnvelope), // The author's action-record signature (lib/actionRecords.ts)
   },
   handler: async (ctx, args) => withMutationObservability("items.addItem", async () => {
@@ -50,6 +70,8 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
     // via updateItem, which allows up to 50000 chars. The caps differ on purpose.
     if (args.description && args.description.length > 2000) throw new Error("Description cannot exceed 2000 characters");
     if (args.url && args.url.length > 2000) throw new Error("URL cannot exceed 2000 characters");
+    if (args.groceryAisle !== undefined && args.groceryAisle.length > MAX_CATEGORY_ID_LENGTH) throw new Error("Category id is too long");
+    if (args.order !== undefined && !Number.isFinite(args.order)) throw new Error("Order must be a finite number");
 
     // Verify the list exists
     const list = await ctx.db.get(args.listId);
@@ -70,6 +92,11 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
       throw resourceUnavailable();
     }
 
+    if (args.column !== undefined && args.parentId) throw new CategoryError(SUB_ITEM_COLUMN);
+    const column = args.column === undefined
+      ? undefined
+      : requireColumn(args.column, materialiseCategories(list.itemCategories, list.customAisles));
+
     // If it's a sub-item, verify parent exists and belongs to same list
     if (args.parentId) {
       const parent = await ctx.db.get(args.parentId);
@@ -77,6 +104,24 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
         throw resourceUnavailable();
       }
     }
+
+    // Validated before anything is written; resolving may create tags on this list.
+    if (args.tagIds && args.tagIds.length > MAX_TAGS_PER_ITEM) throw new TagError(itemTagCapMessage());
+    // tagIds come from the Board's tag filter. A tag deleted since (perhaps while
+    // this add waited offline) is dropped, so the add still syncs. A tag of another
+    // list is dropped the same way: it is never applied, and the caller can't tell
+    // it apart from a missing one.
+    const listTagIds: Id<"tags">[] = [];
+    for (const tagId of args.tagIds ?? []) {
+      const tag = await ctx.db.get(tagId);
+      if (tag && tag.listId === args.listId) listTagIds.push(tagId);
+    }
+    const named = args.tagNames === undefined
+      ? []
+      : await resolveTagNames(ctx, args.listId, requireTagNames(args.tagNames), ctx.actor.did);
+    const tagIds = [...new Set([...listTagIds, ...named])];
+    // Refuse rather than drop; the mutation rolls back any tag created above.
+    if (tagIds.length > MAX_TAGS_PER_ITEM) throw new TagError(itemTagCapMessage());
 
     // Get min order to add new item at the top (for items with same parent)
     const existingItems = await ctx.db
@@ -98,7 +143,7 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
       checkedByDid: undefined,
       createdAt: args.createdAt,
       checkedAt: undefined,
-      order: minOrder - 1,
+      order: args.order ?? minOrder - 1,
       updatedAt: now,
       // Enhanced fields
       description: args.description,
@@ -108,6 +153,8 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
       priority: args.priority,
       assignmentsVersion: 1,
       parentId: args.parentId,
+      groceryAisle: column ?? args.groceryAisle,
+      ...(tagIds.length > 0 ? { tags: tagIds } : {}),
     });
 
     await changeAssignments(ctx, (await ctx.db.get(itemId))!, ctx.actor.did, { replace: args.assigneeDids ?? (args.assigneeDid ? [args.assigneeDid] : []) });
@@ -151,6 +198,9 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
     })),
     priority: v.optional(v.union(v.literal("high"), v.literal("medium"), v.literal("low"))),
     groceryAisle: v.optional(v.string()),
+    // Board view: a card's position in its column (lower is higher). Sent
+    // together with groceryAisle so a move is one replayable mutation.
+    order: v.optional(v.number()),
     assigneeDid: v.optional(v.string()),
     assigneeDids: v.optional(v.array(v.string())),
     clearGroceryAisle: v.optional(v.boolean()),
@@ -164,6 +214,7 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
     if (args.description !== undefined && args.description.length > MAX_NOTE_LENGTH) {
       throw new Error(`Description cannot exceed ${MAX_NOTE_LENGTH} characters`);
     }
+    if (args.order !== undefined && !Number.isFinite(args.order)) throw new Error("Order must be a finite number");
     const item = await ctx.db.get(args.itemId);
     if (!item) {
       throw new Error("Item not found");
@@ -189,6 +240,7 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
     if (args.recurrence !== undefined) updates.recurrence = args.recurrence;
     if (args.priority !== undefined) updates.priority = args.priority;
     if (args.groceryAisle !== undefined) updates.groceryAisle = args.groceryAisle;
+    if (args.order !== undefined) updates.order = args.order;
 
     // Clear fields if requested
     if (args.clearDueDate) updates.dueDate = undefined;
@@ -204,6 +256,123 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
     }
     await ctx.db.patch(args.itemId, updates);
     return args.itemId;
+  }),
+});
+
+/** Cap on a description written through editItem. It is copied into the item.updated
+ * record, so it matches addItem's quick-entry cap, not the note editor's. */
+/**
+ * Edit an item's details and record the change (`item.updated`).
+ *
+ * The agent edit path behind `POST /api/items/update`. Unlike updateItem (the
+ * app's editor, which autosaves descriptions and records nothing), every call
+ * that changes something writes one unsigned action record naming the fields
+ * it changed. A call that changes nothing writes nothing.
+ *
+ * `itemId` is a plain string so that a malformed id, or one from another table,
+ * gets the same 403 as a missing item instead of an argument-validation error,
+ * and so the scope check runs before anything about the id is looked at.
+ */
+export const { public: editItem, internal: editItemInternal } = actorMutation({
+  resources: () => ({}),
+  scope: "items:write",
+  args: {
+    itemId: v.string(),
+    name: v.optional(v.string()),
+    description: v.optional(v.union(v.string(), v.null())),
+    priority: v.optional(v.union(v.literal("high"), v.literal("medium"), v.literal("low"), v.null())),
+    url: v.optional(v.union(v.string(), v.null())),
+    dueDate: v.optional(v.union(v.number(), v.null())),
+    /** Board column id to move the card to; null (or "other") is "No column". 400 if the list has no such column. */
+    column: v.optional(v.union(v.string(), v.null())),
+    /** Apply the edit only if the item's name is still this (409 otherwise). Needs items:read. */
+    expectedName: v.optional(v.string()),
+    /** Apply the edit only if the card is still in this column ("other" for none; 409 otherwise). Needs items:read. */
+    expectedColumn: v.optional(v.string()),
+    /** The item's whole tag set, by name ([] clears). Names the list lacks become new tags on it (lib/itemTags.ts). */
+    tagNames: v.optional(v.array(v.string())),
+  },
+  handler: async (ctx, args) => withMutationObservability("items.editItem", async () => {
+    const name = args.name?.trim();
+    if (name !== undefined) {
+      if (name.length === 0) throw new Error("Item name cannot be empty");
+      if (name.length > NAME_MAX) throw new Error(`Item name cannot exceed ${NAME_MAX} characters`);
+    }
+    if (typeof args.description === "string" && args.description.length > EDIT_DESCRIPTION_MAX) {
+      throw new Error(`Description cannot exceed ${EDIT_DESCRIPTION_MAX} characters`);
+    }
+    if (typeof args.url === "string" && args.url !== "" && (args.url.length > URL_MAX || !isWebUrl(args.url))) {
+      throw new Error("URL must be an http or https link of at most 2000 characters");
+    }
+    if (typeof args.dueDate === "number" && !isValidDueDate(args.dueDate)) throw new Error("dueDate is out of range");
+    const tagNames = args.tagNames === undefined ? undefined : requireTagNames(args.tagNames);
+    // A precondition answers "is the name X?", which is a read.
+    const canRead = hasScope(ctx.actor.scopes, "items:read");
+    if (args.expectedName !== undefined || args.expectedColumn !== undefined) requireScope(ctx.actor, "items:read");
+
+    const itemId = ctx.db.normalizeId("items", args.itemId);
+    const item = itemId ? await ctx.db.get(itemId) : null;
+    if (!itemId || !item) throw resourceUnavailable();
+    if (!await canUserEditList(ctx, item.listId, ctx.actor.did, ctx.actor.legacyDid)) throw resourceUnavailable();
+    const list = await ctx.db.get(item.listId);
+    if (!list) throw resourceUnavailable();
+    // The read gives a sub-item column null: it has none to expect or set.
+    if (item.parentId && (args.column !== undefined || args.expectedColumn !== undefined)) throw new CategoryError(SUB_ITEM_COLUMN);
+    if (args.expectedName !== undefined && args.expectedName !== item.name) throw new ConvexError(CONFLICT);
+    const categories = materialiseCategories(list.itemCategories, list.customAisles);
+    if (args.expectedColumn !== undefined && args.expectedColumn !== boardColumnOf(item.groceryAisle, categories)) {
+      throw new ConvexError(CONFLICT);
+    }
+
+    // Only fields whose value actually changes; an empty string clears like null.
+    const after: ItemDetailChanges = {};
+    if (name !== undefined && name !== item.name) after.name = name;
+    for (const field of ["description", "url"] as const) {
+      const value = args[field];
+      if (value === undefined) continue;
+      const next = value === "" ? null : value;
+      if (next !== (item[field] ?? null)) after[field] = next;
+    }
+    if (args.priority !== undefined && args.priority !== (item.priority ?? null)) after.priority = args.priority;
+    if (args.dueDate !== undefined && args.dueDate !== (item.dueDate ?? null)) after.dueDate = args.dueDate;
+    // A column is compared as the Board shows it: no category, a deleted one and
+    // Other are all "No column", so moving between them is not a change.
+    let columnBefore: string | undefined;
+    if (args.column !== undefined) {
+      const target = requireColumn(args.column, categories);
+      columnBefore = boardColumnOf(item.groceryAisle, categories);
+      if (target !== columnBefore) after.column = target;
+    }
+    // Tags are a set: compared ignoring order and case (tagNameKey), recorded as the stored
+    // names. Tags are only created once the set is known to change.
+    let tagsBefore: string[] | undefined;
+    let tagIds: Id<"tags">[] | undefined;
+    if (tagNames !== undefined) {
+      const listTags = await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", item.listId)).collect();
+      const byId = new Map(listTags.map((tag) => [tag._id as string, tag]));
+      tagsBefore = tagNamesOf(item.tags, byId);
+      const keys = (names: string[]) => JSON.stringify([...new Set(names.map(tagNameKey))].sort());
+      if (keys(tagsBefore) !== keys(tagNames)) {
+        tagIds = await resolveTagNames(ctx, item.listId, tagNames, ctx.actor.did);
+        const stored = new Map((await Promise.all(tagIds.map((id) => ctx.db.get(id)))).filter((t) => t !== null).map((t) => [t._id as string, t]));
+        after.tags = tagNamesOf(tagIds, stored);
+      }
+    }
+
+    const changed = Object.keys(after) as (keyof ItemDetailChanges)[];
+    if (changed.length > 0) {
+      const patch: Record<string, unknown> = { updatedAt: Date.now() };
+      for (const field of changed) {
+        if (field === "column") patch.groceryAisle = after.column;
+        else if (field === "tags") patch.tags = tagIds;
+        else patch[field] = after[field] ?? undefined;
+      }
+      await recordActions(ctx, [itemUpdated(list, item, after, { column: columnBefore, tags: tagsBefore })]);
+      await ctx.db.patch(itemId, patch);
+    }
+    // Without items:read, which fields changed would tell a write-only key
+    // whether its guess matched the stored value.
+    return canRead ? { itemId, changed } : { itemId };
   }),
 });
 

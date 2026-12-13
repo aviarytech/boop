@@ -1,3 +1,14 @@
+import { anchorExplorerUrl } from "../../convex/lib/anchorSnapshot";
+import {
+  anchorCheckKey,
+  anchorDisplayState,
+  anchorStateLabel,
+  anchoredEventLabel,
+  checkAnchorRows,
+  isShownOnBitcoin,
+  type AnchorDisplayState,
+  type AnchorRowCheck,
+} from "../lib/anchorDisplay";
 import { legacyActionEvidence } from "../../shared/legacyActionEvidence";
 import { Icon, type IconName } from "./ui/Icon";
 import {
@@ -259,37 +270,64 @@ function ProvenanceSection({
 }
 
 /**
+ * The display state of each anchor row. A row that claims inscribed or confirmed is "checking" until
+ * its record check finishes, and "unverified" if the check rejects it: never "on Bitcoin" on its say-so.
+ */
+function useAnchorDisplayStates(anchors: readonly Doc<"bitcoinAnchors">[] | undefined): (anchor: Doc<"bitcoinAnchors">) => AnchorDisplayState {
+  const [checks, setChecks] = useState<Record<string, AnchorRowCheck>>({});
+  useEffect(() => {
+    if (!anchors?.length) return;
+    let cancelled = false;
+    void checkAnchorRows(anchors).then((result) => {
+      if (!cancelled) setChecks(result);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [anchors]);
+  return (anchor) => anchorDisplayState(anchor, checks[anchorCheckKey(anchor)]);
+}
+
+/**
  * Bitcoin anchor status badge
  */
-function AnchorStatusBadge({ status }: { status: "pending" | "inscribed" | "confirmed" | "failed" }) {
-  const statusConfig = {
+function AnchorStatusBadge({ state }: { state: AnchorDisplayState }) {
+  const neutral = { bg: "bg-[var(--boop-panel)]", text: "text-[var(--boop-muted)]" };
+  const stateConfig: Record<AnchorDisplayState, { bg: string; text: string; icon: IconName; label: string }> = {
+    // A simulated anchor never reached Bitcoin, whatever its stored status says.
+    simulated: { ...neutral, icon: "x", label: "Simulated, not on Bitcoin" },
+    checking: { ...neutral, icon: "clock", label: "Checking" },
+    "unverified-legacy": { ...neutral, icon: "x", label: "Unverified (older format)" },
+    unverified: { ...neutral, icon: "x", label: "Unverified" },
+    // Plain HTTP: the hash can't be checked here, so the row is neither confirmed nor rejected.
+    unchecked: { ...neutral, icon: "clock", label: anchorStateLabel("unchecked") },
     pending: {
       bg: "bg-yellow-100 dark:bg-yellow-900/30",
       text: "text-yellow-700 dark:text-yellow-400",
-      icon: "clock" as IconName,
+      icon: "clock",
       label: "Pending",
     },
     inscribed: {
       bg: "bg-amber-100 dark:bg-amber-900/30",
       text: "text-amber-800 dark:text-amber-400",
-      icon: "pencil" as IconName,
+      icon: "pencil",
       label: "Inscribed",
     },
     failed: {
       bg: "bg-red-100 dark:bg-red-900/30",
       text: "text-red-700 dark:text-red-400",
-      icon: "x" as IconName,
+      icon: "x",
       label: "Failed",
     },
     confirmed: {
       bg: "bg-[var(--boop-accent-soft)]",
       text: "text-[var(--boop-accent-ink)]",
-      icon: "check" as IconName,
+      icon: "check",
       label: "Confirmed",
     },
   };
 
-  const config = statusConfig[status];
+  const config = stateConfig[state];
 
   return (
     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${config.bg} ${config.text}`}>
@@ -302,10 +340,17 @@ function AnchorStatusBadge({ status }: { status: "pending" | "inscribed" | "conf
 /**
  * Bitcoin anchor row with link to block explorer
  */
-function BitcoinAnchorRow({ anchor }: { anchor: Doc<"bitcoinAnchors"> }) {
-  const explorerUrl = anchor.txid 
-    ? `https://mempool.space/tx/${anchor.txid}`
-    : null;
+function BitcoinAnchorRow({ anchor, state }: { anchor: Doc<"bitcoinAnchors">; state: AnchorDisplayState }) {
+  // Only an anchor that passed the record check links to an explorer. A simulated txid
+  // (SIMULATE_BITCOIN_ANCHOR) is not a Bitcoin transaction, and an unverified row is not shown as one.
+  // Links go to the anchor's own network (signet anchors go to mempool.space/signet).
+  const onBitcoin = isShownOnBitcoin(state);
+  const explorerUrl = onBitcoin ? anchorExplorerUrl(anchor) : null;
+  const txidNote =
+    state === "simulated" ? " (simulated, not on Bitcoin)"
+    : state === "unverified" || state === "unverified-legacy" ? " (not verified)"
+    : state === "unchecked" ? " (not checked)"
+    : "";
 
   return (
     <div className="py-3">
@@ -313,13 +358,13 @@ function BitcoinAnchorRow({ anchor }: { anchor: Doc<"bitcoinAnchors"> }) {
         <div className="text-xs font-medium text-[var(--boop-muted)]">
           ₿ Bitcoin Anchor
         </div>
-        <AnchorStatusBadge status={anchor.status} />
+        <AnchorStatusBadge state={state} />
       </div>
       
       {anchor.txid && (
         <div className="mb-2">
           <div className="text-xs text-[var(--boop-muted)] mb-0.5">
-            Transaction ID
+            Transaction ID{txidNote}
           </div>
           <div className="flex items-center gap-2">
             <code className="text-xs text-[var(--boop-muted)] bg-[var(--boop-panel)] px-1.5 py-0.5 rounded font-mono">
@@ -342,7 +387,8 @@ function BitcoinAnchorRow({ anchor }: { anchor: Doc<"bitcoinAnchors"> }) {
         </div>
       )}
 
-      {anchor.blockHeight && (
+      {/* Block height, confirmations and the confirmed date are the row's own claims: shown only once it passes the check. */}
+      {onBitcoin && anchor.blockHeight && (
         <div className="mb-2">
           <div className="text-xs text-[var(--boop-muted)] mb-0.5">
             Block Height
@@ -360,7 +406,7 @@ function BitcoinAnchorRow({ anchor }: { anchor: Doc<"bitcoinAnchors"> }) {
 
       <div className="text-xs text-[var(--boop-muted)]">
         Requested {formatRelativeTime(anchor.createdAt)}
-        {anchor.confirmedAt && (
+        {onBitcoin && anchor.confirmedAt && (
           <span> • Confirmed {formatRelativeTime(anchor.confirmedAt)}</span>
         )}
       </div>
@@ -413,6 +459,7 @@ const ACTION_RECORD_LABELS: Record<ActionType, string> = {
   "item.created": "Creation record",
   "item.completed": "Completion record",
   "item.reopened": "Reopen record",
+  "item.updated": "Edit record",
   "list.created": "List creation record",
   "list.renamed": "Rename record",
 };
@@ -692,6 +739,7 @@ export function ListProvenanceInfo({ list }: ListProvenanceProps) {
   const anchors = useQuery(api.bitcoinAnchors.getListAnchors, { 
     listId: list._id 
   });
+  const anchorState = useAnchorDisplayStates(anchors);
   
   const ownerName = userInfo?.[list.ownerDid]?.displayName ?? null;
 
@@ -726,15 +774,16 @@ export function ListProvenanceInfo({ list }: ListProvenanceProps) {
 
   // Add anchor events
   anchors?.forEach((anchor) => {
+    const state = anchorState(anchor);
     if (anchor.inscribedAt) {
       timelineEvents.push({
         type: "anchored",
-        label: "Anchored to Bitcoin",
+        label: anchoredEventLabel(state),
         timestamp: anchor.inscribedAt,
         actor: anchor.requestedByDid,
       });
     }
-    if (anchor.confirmedAt && anchor.status === "confirmed") {
+    if (anchor.confirmedAt && state === "confirmed") {
       timelineEvents.push({
         type: "confirmed",
         label: "Bitcoin anchor confirmed",
@@ -785,7 +834,7 @@ export function ListProvenanceInfo({ list }: ListProvenanceProps) {
           </div>
           <div className="space-y-2">
             {anchors.map((anchor) => (
-              <BitcoinAnchorRow key={anchor._id} anchor={anchor} />
+              <BitcoinAnchorRow key={anchor._id} anchor={anchor} state={anchorState(anchor)} />
             ))}
           </div>
         </div>
@@ -809,7 +858,7 @@ export function ListProvenanceInfo({ list }: ListProvenanceProps) {
             Originals Protocol
           </a>
           , for portable provenance. Verification results apply only to the evidence checked; historical attribution records may be unsigned.
-          {anchors && anchors.length > 0 && (
+          {anchors?.some((a) => isShownOnBitcoin(anchorState(a))) && (
             <span>
               {" "}This list has been anchored to Bitcoin for immutable timestamping.
             </span>
@@ -855,6 +904,7 @@ export function ItemProvenanceInfo({ item }: ItemProvenanceProps) {
   const anchors = useQuery(api.bitcoinAnchors.getItemAnchors, { 
     itemId: item._id 
   });
+  const anchorState = useAnchorDisplayStates(anchors);
   
   const creatorName = userInfo?.[item.createdByDid]?.displayName ?? null;
   const checkerName = item.checkedByDid 
@@ -908,15 +958,16 @@ export function ItemProvenanceInfo({ item }: ItemProvenanceProps) {
 
   // Add anchor events
   anchors?.forEach((anchor) => {
+    const state = anchorState(anchor);
     if (anchor.inscribedAt) {
       timelineEvents.push({
         type: "anchored",
-        label: "Anchored to Bitcoin",
+        label: anchoredEventLabel(state),
         timestamp: anchor.inscribedAt,
         actor: anchor.requestedByDid,
       });
     }
-    if (anchor.confirmedAt && anchor.status === "confirmed") {
+    if (anchor.confirmedAt && state === "confirmed") {
       timelineEvents.push({
         type: "confirmed",
         label: "Bitcoin anchor confirmed",
@@ -999,7 +1050,7 @@ export function ItemProvenanceInfo({ item }: ItemProvenanceProps) {
           </div>
           <div className="space-y-2">
             {anchors.map((anchor) => (
-              <BitcoinAnchorRow key={anchor._id} anchor={anchor} />
+              <BitcoinAnchorRow key={anchor._id} anchor={anchor} state={anchorState(anchor)} />
             ))}
           </div>
         </div>
@@ -1019,7 +1070,7 @@ export function ItemProvenanceInfo({ item }: ItemProvenanceProps) {
               {" "}Historical action records may be unsigned. Attribution alone does not prove personal authorship.
             </span>
           )}
-          {anchors && anchors.length > 0 && (
+          {anchors?.some((a) => isShownOnBitcoin(anchorState(a))) && (
             <span>
               {" "}This item has been anchored to Bitcoin for immutable timestamping.
             </span>

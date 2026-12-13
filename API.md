@@ -2,6 +2,9 @@
 
 REST API for programmatic access to boop lists and items. Designed for agents, scripts, and integrations to interact without using a browser.
 
+Agents with a shell can use the [boop Agent Skill](skills/boop/SKILL.md), which
+wraps the task loop and list conventions over the endpoints below.
+
 ## Base URL
 
 ```
@@ -224,6 +227,11 @@ boop lists using either a JWT session or an `X-API-Key`.
 Key management always requires a JWT session — you cannot mint or revoke a key
 with a key.
 
+Signed-in people can do the same in the app: **Settings → API keys**
+(`/d?settings=api-keys`) creates a key (label and scopes, shown once with a copy
+button), lists keys by label, prefix and creation date, and revokes them. It
+calls these endpoints with the session's JWT.
+
 - `POST /api/v1/keys` — create a key.
   - body: `{ "label": "CI Agent", "scopes": ["lists:read","items:read","items:write"] }`
   - `scopes` is optional and defaults to `["lists:read","items:read","items:write"]`.
@@ -239,7 +247,23 @@ with a key.
 - `GET /api/v1/lists` — list the caller's lists (`lists:read`).
   - response: `{ "lists": [...] }`
 - `GET /api/v1/lists/items?listId=<id>` — get a list and its items (`items:read`).
-  - response: `{ "list": {...} | null, "items": [...] }`
+  - response: `{ "list": {...}, "columns": [{ "id", "name", "emoji", "order" }], "hasOwnColumns": bool, "isBoard": bool, "tags": [{ "name", "color" }], "items": [...] }`
+  - `columns` is the list's Board column set in display order, `"other"` (No
+    column) last; until the list has its own set it is boop's built-in grocery
+    set and `hasOwnColumns` is `false`. Each top-level item carries `column`:
+    its column id, or `"other"` when it has none or its column was deleted; a
+    sub-item's is `null`, since the Board shows top-level items only.
+  - `isBoard` is `true` when the list is a board: it was set up as one (by
+    any editor, in the app or with `POST /api/lists/board/setup`; stored as
+    `boardSetUpAt` on the list) and has its own columns. Switching the view to
+    List or Categorized doesn't change it. A board set up before
+    `boardSetUpAt` existed counts while its owner's saved view is Board. This is the signal for "columns mean
+    status here". `hasOwnColumns` alone is not: editing a grocery list's aisles
+    in the app gives it its own set too.
+  - `tags` is the list's whole tag set, by name (as the Board's chips), each with its hex
+    `color`. Each item's `tags` is its tag **names** (`["1Keep"]`), in the
+    order they were added; `[]` when it has none. The read used to return tag
+    ids there; names are what add and update accept.
 - `GET /api/v1/action-records?itemId=<id>` — action records for an item (`items:read`).
 - `GET /api/v1/action-records?listId=<id>` — a list's own records, e.g. created/renamed (`lists:read`).
   - response: `{ "records": [...] }`, newest first, at most 50. Each record carries the exact
@@ -254,12 +278,113 @@ with a key.
 The existing mutation endpoints now also accept an `X-API-Key`. All require the
 `items:write` scope (there is no `lists:write` scope yet):
 
-- `POST /api/lists/create`, `POST /api/lists/delete`
-- `POST /api/items/add`, `POST /api/items/check`, `POST /api/items/uncheck`,
-  `POST /api/items/remove`, `POST /api/items/reorder`
+- `POST /api/lists/create`, `POST /api/lists/delete`, `POST /api/lists/board/setup`
+- `POST /api/items/add`, `POST /api/items/update`, `POST /api/items/check`,
+  `POST /api/items/uncheck`, `POST /api/items/remove`, `POST /api/items/reorder`
+
+`POST /api/items/add` takes `{ listId, name }` and, optionally, `description`
+(up to 2000 characters), `priority` (`"high"`, `"medium"` or `"low"`), `url`
+(an `http` or `https` link, up to 2000 characters) and `dueDate` (a whole Unix
+time in milliseconds between the years 2000 and 9999), `column` (a Board
+column id from the read's `columns`), and `tags` (an array of tag names, see
+[Tags](#tags-by-name)). Names are trimmed (at most 500
+characters), and an empty `description` or `url` is left out. It returns
+`{ itemId }`. A malformed field, or a column the list doesn't have, is refused
+with `400` and nothing is written. Sub-items take no `column` (`400`) on add
+or update, and no `expectedColumn`: the read gives them `column: null`.
+
+`POST /api/items/update` edits an item's details:
+
+```json
+{ "itemId": "...", "name": "New name", "description": "...", "priority": "low", "url": "https://...", "dueDate": 1704240000000, "column": "in-review", "tags": ["1Keep"], "expectedName": "Old name", "expectedColumn": "in-progress" }
+```
+
+Pass only the fields to change, with the same rules as add (descriptions may be
+up to 50000 characters here, as in the app's editor); `null` clears
+`description`, `priority`, `url` or `dueDate` (an empty string clears
+`description` or `url` too). The response is
+`{ "success": true, "changed": ["name", "priority"] }`, naming the fields whose
+value actually changed; a key without `items:read` gets `{ "success": true }`
+only, so it can't test guesses against stored values.
+
+`column` moves the card to that Board column; `null` (or `"other"`) moves it
+to No column. It takes a column **id**, not a name: ids are unique and survive
+a rename, and the read returns both. A column the list doesn't have is
+`400 { "error": "Unknown column …", "code": "column" }` and nothing is written.
+A move is compared as the Board shows it (no column, a deleted column and
+`"other"` are the same place) and recorded like any other field.
+
+#### Tags by name
+
+`tags` on add and update labels a card, typically with its project
+(`"Originals Print"`, `"1Keep"`, `"Boop"`), and the Board filters by tag.
+
+- Tags belong to **one list**. A name is matched against that list's tags
+  ignoring case and surrounding spaces, and the stored spelling wins
+  (`"1keep"` files the card under an existing `"1Keep"`).
+- A name the list doesn't have yet **creates** the tag on that list, with the
+  next colour in boop's palette. Nothing is shared across lists: the same name
+  on two lists is two tags. Creating needs what tagging needs: `items:write`
+  and edit access to the list.
+- At most 10 tags per item; duplicates (ignoring case) collapse. A **new** name
+  is at most 40 characters (an emoji counts as one) with no control or
+  invisible formatting characters (emoji keep their joiners and flag tags). A
+  name the list already has is accepted as stored, so sending the read's tags
+  back always works. A list holds at most 50 tags: a new name past that is
+  refused, while names the list already has keep working. The app's own tag
+  editor keeps the same name rule and caps, and refuses to create or rename a
+  tag to a name another tag on the list already has, so a list never holds
+  both `"Print"` and `"print"`. Names match ignoring case, surrounding spaces,
+  repeated or non-breaking spaces, and Unicode compatibility forms (NFKC: an
+  accent typed separately, full-width letters); `"Straße"` and `"STRASSE"`
+  stay two names. (Lists made before this rule may
+  still hold such a pair; the API files a name under the older of the two.)
+- Every tag refusal is `400 { "error": "...", "code": "tag" }` and writes
+  nothing. A key that can write but not read can still tell whether a name
+  already exists on the list, at any tag count and in any case: the tag
+  editor's create refuses a name the list has (without echoing its stored
+  spelling), and near the cap the API accepts it rather than refusing. A wrong
+  guess creates the tag.
+- On update, `tags` **replaces** the item's whole tag set; `[]` or `null`
+  clears it (the tags stay on the list). To add one tag, send the item's
+  current `tags` from the read plus the new name. The same set in another
+  order or case is no change. A change is recorded in the item's action
+  record as `tags`, by name.
+
+`expectedName` and `expectedColumn` make the edit conditional: it applies only
+if the item's name / column id is still that value, otherwise
+`409 { "error": "Item has changed", "code": "conflict" }` and nothing is
+written. Agents claim an item this way (see the
+[skill](skills/boop/references/conventions.md)). Both need `items:read` too.
+
+`POST /api/lists/board/setup` turns a list into a Board, with the same rules as
+the app's "Set up board" card:
+
+```json
+{ "listId": "...", "columns": [{ "name": "Planned", "emoji": "🗓️" }, { "name": "In progress", "emoji": "🛠️" }] }
+```
+
+1 to 20 columns; names are trimmed, unique (ignoring case), at most 40
+characters, and `"Other"` is reserved; `emoji` is optional. Open top-level items
+with no column are filed into the first column; an item already in an aisle
+keeps it and that aisle stays as a column after the new ones. The list's view
+becomes Board when the caller owns it. Any editor may call it. It is refused
+with `400 { "code": "column" }` on a note and on a list that already has its
+own columns, so it never overwrites columns someone has edited. Response:
+`{ "columns": [{ "id", "name", "emoji", "order" }], "filed": n, "kept": n, "isBoard": bool }`,
+the whole set after setup. `isBoard` is always `true`: the list is a board
+whoever set it up, even though only the owner's view switches to Board.
+
+An `itemId` that is malformed or belongs to another table gets the same `403`
+as a missing item. Each call that changes something writes one
+`item.updated` [action record](docs/action-records.md) with the new values in
+`after` and the previous ones in `attested.before`; a call that changes nothing
+writes nothing. The old values stay in that record, so clearing a field through
+the API does not erase what it held until the item is removed. Checking and
+unchecking stay on `/api/items/check` and `/api/items/uncheck`.
 
 Writes made via an API key are authorized by the key's owner account. Creating,
-completing and reopening items and creating or renaming lists each write an
+completing, reopening and editing items and creating or renaming lists each write an
 [action record](docs/action-records.md) naming that account, with the API key
 row attested. Records written through an API key are unsigned: only the author's
 own device, through its Turnkey session, holds the signing key. A
@@ -284,11 +409,23 @@ All errors return JSON with an `error` field:
 | Status | Description |
 |--------|-------------|
 | 400 | Bad request (missing/invalid parameters) |
-| 401 | Unauthorized (missing/invalid token) |
-| 403 | Forbidden (no access to resource) |
+| 401 | Unauthorized (missing, invalid, expired or revoked token or key) |
+| 403 | Forbidden (valid credentials without the required scope or resource access) |
 | 404 | Not found |
 | 405 | Method not allowed |
+| 409 | Conflict (`POST /api/items/update` with an `expectedName` or `expectedColumn` that no longer matches) |
 | 500 | Server error |
+
+A `403` caused by an API key missing a scope names it, so an agent can say
+which key to mint:
+
+```json
+{ "error": "Not authorized", "code": "missing_scope", "requiredScope": "items:write" }
+```
+
+Scopes are checked before any resource is read, so this reveals nothing about
+whether a list or item exists. Every other `403` is `{ "error": "Not authorized" }`,
+the same for a missing resource and one the caller may not use.
 
 ## Examples
 
@@ -362,6 +499,17 @@ Authenticated direct operations require `authToken` (the JWT from login) or an a
 Do not supply acting DIDs. Ownership, attribution and legacy-account access are resolved from authenticated server records. Old optional identity fields are compatibility checks only and never grant access. Anonymous access is limited to explicitly public resources with active publications; shared writes require authentication and ownership or an accepted editor grant, intersected with API-key scopes. Public links and bookmarks grant reading only. See [sharing compatibility](docs/sharing-publication.md) for the owner invitation path and publication/revocation behavior.
 
 See [authentication rollout](docs/authentication-rollout.md) for the required deployed-version confirmation and coordinated client/backend cutover.
+
+### Bitcoin anchor verification
+
+`bitcoinAnchors.verifyAnchorState({ anchorId })` (scope `items:read`) returns:
+
+- `recordValid`: the anchor is a genuine record written by this server: inscribed or confirmed, a real 64-hex txid, the current snapshot format, and a stored snapshot whose SHA-256 is `anchoredHash`. It does not check the transaction on chain.
+- `stateChanged`: the list no longer matches what was anchored, or the anchor has no trustworthy snapshot to compare with.
+- `valid`: the anchor proves the list as it is now, i.e. `recordValid && !stateChanged`. `valid: true` never comes with `stateChanged: true`.
+- `simulated`, `legacy`, `snapshotMatches`, `currentHash`, `anchoredHash`: the details behind those.
+
+**Changed in #321:** `valid` used to stay `true` after the list changed. Callers that want "this anchor record is genuine", whatever the list looks like now, should read `recordValid`.
 
 ### Assignments
 

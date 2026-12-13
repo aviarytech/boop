@@ -48,6 +48,12 @@
   --boop-accent-soft: oklch(94.6% 0.04 165);
   --boop-accent-ink: oklch(30% 0.065 167);
   --boop-agent: oklch(27% 0.03 230);      /* agent stamps: ink, square */
+  /* Board view (src/components/board) */
+  --board-lane: color-mix(in oklch, var(--boop-panel) 70%, var(--boop-bg));
+  --board-card-shadow: 0 0 0 1px var(--boop-line), 0 1px 2px oklch(21% .02 200 / .06);
+  --board-lift-shadow: 0 0 0 1px var(--boop-line), 0 12px 28px -6px oklch(21% .02 200 / .22), 0 4px 10px -4px oklch(21% .02 200 / .12);
+  --danger-soft: oklch(93.6% .032 17.7);  /* red-100 */
+  --danger-ink: oklch(50.5% .213 27.5);   /* red-700: red-600 is only 3.9:1 on red-100 */
   --boop-ease: cubic-bezier(.2,.8,.2,1);
   --boop-spring: linear(0, 0.42 9%, 0.84 21%, 1.02 33%, 1.05 41%, 1.01 55%, 0.99 70%, 1);
 
@@ -103,6 +109,11 @@
   --boop-accent-soft: oklch(30% 0.06 167);
   --boop-accent-ink: oklch(89% 0.068 164);
   --boop-agent: oklch(88% 0.02 220);
+  --board-lane: color-mix(in oklch, var(--boop-bg) 55%, var(--boop-card));
+  --board-card-shadow: inset 0 1px 0 oklch(100% 0 0 / .04), 0 0 0 1px var(--boop-line);
+  --board-lift-shadow: 0 0 0 1px var(--boop-line), 0 14px 32px -6px oklch(0% 0 0 / .55);
+  --danger-soft: oklch(39.6% .141 25.7 / .3); /* red-900/30 */
+  --danger-ink: oklch(70.4% .191 22.2);       /* red-400 */
 }
 
 /* Apply to the main layout */
@@ -507,3 +518,63 @@ button:active:not(:disabled),
 .boop-sheet { background: var(--boop-card); border-radius: 22px; box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.7), 0 0 0 1px var(--boop-line), 0 24px 48px -32px oklch(25% 0.04 200 / 0.28); overflow: hidden; }
 :root.dark .boop-sheet { box-shadow: inset 0 1px 0 oklch(100% 0 0 / 0.06), 0 0 0 1px var(--boop-line); }
 .boop-sheet-quiet { background: color-mix(in oklch, var(--boop-card) 55%, transparent); box-shadow: 0 0 0 1px var(--boop-line); }
+
+/* ── Board view (src/components/board, docs: boop-board-view-spec) ───────── */
+.board-focus:focus-visible,
+.board-card:has(.board-card-body:focus-visible) {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--boop-bg), 0 0 0 4px var(--boop-accent);
+}
+.board-card { box-shadow: var(--board-card-shadow); }
+.board-card-body { outline: none; }
+.board-card-body::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+/* Raised above the body's stretched hit area. Absolute children keep their own position
+   (this rule is unlayered, so it would otherwise beat Tailwind's `absolute`). */
+.board-card-raised { z-index: 1; }
+.board-card-raised:not(.absolute) { position: relative; }
+.board-card-more { opacity: 0; }
+.board-card:hover .board-card-more,
+.board-card:focus-within .board-card-more,
+.board-card-more[aria-expanded="true"] { opacity: 1; }
+@media (hover: none) {
+  .board-card-more { opacity: 1; }
+}
+.board-card.is-source { opacity: .35; }
+.board-card.is-picked { box-shadow: var(--board-lift-shadow), 0 0 0 2px var(--boop-accent); }
+.board-lift {
+  position: fixed; z-index: 60; pointer-events: none; margin: 0;
+  box-shadow: var(--board-lift-shadow); cursor: grabbing;
+  transform: rotate(-1.5deg) scale(1.02);
+  transition: transform 160ms var(--boop-spring);
+}
+.board-slot {
+  height: 76px; border-radius: 12px; flex: none;
+  border: 1.5px dashed var(--boop-accent);
+  background: color-mix(in oklch, var(--boop-accent) 8%, transparent);
+}
+.board-column.is-over { background: var(--boop-accent-soft); box-shadow: 0 0 0 2px var(--boop-accent); }
+.board-done.is-over { background: var(--boop-accent-soft); box-shadow: 0 0 0 2px var(--boop-accent); }
+.board-cards { scrollbar-width: thin; }
+.board-cards.has-fade { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+.board-check {
+  width: 18px; height: 18px; border-radius: 6px; flex: none;
+  border: 1.6px solid color-mix(in oklch, var(--boop-ink) 55%, transparent);
+  display: inline-flex; align-items: center; justify-content: center; color: var(--boop-card);
+}
+.board-check.is-checked { background: var(--boop-ink); border-color: var(--boop-ink); }
+.board-pager { scroll-snap-type: x mandatory; scrollbar-width: none; }
+.board-pager::-webkit-scrollbar { display: none; }
+.board-pager > * { scroll-snap-align: start; }
+.board-row { scroll-padding-inline: 16px; }
+@media (min-width: 640px) { .board-row { scroll-padding-inline: 24px; } }
+.board-vertical { writing-mode: vertical-rl; }
+@media (prefers-reduced-motion: no-preference) {
+  .board-card { transition: transform 180ms var(--boop-ease), opacity 160ms var(--boop-ease), box-shadow 160ms var(--boop-ease); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-lift { transform: none; transition: none; }
+}
+@media (forced-colors: active) {
+  .board-card, .board-lift { border: 1px solid CanvasText; }
+  .board-slot { border-color: Highlight; }
+}

@@ -1,0 +1,422 @@
+// Board view: columns are the list's item categories, Done is a rail.
+// Covers moving cards between columns (pointer, "Move to…", keyboard) and
+// completing a card through Done (drop on the rail, the card's checkbox).
+import { expect, type TestFixtures } from 'e2e';
+import type { Browser } from '@e2e-dev/web';
+import { test, openList, type Scenario } from './fixtures/app';
+
+type Screen = TestFixtures['screen'];
+
+const COLUMNS = [
+  { id: 'planned', name: 'Planned', emoji: '🗓️', order: 0 },
+  { id: 'doing', name: 'Doing', emoji: '🔨', order: 1 },
+  { id: 'other', name: 'Other', emoji: '📦', order: 2 },
+];
+
+const BOARD = {
+  itemCategories: COLUMNS,
+  itemViewMode: 'board' as const,
+  items: [
+    { name: 'Write the brief', groceryAisle: 'planned', order: 0 },
+    { name: 'Book the venue', groceryAisle: 'planned', order: 1 },
+    { name: 'Fix the login bug', groceryAisle: 'doing', order: 0 },
+  ],
+};
+
+async function openBoard(scenario: Scenario, screen: Screen, browser: Browser) {
+  await browser.setViewport({ width: 1280, height: 860 });
+  await openList(scenario, screen, BOARD);
+  await expect(screen.getByRole('region', 'Planned')).toBeVisible();
+  await expect(screen.getByRole('region', 'Doing')).toBeVisible();
+}
+
+async function itemIn(scenario: Scenario, name: string) {
+  const item = (await scenario.state()).items.find(i => i.name === name);
+  if (!item) throw new Error(`No fixture item named ${name}`);
+  return item;
+}
+
+/** Centre of the first element matching a selector, in viewport pixels. */
+function centreOf(browser: Browser, selector: string) {
+  return browser.evaluate((sel: string) => {
+    const el = document.querySelector(sel);
+    if (!el) throw new Error(`Nothing matches ${sel}`);
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  }, selector);
+}
+
+async function cardSelector(browser: Browser, name: string) {
+  const id = await browser.evaluate((n: string) => {
+    for (const li of Array.from(document.querySelectorAll<HTMLElement>('[data-card-id]'))) {
+      if (li.querySelector('.board-card-body')?.textContent?.includes(n)) return li.dataset.cardId ?? null;
+    }
+    return null;
+  }, name);
+  if (!id) throw new Error(`No card named ${name}`);
+  return `[data-card-id="${id}"] .board-card-body`;
+}
+
+/** A mouse drag in small steps, as a person would make it. */
+async function drag(browser: Browser, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await browser.mouse.move(from.x, from.y);
+  await browser.mouse.down();
+  const steps = 12;
+  for (let i = 1; i <= steps; i++) {
+    await browser.mouse.move(from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps);
+  }
+  await browser.mouse.up();
+}
+
+test.describe('Board view', () => {
+  test('sets up a board from the starter columns', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, { items: [{ name: 'Ship the release' }, { name: 'Old task', checked: true }] });
+
+    await screen.getByRole('button', 'Board').click();
+    await expect(screen.getByRole('heading', 'Show this list as a board')).toBeVisible();
+    await screen.getByRole('button', 'Create board').click();
+
+    await expect(screen.getByRole('region', 'Waiting on me')).toBeVisible();
+    await expect(screen.getByRole('region', 'Held')).toBeVisible();
+    await expect(screen.getByRole('button', /^Ship the release\./)).toBeVisible();
+
+    const state = await scenario.state();
+    expect(state.lists[0].itemViewMode).toBe('board');
+    expect(state.lists[0].itemCategories?.map(c => c.name)).toEqual(['Waiting on me', 'In review', 'In progress', 'Planned', 'Held', 'Other']);
+    const first = state.lists[0].itemCategories?.[0].id;
+    expect(state.items.find(i => i.name === 'Ship the release')?.groceryAisle).toBe(first);
+    // Done items keep their place; only open cards are filed.
+    expect(state.items.find(i => i.name === 'Old task')?.groceryAisle).toBeUndefined();
+  });
+
+  test('a setup the board can\'t hold explains why in plain words', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    const aisles = ['produce', 'bakery', 'deli', 'meat', 'dairy', 'frozen', 'beverages', 'snacks', 'canned', 'pasta', 'condiments', 'baking', 'breakfast', 'household', 'health'];
+    await openList(scenario, screen, { items: aisles.map(a => ({ name: `From ${a}`, groceryAisle: a })) });
+
+    await screen.getByRole('button', 'Board').click();
+    await screen.getByRole('button', 'Column').click();
+    await screen.getByRole('textbox', 'Column 6 name').fill('Shipped');
+    await screen.getByRole('button', 'Create board').click();
+
+    const alert = screen.getByRole('alert');
+    await expect(alert).toHaveText('This list already uses 15 other aisles, so the board would have more than 20 columns. Start with 5 columns or fewer.');
+    expect((await scenario.state()).lists[0].itemCategories).toBeUndefined();
+    expect(await scenario.takeRefusals()).toEqual(['This list already uses 15 other aisles, so the board would have more than 20 columns. Start with 5 columns or fewer.']);
+  });
+
+  test('on a phone, a refused setup shows why on screen and keeps focus on Create board', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    const aisles = ['produce', 'bakery', 'deli', 'meat', 'dairy', 'frozen', 'beverages', 'snacks', 'canned', 'pasta', 'condiments', 'baking', 'breakfast', 'household', 'health'];
+    await openList(scenario, screen, { items: aisles.map(a => ({ name: `From ${a}`, groceryAisle: a })) });
+
+    await screen.getByRole('button', 'Board').click();
+    await screen.getByRole('button', 'Column').click();
+    await screen.getByRole('textbox', 'Column 6 name').fill('Shipped');
+    await screen.getByRole('button', 'Create board').click();
+
+    await expect(screen.getByRole('alert')).toHaveText(/Start with 5 columns or fewer\./);
+    const seen = await browser.evaluate(() => {
+      const alert = document.querySelector('[role="alert"]')!.getBoundingClientRect();
+      const active = document.activeElement as HTMLElement | null;
+      return { top: alert.top, bottom: alert.bottom, height: window.innerHeight, focused: active?.textContent?.trim() ?? null };
+    });
+    expect(seen.focused).toBe('Create board');
+    expect(seen.top).toBeGreaterThanOrEqual(0);
+    expect(seen.bottom).toBeLessThanOrEqual(seen.height);
+    expect(await browser.evaluate(() => {
+      const button = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Create board');
+      return button?.getAttribute('aria-describedby') === document.querySelector('[role="alert"]')?.id;
+    })).toBe(true);
+    await scenario.takeRefusals();
+
+    // Editing the columns clears the stale refusal: the form's own reason shows instead,
+    // and once the columns fit there is no alert at all.
+    await screen.getByRole('textbox', 'Column 1 name').fill('In review');
+    await expect(screen.getByRole('alert')).toHaveText('Two columns are called “in review”.');
+    await screen.getByRole('textbox', 'Column 1 name').fill('Waiting on me');
+    await screen.getByRole('button', 'Remove Shipped').click();
+    await expect(screen.getByRole('alert')).not.toBeVisible();
+  });
+
+  test('removing a starter column moves focus to a nearby control, not the page', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, { items: [{ name: 'Ship the release' }] });
+    await screen.getByRole('button', 'Board').click();
+    await expect(screen.getByRole('heading', 'Show this list as a board')).toBeVisible();
+    // The next column's Remove button takes focus…
+    await screen.getByRole('button', 'Remove In review').click();
+    await expect(screen.getByRole('button', 'Remove In progress')).toBeFocused();
+    // …or the previous one's when the last column goes…
+    await screen.getByRole('button', 'Remove Held').click();
+    await expect(screen.getByRole('button', 'Remove Planned')).toBeFocused();
+    await screen.getByRole('button', 'Remove Waiting on me').click();
+    await expect(screen.getByRole('button', 'Remove In progress')).toBeFocused();
+    await screen.getByRole('button', 'Remove In progress').click();
+    await expect(screen.getByRole('button', 'Remove Planned')).toBeFocused();
+    // …and Add column once there are none left.
+    await screen.getByRole('button', 'Remove Planned').click();
+    await expect(screen.getByRole('button', 'Column')).toBeFocused();
+    await expect(screen.getByRole('alert')).toHaveText('Add at least one column.');
+  });
+
+  test('a double-click on Remove removes one column, not the one that slides under it', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, { items: [{ name: 'Ship the release' }] });
+    await screen.getByRole('button', 'Board').click();
+    await screen.getByRole('button', 'Remove In review').doubleTap();
+    await expect(screen.getByRole('textbox', 'Column 2 name')).toHaveValue('In progress');
+    await expect(screen.getByRole('button', 'Remove In progress')).toBeVisible();
+    await expect(screen.getByRole('textbox', 'Column 4 name')).toHaveValue('Held');
+  });
+
+  test('while Create board runs the columns are locked, and a refusal leaves focus where the person was typing', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    const aisles = ['produce', 'bakery', 'deli', 'meat', 'dairy', 'frozen', 'beverages', 'snacks', 'canned', 'pasta', 'condiments', 'baking', 'breakfast', 'household', 'health'];
+    await openList(scenario, screen, { items: aisles.map(a => ({ name: `From ${a}`, groceryAisle: a })), holdBoardSetup: true });
+
+    await screen.getByRole('button', 'Board').click();
+    await screen.getByRole('button', 'Column').click();
+    await screen.getByRole('textbox', 'Column 6 name').fill('Shipped');
+    await screen.getByRole('button', 'Create board').click();
+    await expect(screen.getByRole('button', 'Creating…')).toBeVisible();
+
+    // The six columns on their way can't be changed under them: Remove and Add are off,
+    // and typing or deleting in a name does nothing.
+    await expect(screen.getByRole('button', 'Remove Shipped')).toBeDisabled();
+    await expect(screen.getByRole('button', 'Column')).toBeDisabled();
+    const name = screen.getByRole('textbox', 'Column 6 name');
+    await name.click();
+    await name.press('Backspace');
+    await name.pressSequentially('X');
+    await expect(name).toHaveValue('Shipped');
+    await expect(name).toHaveAttribute('aria-readonly', 'true');
+
+    await scenario.releaseBoardSetup();
+
+    // The refusal is for exactly these columns, so it says why; focus stays in the name.
+    const refusal = 'This list already uses 15 other aisles, so the board would have more than 20 columns. Start with 5 columns or fewer.';
+    await expect(screen.getByRole('alert')).toHaveText(refusal);
+    await expect(screen.getByRole('button', 'Create board')).toBeEnabled();
+    await expect(name).toBeFocused();
+    expect(await scenario.takeRefusals()).toEqual([refusal]);
+    expect((await scenario.state()).lists[0].itemCategories).toBeUndefined();
+
+    // Unlocked again: the person can fix the columns.
+    await screen.getByRole('button', 'Remove Shipped').click();
+    await expect(screen.getByRole('textbox', 'Column 6 name')).toHaveCount(0);
+  });
+
+  test('moves a card to another column by dragging it', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+
+    const from = await centreOf(browser, await cardSelector(browser, 'Book the venue'));
+    const to = await centreOf(browser, '[data-board-column="doing"] [data-board-cards]');
+    await drag(browser, from, { x: to.x, y: to.y + 40 });
+
+    await expect.poll(async () => (await itemIn(scenario, 'Book the venue')).groceryAisle).toBe('doing');
+    await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Book the venue\./)).toBeVisible();
+    // It went below the card already there.
+    const fix = await itemIn(scenario, 'Fix the login bug');
+    expect((await itemIn(scenario, 'Book the venue')).order).toBeGreaterThan(fix.order ?? 0);
+  });
+
+  test('moves a card with Move to…', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+
+    await screen.getByRole('button', 'Move ‘Write the brief’').click();
+    await screen.getByRole('menuitem', /Doing/).click();
+
+    await expect.poll(async () => (await itemIn(scenario, 'Write the brief')).groceryAisle).toBe('doing');
+    await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Write the brief\./)).toBeVisible();
+    // "Move to" puts it at the top of its new column.
+    const fix = await itemIn(scenario, 'Fix the login bug');
+    expect((await itemIn(scenario, 'Write the brief')).order).toBeLessThan(fix.order ?? 0);
+  });
+
+  test('moves a card with Shift+Arrow and reorders it in its column', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+
+    await browser.locator(await cardSelector(browser, 'Book the venue')).focus();
+    await browser.keyboard.press('Shift+ArrowUp');
+    await expect.poll(async () => {
+      const [book, brief] = [await itemIn(scenario, 'Book the venue'), await itemIn(scenario, 'Write the brief')];
+      return (book.order ?? 0) < (brief.order ?? 0);
+    }).toBe(true);
+
+    await browser.keyboard.press('Shift+ArrowRight');
+    await expect.poll(async () => (await itemIn(scenario, 'Book the venue')).groceryAisle).toBe('doing');
+    // Focus follows the card, so the next key still acts on it.
+    await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Book the venue\./)).toBeFocused();
+  });
+
+  test('marks a card done by dropping it on the Done rail', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+
+    const from = await centreOf(browser, await cardSelector(browser, 'Fix the login bug'));
+    const to = await centreOf(browser, '[data-board-done]');
+    await drag(browser, from, to);
+
+    await expect.poll(async () => (await itemIn(scenario, 'Fix the login bug')).checked).toBe(true);
+    await expect(screen.getByRole('button', /^Done, 1 card/)).toBeVisible();
+    await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Fix the login bug\./)).not.toBeVisible();
+  });
+
+  test('a cancelled drag puts the card back instead of dropping it', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+
+    const from = await centreOf(browser, await cardSelector(browser, 'Fix the login bug'));
+    const to = await centreOf(browser, '[data-board-done]');
+    // Remember the mouse's pointer id so the cancel below belongs to this drag.
+    await browser.evaluate(() => {
+      window.addEventListener('pointermove', e => { (window as unknown as { lastPointerId: number }).lastPointerId = e.pointerId; });
+      return null;
+    });
+    await browser.mouse.move(from.x, from.y);
+    await browser.mouse.down();
+    for (let i = 1; i <= 12; i++) {
+      await browser.mouse.move(from.x + ((to.x - from.x) * i) / 12, from.y + ((to.y - from.y) * i) / 12);
+    }
+    // The browser takes the gesture (a scroll, a system sheet): no drop.
+    // It fires over the Done rail, where a drop would mark the card done.
+    await browser.evaluate((at: { x: number; y: number }) => {
+      const pointerId = (window as unknown as { lastPointerId: number }).lastPointerId;
+      window.dispatchEvent(new PointerEvent('pointercancel', { pointerId, isPrimary: true, clientX: at.x, clientY: at.y }));
+      return null;
+    }, to);
+    await browser.mouse.up();
+    await browser.evaluate(() => new Promise<null>(r => setTimeout(() => r(null), 300)));
+
+    expect((await itemIn(scenario, 'Fix the login bug')).checked).toBeFalsy();
+    await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Fix the login bug\./)).toBeVisible();
+  });
+
+  test('marking the last card done leaves focus on its column', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, { ...BOARD, items: [{ name: 'Fix the login bug', groceryAisle: 'doing', order: 0 }] });
+    await expect(screen.getByRole('region', 'Doing')).toBeVisible();
+
+    await screen.getByRole('checkbox', 'Mark ‘Fix the login bug’ done').click();
+    await expect.poll(async () => (await itemIn(scenario, 'Fix the login bug')).checked).toBe(true);
+    await expect(screen.getByRole('button', 'Add card to Doing')).toBeFocused();
+  });
+
+  test('setting up a board keeps cards already filed in an aisle', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, { items: [{ name: 'Milk', groceryAisle: 'dairy' }, { name: 'Ship the release' }] });
+
+    await screen.getByRole('button', 'Board').click();
+    await screen.getByRole('button', 'Create board').click();
+    await expect(screen.getByRole('region', 'Waiting on me')).toBeVisible();
+
+    const state = await scenario.state();
+    expect(state.items.find(i => i.name === 'Milk')?.groceryAisle).toBe('dairy');
+    expect(state.lists[0].itemCategories?.some(c => c.id === 'dairy')).toBe(true);
+    expect(state.lists[0].itemCategories?.at(-1)?.id).toBe('other');
+    await expect(screen.getByRole('button', /^Milk\./)).toBeVisible();
+  });
+
+  test('on a phone, the Done page lines up with the other pages', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    await openList(scenario, screen, BOARD);
+    const pageLeft = (id: string) => browser.evaluate((pid: string) => {
+      const el = document.getElementById(`board-page-${pid}`);
+      return el ? Math.round(el.getBoundingClientRect().left) : -1;
+    }, id);
+
+    await expect.poll(() => pageLeft('planned')).toBe(16);
+    await browser.locator('#board-tab-done').click();
+    await expect.poll(() => pageLeft('done')).toBe(16);
+  });
+
+  test('on a phone, holding a card at the bottom of the screen scrolls down to later slots', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    const items = Array.from({ length: 40 }, (_, i) => ({ name: `Bulk ${String(i + 1).padStart(3, '0')}`, groceryAisle: 'planned', order: i }));
+    await openList(scenario, screen, { ...BOARD, items });
+    await expect(screen.getByRole('button', /^Bulk 001\./)).toBeVisible();
+
+    const from = await centreOf(browser, await cardSelector(browser, 'Bulk 001'));
+    await browser.mouse.move(from.x, from.y);
+    await browser.mouse.down();
+    for (let i = 1; i <= 12; i++) await browser.mouse.move(from.x, from.y + ((832 - from.y) * i) / 12);
+    await browser.evaluate(() => new Promise<null>(r => setTimeout(() => r(null), 1600)));
+    // The page has scrolled on; let go back inside the column.
+    for (let i = 1; i <= 6; i++) await browser.mouse.move(from.x, 832 - (232 * i) / 6);
+    await browser.mouse.up();
+
+    await expect.poll(async () => {
+      const state = await scenario.state();
+      const column = state.items.filter(i => i.groceryAisle === 'planned').sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      return column.findIndex(i => i.name === 'Bulk 001');
+    }).toBeGreaterThan(15);
+  });
+
+  test('marks a card done with its checkbox and back again from Done', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+
+    await screen.getByRole('checkbox', 'Mark ‘Write the brief’ done').click();
+    await expect.poll(async () => (await itemIn(scenario, 'Write the brief')).checked).toBe(true);
+
+    await screen.getByRole('button', /^Done, 1 card/).click();
+    await screen.getByRole('checkbox', 'Mark ‘Write the brief’ not done').click();
+    await expect.poll(async () => (await itemIn(scenario, 'Write the brief')).checked).toBe(false);
+    // It returns to its own column.
+    await expect(screen.getByRole('region', 'Planned').getByRole('button', /^Write the brief\./)).toBeVisible();
+  });
+
+  test('filters by a project tag, keeps it after a reload, and tags cards added under it', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, {
+      ...BOARD,
+      tags: [{ name: 'Boop', color: '#7c3aed' }, { name: '1Keep', color: '#0ea5e9' }],
+      items: [
+        { name: 'Write the brief', groceryAisle: 'planned', order: 0, tags: ['Boop'] },
+        { name: 'Book the venue', groceryAisle: 'planned', order: 1, tags: ['1Keep'] },
+        { name: 'Fix the login bug', groceryAisle: 'doing', order: 0, tags: ['Boop'] },
+      ],
+    });
+    // Tags show on the card and in its label.
+    await expect(screen.getByRole('button', /^Write the brief\. Planned\. Tagged Boop\./)).toBeVisible();
+
+    const boop = screen.getByRole('button', 'Boop, 2 open cards');
+    await boop.click();
+    await expect(boop).toHaveAttribute('aria-pressed', 'true');
+    await expect(screen.getByRole('button', /^Book the venue\./)).not.toBeVisible();
+    await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Fix the login bug\./)).toBeVisible();
+
+    // The chosen tag survives a reload.
+    await browser.reload();
+    await expect(screen.getByRole('button', 'Boop, 2 open cards')).toHaveAttribute('aria-pressed', 'true');
+    await expect(screen.getByRole('button', /^Write the brief\./)).toBeVisible();
+    await expect(screen.getByRole('button', /^Book the venue\./)).not.toBeVisible();
+
+    // A card added while filtered gets the tag, so it stays in view.
+    await screen.getByRole('button', 'Add card to Planned').click();
+    await screen.getByRole('textbox', 'New card in Planned').fill('Draft the post');
+    await browser.keyboard.press('Enter');
+    await expect.poll(async () => (await itemIn(scenario, 'Draft the post')).tags).toEqual(['tags:mocktag0']);
+    await expect(screen.getByRole('button', /^Draft the post\./)).toBeVisible();
+
+    // Keyboard: one Tab stop; arrows move between chips, and All cards clears the filter.
+    await screen.getByRole('button', 'Boop, 3 open cards').focus();
+    await browser.keyboard.press('Home');
+    await expect(screen.getByRole('button', 'All cards')).toBeFocused();
+    await browser.keyboard.press('Enter');
+    await expect(screen.getByRole('button', 'All cards')).toHaveAttribute('aria-pressed', 'true');
+    await expect(screen.getByRole('button', /^Book the venue\./)).toBeVisible();
+  });
+
+  test('a saved tag that no longer exists filters nothing and is forgotten', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, {
+      ...BOARD,
+      tags: [{ name: 'Boop', color: '#7c3aed' }],
+      storage: { 'boop.board.tag.lists:mocklist0': 'tags:deleted' },
+    });
+    await expect(screen.getByRole('button', 'All cards')).toHaveAttribute('aria-pressed', 'true');
+    await expect(screen.getByRole('button', /^Book the venue\./)).toBeVisible();
+    await expect(screen.getByRole('button', /^Fix the login bug\./)).toBeVisible();
+    await expect.poll(() => browser.evaluate(() => localStorage.getItem('boop.board.tag.lists:mocklist0'))).toBe(null);
+  });
+});

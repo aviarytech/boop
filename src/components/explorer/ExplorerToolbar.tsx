@@ -35,6 +35,7 @@ const VERIFY_OPTIONS: { value: ExplorerVerification; label: string }[] = [
   { value: "verified", label: "Verified" },
   { value: "anchored", label: "Anchored" },
   { value: "pending", label: "Pending" },
+  { value: "unverified", label: "Unverified" },
 ];
 
 const COLUMN_LABELS: Record<keyof ColumnPrefs, string> = {
