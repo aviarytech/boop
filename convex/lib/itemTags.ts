@@ -61,7 +61,15 @@ export function tagErrorMessage(error: unknown): string | null {
   return data.code === "TAG" && typeof data.message === "string" ? data.message : null;
 }
 
-const key = (name: string) => name.trim().toLowerCase();
+/**
+ * The matching key of a tag name: compatibility-normalized (NFKC, so a built-in
+ * "é" and "e" plus an accent, or full-width "Ｐｒｉｎｔ" and "Print", are one name),
+ * runs of whitespace (a non-breaking space too) collapsed to one space, trimmed,
+ * lower-cased. toLowerCase is locale-free, so "Straße"/"STRASSE" and
+ * "İstanbul"/"istanbul" stay two names.
+ */
+export const tagNameKey = (name: string) => name.normalize("NFKC").replace(/\s+/gu, " ").trim().toLowerCase();
+const key = tagNameKey;
 
 /**
  * One list never holds two tags whose names differ only in case ("Print" and

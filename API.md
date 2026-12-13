@@ -335,12 +335,18 @@ A move is compared as the Board shows it (no column, a deleted column and
   back always works. A list holds at most 50 tags: a new name past that is
   refused, while names the list already has keep working. The app's own tag
   editor keeps the same name rule and caps, and refuses to create or rename a
-  tag to a name another tag on the list has in a different case, so a list
-  never holds both `"Print"` and `"print"`. (Lists made before this rule may
+  tag to a name another tag on the list already has, so a list never holds
+  both `"Print"` and `"print"`. Names match ignoring case, surrounding spaces,
+  repeated or non-breaking spaces, and Unicode compatibility forms (NFKC: an
+  accent typed separately, full-width letters); `"Straße"` and `"STRASSE"`
+  stay two names. (Lists made before this rule may
   still hold such a pair; the API files a name under the older of the two.)
 - Every tag refusal is `400 { "error": "...", "code": "tag" }` and writes
-  nothing. Near the cap, a key that can write but not read can still tell
-  whether a name already exists (it is accepted rather than refused).
+  nothing. A key that can write but not read can still tell whether a name
+  already exists on the list, at any tag count and in any case: the tag
+  editor's create refuses a name the list has (without echoing its stored
+  spelling), and near the cap the API accepts it rather than refusing. A wrong
+  guess creates the tag.
 - On update, `tags` **replaces** the item's whole tag set; `[]` or `null`
   clears it (the tags stay on the list). To add one tag, send the item's
   current `tags` from the read plus the new name. The same set in another

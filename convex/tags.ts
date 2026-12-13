@@ -15,7 +15,7 @@ import type { Doc } from "./_generated/dataModel";
 
 // Predefined tag colors (shared with the API's tag-by-name path).
 export { TAG_COLORS } from "./lib/itemTags";
-import { MAX_TAGS_PER_ITEM, MAX_TAGS_PER_LIST, TagError, duplicateTagMessage, findTagNamed, itemTagCapMessage, tagCapMessage, tagNameMessage, validTagName } from "./lib/itemTags";
+import { MAX_TAGS_PER_ITEM, MAX_TAGS_PER_LIST, TagError, duplicateTagMessage, findTagNamed, itemTagCapMessage, tagNameKey, tagCapMessage, tagNameMessage, validTagName } from "./lib/itemTags";
 
 /**
  * Create a new tag for a list.
@@ -80,8 +80,12 @@ export const { public: updateTag, internal: updateTagInternal } = actorMutation(
       const name = args.name.trim();
       if (!validTagName(name)) throw new TagError(tagNameMessage());
       // Another tag on the list may not have this name in any case; changing this tag's own capitals is fine.
-      const tags = await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", tag.listId)).collect();
-      if (findTagNamed(tags, name, args.tagId)) throw new TagError(duplicateTagMessage());
+      // A name that keeps this tag's key is never refused: on an older list holding both "Print" and
+      // "print", either can still be saved as it is (a client sending the whole tag back, say).
+      if (tagNameKey(name) !== tagNameKey(tag.name)) {
+        const tags = await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", tag.listId)).collect();
+        if (findTagNamed(tags, name, args.tagId)) throw new TagError(duplicateTagMessage());
+      }
       updates.name = name;
     }
     if (args.color !== undefined) updates.color = args.color;

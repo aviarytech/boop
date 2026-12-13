@@ -311,4 +311,41 @@ test("findTagNamed matches ignoring case and surrounding spaces, and skips the t
   assert.equal(findTagNamed(tags, "Print", "A"), undefined, "a tag doesn't clash with itself");
   assert.equal(findTagNamed(tags, "Prints"), undefined);
   assert.equal(findTagNamed(tags, "   "), undefined);
+  // Names that look the same are one name: NFKC, and runs of (non-breaking) spaces.
+  const look = [{ _id: "C", name: "Caf\u00e9" }, { _id: "J", name: "Print job" }, { _id: "S", name: "Stra\u00dfe" }];
+  assert.equal(findTagNamed(look, "Cafe\u0301")?._id, "C", "an accent typed separately");
+  assert.equal(findTagNamed(look, "\uff30\uff52\uff49\uff4e\uff54 JOB")?._id, "J", "full-width letters");
+  assert.equal(findTagNamed(look, "print  job")?._id, "J", "two spaces");
+  assert.equal(findTagNamed(look, "Print\u00a0job")?._id, "J", "a non-breaking space");
+  assert.equal(findTagNamed(look, "STRASSE"), undefined, "no locale folding: \u00df stays apart from SS");
+});
+
+test("on an older list holding both \"Print\" and \"print\", either tag can still be saved as it is", async () => {
+  const ctx = make();
+  ctx.rows.tags.push(
+    { _id: "P1", listId: "L", name: "Print", color: "#ef4444", createdByDid: "did:owner", createdAt: 1 },
+    { _id: "P2", listId: "L", name: "print", color: "#3b82f6", createdByDid: "did:owner", createdAt: 2 },
+  );
+  const update = args => modules.tags.updateTagInternal._handler(ctx, { apiKey: "key-owner", ...args });
+  await update({ tagId: "P2", name: "print", color: "#ffffff" });
+  await update({ tagId: "P1", name: "Print" });
+  const p2 = ctx.rows.tags.find(t => t._id === "P2");
+  assert.equal(p2.color, "#ffffff", "the colour sent with the unchanged name is saved");
+  await update({ tagId: "P2", name: "Print (old)" });
+  assert.equal(p2.name, "Print (old)", "renaming one of the pair apart works");
+  await assert.rejects(() => update({ tagId: "P2", name: "PRINT" }), /already has a tag with that name/, "and it can't be renamed back onto the other");
+});
+
+test("the app's tag editor refuses names that only look different, and the API files them under the existing tag", async () => {
+  const ctx = make();
+  const create = name => modules.tags.createTagInternal._handler(ctx, { apiKey: "key-owner", listId: "L", name, color: "#000000" });
+  for (const name of ["Secret\u00a0tag", "Secret  tag", "\uff33\uff45\uff43\uff52\uff45\uff54 tag"]) {
+    await assert.rejects(() => create(name), /already has a tag with that name/, JSON.stringify(name));
+  }
+  assert.equal(listTags(ctx).length, 1);
+  const response = await add(ctx, { listId: "L", name: "Look-alike", tags: ["secret\u00a0TAG"] });
+  assert.equal(response.status, 200);
+  const { itemId } = await response.json();
+  assert.deepEqual(tagNames(ctx, itemId), ["Secret tag"], "filed under the stored tag");
+  assert.equal(listTags(ctx).length, 1);
 });

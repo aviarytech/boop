@@ -184,8 +184,8 @@ export function TagSelector({
             className="w-full px-3 py-1.5 bg-[var(--boop-card)] border border-[var(--boop-line)] rounded text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
           />
           {sameNameTag && (
-            <p id="tag-name-taken" role="alert" className="text-xs text-red-600">
-              This list already has the tag “{sameNameTag.name}”. Tag names ignore capitals, so pick that tag above instead.
+            <p id="tag-name-taken" role="alert" className="text-xs text-red-600 dark:text-red-400">
+              This list already has the tag “{sameNameTag.name}”. Tag names ignore capitals, so use that tag above.
             </p>
           )}
 

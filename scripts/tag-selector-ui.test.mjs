@@ -54,7 +54,8 @@ test('a name the list already has in another case is refused before anything is 
   for (const name of ['print', 'PRINT', '  pRiNt ', 'Print']) {
     type(name);
     const alert = view.getByRole('alert');
-    assert.match(alert.textContent, /already has the tag “Print”/, JSON.stringify(name));
+    assert.match(alert.textContent, /already has the tag “Print”.*use that tag above/, JSON.stringify(name));
+    assert.match(alert.className, /dark:text-red-400/, 'readable on the dark panel');
     assert.equal(input.getAttribute('aria-invalid'), 'true');
     assert.equal(input.getAttribute('aria-describedby'), alert.id);
     assert.equal(create.disabled, true, 'Create is off');

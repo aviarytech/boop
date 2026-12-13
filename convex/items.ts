@@ -17,7 +17,7 @@ import { MAX_NOTE_LENGTH, isNote } from "./lib/noteBody";
 import { CategoryError, MAX_CATEGORY_ID_LENGTH, boardColumnOf, materialiseCategories, requireColumn } from "./lib/itemCategories";
 import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, itemUpdated, recordActions, type ListRef } from "./lib/actionRecords";
 import type { ItemDetailChanges } from "../shared/actionRecord";
-import { MAX_TAGS_PER_ITEM, TagError, itemTagCapMessage, requireTagNames, resolveTagNames, tagNamesOf } from "./lib/itemTags";
+import { MAX_TAGS_PER_ITEM, TagError, itemTagCapMessage, requireTagNames, resolveTagNames, tagNameKey, tagNamesOf } from "./lib/itemTags";
 
 /** The Board shows top-level cards only, so a sub-item takes no column. */
 const SUB_ITEM_COLUMN = "Sub-items have no column: the board shows top-level items only. Set column on the parent item.";
@@ -343,7 +343,7 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
       columnBefore = boardColumnOf(item.groceryAisle, categories);
       if (target !== columnBefore) after.column = target;
     }
-    // Tags are a set: compared ignoring order and case, recorded as the stored
+    // Tags are a set: compared ignoring order and case (tagNameKey), recorded as the stored
     // names. Tags are only created once the set is known to change.
     let tagsBefore: string[] | undefined;
     let tagIds: Id<"tags">[] | undefined;
@@ -351,7 +351,7 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
       const listTags = await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", item.listId)).collect();
       const byId = new Map(listTags.map((tag) => [tag._id as string, tag]));
       tagsBefore = tagNamesOf(item.tags, byId);
-      const keys = (names: string[]) => JSON.stringify([...new Set(names.map((n) => n.toLowerCase()))].sort());
+      const keys = (names: string[]) => JSON.stringify([...new Set(names.map(tagNameKey))].sort());
       if (keys(tagsBefore) !== keys(tagNames)) {
         tagIds = await resolveTagNames(ctx, item.listId, tagNames, ctx.actor.did);
         const stored = new Map((await Promise.all(tagIds.map((id) => ctx.db.get(id)))).filter((t) => t !== null).map((t) => [t._id as string, t]));
