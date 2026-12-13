@@ -57,6 +57,8 @@ export type ItemDetailChanges = {
   dueDate?: number | null;
   /** Board column (item category) id; "other" is "No column". */
   column?: string;
+  /** The item's whole tag set, by name ([] when cleared). */
+  tags?: string[];
 };
 
 export type ActionType = ActionChange["action"];

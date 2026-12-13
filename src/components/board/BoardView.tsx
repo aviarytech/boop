@@ -26,10 +26,11 @@ import {
   orderAt,
   placeAt,
   subItemProgress,
+  tagCounts,
   type BoardColumnData,
   NO_COLUMN_LABEL,
 } from "./boardModel";
-import { BoardCard, type BoardCardItem, type Density } from "./BoardCard";
+import { BoardCard, type BoardCardItem, type CardTag, type Density } from "./BoardCard";
 import { BoardCardMenu } from "./BoardCardMenu";
 import { BoardColumn, type ComposerPlace } from "./BoardColumn";
 import { BoardColumnPicker } from "./BoardColumnPicker";
@@ -47,7 +48,7 @@ export interface BoardViewProps {
   did: string;
   legacyDid?: string;
   canEdit: boolean;
-  addItem: (args: { name: string; createdByDid: string; legacyDid?: string; createdAt: number; groceryAisle?: string; order?: number }) => Promise<void>;
+  addItem: (args: { name: string; createdByDid: string; legacyDid?: string; createdAt: number; groceryAisle?: string; order?: number; tagIds?: Id<"tags">[] }) => Promise<void>;
   updateItem: (args: { itemId: Id<"items">; userDid: string; legacyDid?: string; [key: string]: unknown }) => Promise<void>;
   checkItem: (itemId: Id<"items">, did: string, legacyDid?: string) => Promise<void>;
   uncheckItem: (itemId: Id<"items">, did: string, legacyDid?: string) => Promise<void>;
@@ -63,6 +64,8 @@ export interface BoardViewProps {
 const DENSITY_KEY = "boop.board.density";
 const doneKey = (listId: string) => `boop.board.done.${listId}`;
 const groceryKey = (listId: string) => `boop.board.grocery.${listId}`;
+/** The tag filter chosen on this device for this list (a tag id), kept across reloads. */
+const tagKey = (listId: string) => `boop.board.tag.${listId}`;
 
 function readStorage(key: string): string | null {
   try {
@@ -146,8 +149,21 @@ export function BoardView({
   const [text, setText] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
   const myDids = useMemo(() => [did, legacyDid].filter((d): d is string => !!d), [did, legacyDid]);
-  const filter = useMemo(() => ({ assignedTo: mine ? myDids : undefined, text }), [mine, myDids, text]);
-  const filtered = mine || text.trim().length > 0;
+  // Tag filter: one tag at a time (a project), stored per list on this device.
+  const listTags = useQuery(api.tags.getListTags, { listId });
+  const [chosenTag, setChosenTag] = useState<string | null>(() => readStorage(tagKey(listId)));
+  // While tags load, keep the stored choice so a reload doesn't flash every card;
+  // once they have loaded, a tag that has since been deleted filters nothing.
+  const activeTag = chosenTag && (listTags === undefined || listTags.some((t) => t._id === chosenTag)) ? chosenTag : null;
+  const chooseTag = useCallback((id: string | null) => {
+    setChosenTag(id);
+    writeStorage(tagKey(listId), id);
+  }, [listId]);
+  const filter = useMemo(
+    () => ({ assignedTo: mine ? myDids : undefined, text, tagId: activeTag ?? undefined }),
+    [mine, myDids, text, activeTag]
+  );
+  const filtered = mine || text.trim().length > 0 || !!activeTag;
 
   // ── Data ─────────────────────────────────────────────────────────────────
   const columns = useMemo(() => groupBoard(items, ownColumns ? itemCategories : undefined, filter), [items, ownColumns, itemCategories, filter]);
@@ -158,6 +174,26 @@ export function BoardView({
     [items, myDids]
   );
   const checkedCount = items.filter((i) => i.checked).length;
+  const countsByTag = useMemo(() => tagCounts(items), [items]);
+  const sortedTags = useMemo(
+    () => [...(listTags ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true })),
+    [listTags]
+  );
+  // Each card's tags as names and colours. The array for a card is reused while
+  // its tags are unchanged, so a memoised card does not re-render for nothing.
+  const cardTagCache = useRef(new Map<string, { key: string; tags: CardTag[] }>());
+  const cardTagsOf = useCallback((item: Item): CardTag[] | undefined => {
+    if (!item.tags?.length || !listTags) return undefined;
+    const tags = item.tags.flatMap((id) => {
+      const tag = listTags.find((t) => t._id === id);
+      return tag ? [{ id: tag._id as string, name: tag.name, color: tag.color }] : [];
+    });
+    const key = tags.map((t) => `${t.id}\u0000${t.name}\u0000${t.color}`).join("\u0001");
+    const cached = cardTagCache.current.get(item._id);
+    if (cached && cached.key === key) return cached.tags;
+    cardTagCache.current.set(item._id, { key, tags });
+    return tags;
+  }, [listTags]);
   const userColumns = columns.filter((c) => c.category.id !== OTHER_CATEGORY_ID);
 
   const dids = useMemo(() => {
@@ -343,13 +379,15 @@ export function BoardView({
           createdAt: Date.now(),
           groceryAisle: columnId,
           order: orderAt(siblings, place === "top" ? 0 : siblings.length),
+          // A card added under a tag filter gets that tag, so it stays in view.
+          ...(activeTag ? { tagIds: [activeTag as Id<"tags">] } : {}),
         });
         announce(`Added ‘${name}’ to ${col?.category.name ?? "the board"}.`);
       } catch (e) {
         showGlobalToast(errorText(e, "Couldn't add the card. Try again."), "error");
       }
     },
-    [columnById, addItem, did, legacyDid, announce]
+    [columnById, addItem, did, legacyDid, announce, activeTag]
   );
 
   // ── Column edits ─────────────────────────────────────────────────────────
@@ -603,6 +641,7 @@ export function BoardView({
         columnName={columnName}
         names={names}
         progress={progress.get(item._id)}
+        tags={cardTagsOf(item)}
         density={density}
         tabbable={tabbableId === item._id}
         isSource={drag.state?.itemId === item._id}
@@ -787,6 +826,52 @@ export function BoardView({
           </button>
         )}
       </div>
+
+      {/* Tag filter: one chip per tag (a project, say). Tap one to show only its
+          cards; tap it again, or All tags, to clear. Combines with Mine and the text filter. */}
+      {sortedTags.length > 0 && (
+        <div
+          role="group"
+          aria-label="Filter by tag"
+          data-board-tag-filter
+          className={`mb-4 flex items-center gap-1.5 ${phone ? "-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none]" : "flex-wrap"}`}
+        >
+          <button
+            type="button"
+            aria-pressed={!activeTag}
+            onClick={() => {
+              chooseTag(null);
+              announce("Showing cards with any tag.");
+            }}
+            className={`board-focus inline-flex h-9 flex-none items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold transition-colors ${!activeTag ? "bg-[var(--boop-ink)] text-[var(--boop-card)]" : "text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"}`}
+          >
+            All tags
+          </button>
+          {sortedTags.map((tag) => {
+            const pressed = activeTag === tag._id;
+            const count = countsByTag.get(tag._id) ?? 0;
+            return (
+              <button
+                key={tag._id}
+                type="button"
+                aria-pressed={pressed}
+                aria-label={`${tag.name}, ${count} open ${count === 1 ? "card" : "cards"}`}
+                title={tag.name}
+                onClick={() => {
+                  const next = pressed ? null : tag._id;
+                  chooseTag(next);
+                  announce(next ? `Showing cards tagged ${tag.name}.` : "Showing cards with any tag.");
+                }}
+                className={`board-focus inline-flex h-9 flex-none items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold transition-colors pl-3 ${pressed ? "bg-[var(--boop-ink)] text-[var(--boop-card)]" : "text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"}`}
+              >
+                <span aria-hidden="true" className="h-2.5 w-2.5 flex-none rounded-full" style={{ backgroundColor: tag.color }} />
+                <span className="max-w-[10rem] truncate">{tag.name}</span>
+                <span aria-hidden="true" className={`tabular-nums ${pressed ? "opacity-80" : "text-[var(--boop-muted)]"}`}>{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {phone ? (
         <>

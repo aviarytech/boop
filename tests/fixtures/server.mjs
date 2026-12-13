@@ -86,14 +86,25 @@ async function seed(options) {
     ...(i === 0 && options.itemCategories ? { itemCategories: options.itemCategories } : {}),
     ...(i === 0 && options.itemViewMode ? { itemViewMode: options.itemViewMode } : {}),
   }));
+  // The first list's tags; items name theirs, as the API does.
+  const tags = (options.tags ?? []).map((tag, i) => ({
+    _id: `tags:mocktag${i}`, _creationTime: i + 1, listId: 'lists:mocklist0',
+    name: tag.name, color: tag.color, createdByDid: user.did, createdAt: i + 1,
+  }));
+  const tagIdOf = name => {
+    const tag = tags.find(t => t.name === name);
+    if (!tag) throw new Error(`No fixture tag named ${name}`);
+    return tag._id;
+  };
   const items = (options.items ?? []).map((item, i) => ({
     _id: `items:mockitem${i}`, _creationTime: i + 1, listId: 'lists:mocklist0',
     name: item.name, checked: item.checked ?? false, createdByDid: user.did,
     createdAt: i + 1, updatedAt: i + 1, order: item.order ?? i,
     ...(item.groceryAisle ? { groceryAisle: item.groceryAisle } : {}),
+    ...(item.tags?.length ? { tags: item.tags.map(tagIdOf) } : {}),
     ...(item.checked ? { checkedByDid: user.did, checkedAt: i + 1 } : {}),
   }));
-  const account = { key, token, options, lists, items, published: options.published ?? false,
+  const account = { key, token, options, lists, items, tags, published: options.published ?? false,
     sequence: 0, receipts: [], calls: [], errors: [], refusals: [], nextId: 0, offline: false, dropReplayResponses: 0,
     actionRecords: [], heldBoardSetups: [] };
   for (const list of lists) await recordAction(account, { action: 'list.created', subject: { createdAt: list.createdAt },
@@ -175,8 +186,8 @@ function query(account, path, args) {
     case 'templates:getUserTemplates':
     case 'bitcoinAnchors:getItemAnchors':
     case 'items:getSubItems':
-    case 'comments:getItemComments':
-    case 'tags:getListTags': return [];
+    case 'comments:getItemComments': return [];
+    case 'tags:getListTags': return account.tags.filter(t => t.listId === args.listId);
     default: throw new Error(`Unimplemented fixture query: ${path}`);
   }
 }
@@ -289,7 +300,8 @@ async function apply(account, endpoint, args) {
         name: args.name, checked: false, createdByDid: user.did,
         createdAt: args.createdAt, updatedAt: args.createdAt,
         order: Number.isFinite(args.order) ? args.order : account.items.length,
-        ...(args.groceryAisle ? { groceryAisle: args.groceryAisle } : {}) });
+        ...(args.groceryAisle ? { groceryAisle: args.groceryAisle } : {}),
+        ...(args.tagIds?.length ? { tags: args.tagIds } : {}) });
       await recordAction(account, { action: 'item.created', subject: { listId: args.listId },
         after: { name: args.name } }, itemAttested(account, account.items.at(-1)));
       break;

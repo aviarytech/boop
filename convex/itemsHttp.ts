@@ -7,6 +7,7 @@ import { authenticatedRequest } from "./lib/actor";
 import { jsonResponse, errorResponse, handlerErrorResponse } from "./lib/httpResponses";
 import { ADD_DESCRIPTION_MAX, EDIT_DESCRIPTION_MAX, NAME_MAX, URL_MAX, isValidDueDate, isWebUrl } from "./lib/itemFields";
 import { MAX_CATEGORY_ID_LENGTH } from "./lib/itemCategories";
+import { parseTagNames } from "./lib/itemTags";
 
 const PRIORITIES = ["high", "medium", "low"] as const;
 type Priority = (typeof PRIORITIES)[number];
@@ -85,8 +86,11 @@ async function readJsonObject(request: Request): Promise<Record<string, unknown>
  *
  * Request: { "listId": "...", "name": "...", "description"?: "...",
  *   "priority"?: "high" | "medium" | "low", "url"?: "...", "dueDate"?: <ms>,
- *   "column"?: "<column id>" }
+ *   "column"?: "<column id>", "tags"?: ["<tag name>", ...] }
  * `column` files the card in that Board column; 400 if the list has no such column.
+ * `tags` labels it by name (e.g. its project). Names match the list's tags
+ * ignoring case; a name the list lacks becomes a new tag on that list
+ * (convex/lib/itemTags.ts has the rule and limits).
  * Response: { "itemId": "..." }
  */
 export const addItem = httpAction(async (ctx, request) => {
@@ -105,6 +109,8 @@ export const addItem = httpAction(async (ctx, request) => {
     if (typeof details === "string") return errorResponse(request, details);
     const column = parseColumn(body.column, false);
     if (column && typeof column === "object") return errorResponse(request, column.error);
+    const tagNames = parseTagNames(body.tags, false);
+    if (tagNames && !Array.isArray(tagNames)) return errorResponse(request, tagNames.error);
 
     // Call the mutation with server-verified acting DID
     const itemId = await ctx.runMutation(internal.items.addItemInternal, {
@@ -114,6 +120,7 @@ export const addItem = httpAction(async (ctx, request) => {
       createdAt: Date.now(),
       ...(details as { description?: string; priority?: Priority; url?: string; dueDate?: number }),
       ...(typeof column === "string" ? { column } : {}),
+      ...(tagNames ? { tagNames } : {}),
     });
 
     return jsonResponse(request, { itemId });
@@ -137,8 +144,12 @@ export const addItem = httpAction(async (ctx, request) => {
  * Request: { "itemId": "...", "name"?: "...", "description"?: "..." | null,
  *   "priority"?: "high" | "medium" | "low" | null, "url"?: "..." | null,
  *   "dueDate"?: <ms> | null, "column"?: "<column id>" | null,
+ *   "tags"?: ["<tag name>", ...] | null,
  *   "expectedName"?: "...", "expectedColumn"?: "<column id>" }
  *   (null clears a field; a null column is "No column")
+ * `tags` replaces the item's whole tag set ([] or null clears); send the
+ * current tags from the read plus the new one to add a tag. New names become
+ * tags on the list, as on add. A tag change is recorded as `tags` (names).
  * An unknown column is 400. A column change is recorded like any other field.
  * `expectedName` / `expectedColumn` apply the edit only if the item's name /
  * Board column is still that, otherwise 409 { code: "conflict" }: how an agent
@@ -160,8 +171,10 @@ export const updateItem = httpAction(async (ctx, request) => {
     if (typeof details === "string") return errorResponse(request, details);
     const column = parseColumn(body.column, true);
     if (column && typeof column === "object") return errorResponse(request, column.error);
-    if (name === undefined && column === undefined && Object.keys(details).length === 0) {
-      return errorResponse(request, "Provide at least one of name, description, priority, url, dueDate, column");
+    const tagNames = parseTagNames(body.tags, true);
+    if (tagNames && !Array.isArray(tagNames)) return errorResponse(request, tagNames.error);
+    if (name === undefined && column === undefined && tagNames === undefined && Object.keys(details).length === 0) {
+      return errorResponse(request, "Provide at least one of name, description, priority, url, dueDate, column, tags");
     }
 
     const result = await ctx.runMutation(internal.items.editItemInternal, {
@@ -171,6 +184,7 @@ export const updateItem = httpAction(async (ctx, request) => {
       ...(expectedName !== undefined ? { expectedName } : {}),
       ...(expectedColumn !== undefined ? { expectedColumn } : {}),
       ...(column !== undefined ? { column } : {}),
+      ...(tagNames !== undefined ? { tagNames } : {}),
       ...details,
     });
     return jsonResponse(request, result.changed ? { success: true, changed: result.changed } : { success: true });

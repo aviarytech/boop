@@ -130,8 +130,8 @@ curl -sS ${API_BASE}/api/v1/lists -H "X-API-Key: $BOOP_API_KEY"
               <tr><th>Endpoint</th><th>Body</th><th>Does</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>POST /api/items/add</code></td><td><code>{'{listId, name, column?}'}</code></td><td>Add an item</td></tr>
-              <tr><td><code>POST /api/items/update</code></td><td><code>{'{itemId, name?, description?, priority?, url?, dueDate?, column?, expectedName?, expectedColumn?}'}</code></td><td>Edit an item</td></tr>
+              <tr><td><code>POST /api/items/add</code></td><td><code>{'{listId, name, column?, tags?}'}</code></td><td>Add an item</td></tr>
+              <tr><td><code>POST /api/items/update</code></td><td><code>{'{itemId, name?, description?, priority?, url?, dueDate?, column?, tags?, expectedName?, expectedColumn?}'}</code></td><td>Edit an item</td></tr>
               <tr><td><code>POST /api/items/check</code></td><td><code>{'{itemId}'}</code></td><td>Complete an item</td></tr>
               <tr><td><code>POST /api/items/uncheck</code></td><td><code>{'{itemId}'}</code></td><td>Reopen an item</td></tr>
               <tr><td><code>POST /api/items/remove</code></td><td><code>{'{itemId}'}</code></td><td>Delete an item</td></tr>

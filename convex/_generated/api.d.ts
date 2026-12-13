@@ -65,6 +65,7 @@ import type * as lib_didLogAuth from "../lib/didLogAuth.js";
 import type * as lib_httpResponses from "../lib/httpResponses.js";
 import type * as lib_itemCategories from "../lib/itemCategories.js";
 import type * as lib_itemFields from "../lib/itemFields.js";
+import type * as lib_itemTags from "../lib/itemTags.js";
 import type * as lib_jwt from "../lib/jwt.js";
 import type * as lib_listGrants from "../lib/listGrants.js";
 import type * as lib_noteBody from "../lib/noteBody.js";
@@ -173,6 +174,7 @@ declare const fullApi: ApiFromModules<{
   "lib/httpResponses": typeof lib_httpResponses;
   "lib/itemCategories": typeof lib_itemCategories;
   "lib/itemFields": typeof lib_itemFields;
+  "lib/itemTags": typeof lib_itemTags;
   "lib/jwt": typeof lib_jwt;
   "lib/listGrants": typeof lib_listGrants;
   "lib/noteBody": typeof lib_noteBody;

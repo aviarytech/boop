@@ -25,6 +25,8 @@ export interface BoardItem {
   dueDate?: number;
   assigneeDid?: string;
   assigneeDids?: string[];
+  /** Tag ids (the list's `tags` rows). */
+  tags?: string[];
 }
 
 export interface BoardColumnData<T extends BoardItem> {
@@ -55,6 +57,8 @@ export interface BoardFilter {
   /** Only cards assigned to one of these DIDs (the viewer's current and legacy DID). */
   assignedTo?: string[];
   text?: string;
+  /** Only cards carrying this tag id. */
+  tagId?: string;
 }
 
 export function matchesFilter(item: BoardItem, filter: BoardFilter): boolean {
@@ -64,7 +68,18 @@ export function matchesFilter(item: BoardItem, filter: BoardFilter): boolean {
   }
   const text = filter.text?.trim().toLowerCase();
   if (text && !item.name.toLowerCase().includes(text)) return false;
+  if (filter.tagId && !item.tags?.includes(filter.tagId)) return false;
   return true;
+}
+
+/** Open top-level cards per tag id, for the tag chips' counts. */
+export function tagCounts(items: readonly BoardItem[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    if (item.checked || item.parentId) continue;
+    for (const id of new Set(item.tags ?? [])) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /**
@@ -212,9 +227,11 @@ export function cardLabel(
   columnName: string,
   names: string[],
   progress?: { done: number; total: number },
-  now: number = Date.now()
+  now: number = Date.now(),
+  tagNames: string[] = []
 ): string {
   const parts = [item.name, columnName];
+  if (tagNames.length) parts.push(`Tagged ${tagNames.join(", ")}`);
   if (names.length) parts.push(`Assigned to ${names.join(", ")}`);
   if (item.priority === "high") parts.push("High priority");
   const due = dueChip(item.dueDate, now);
