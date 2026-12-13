@@ -9,13 +9,9 @@ const config: CapacitorConfig = {
     // Use https scheme on both platforms for proper cookie/CORS handling
     androidScheme: 'https',
     iosScheme: 'https',
-    // Production Convex deployment (VITE_CONVEX_URL on boop.ad): .convex.cloud serves
-    // functions, .convex.site serves HTTP actions. allowNavigation only governs WebView
-    // navigation; fetch and WebSocket traffic do not depend on it.
-    allowNavigation: [
-      'effervescent-jay-955.convex.cloud',
-      'effervescent-jay-955.convex.site',
-    ],
+    // No allowNavigation: a listed host's pages could open inside the app with access to
+    // the native plugins, and nothing navigates the WebView to another host (fetch and
+    // WebSocket traffic do not depend on this list). Other links open in the system browser.
   },
   plugins: {
     CapacitorHttp: {

@@ -35,7 +35,11 @@ jobs:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
 
       - name: Build web app
-        run: npm run build
+        # The native apps have no server to inject the HTTP-actions URL, and Pricing reads
+        # VITE_CONVEX_HTTP_URL directly, so derive it from VITE_CONVEX_URL (.cloud -> .site).
+        run: |
+          export VITE_CONVEX_HTTP_URL="${VITE_CONVEX_URL/.convex.cloud/.convex.site}"
+          npm run build
         env:
           # Release builds use real URL; PR/push builds use placeholder (native code compile check only)
           VITE_CONVEX_URL: ${{ secrets.VITE_CONVEX_URL || 'https://placeholder.convex.cloud' }}
@@ -178,7 +182,8 @@ jobs:
             -alias smoke-test -keyalg RSA -keysize 2048 -validity 1 \
             -dname "CN=Boop CI smoke test (throwaway)" \
             -storepass:env BOOP_ANDROID_KEYSTORE_PASSWORD -keypass:env BOOP_ANDROID_KEY_PASSWORD
-          BOOP_VERSION_CODE="${{ github.run_number }}" BOOP_VERSION_NAME=0.0.0-ci \
+          # No job summary: this is not a release.
+          GITHUB_STEP_SUMMARY='' BOOP_VERSION_CODE="${{ github.run_number }}" BOOP_VERSION_NAME=0.0.0-ci \
             BOOP_OUT_DIR="$RUNNER_TEMP/android-smoke" bash scripts/android-release-build.sh
           rm -f "$BOOP_ANDROID_KEYSTORE_PATH"
 
@@ -216,6 +221,9 @@ jobs:
 
       - uses: actions/checkout@v4
         if: steps.signing.outputs.ready == 'true'
+        with:
+          # Keep the write token out of .git/config while npm and Gradle run; gh uses GH_TOKEN.
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         if: steps.signing.outputs.ready == 'true'

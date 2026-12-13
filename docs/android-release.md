@@ -9,6 +9,11 @@ files to the release:
 
 Both are also kept as a workflow artifact named `android-release-<version>`.
 
+Both files are signed with the *upload* key. Copies installed from Google Play are re-signed
+with Google's app-signing key, so a phone with the sideloaded APK cannot update to the Play
+build (or the other way round) without uninstalling first, which clears the app's local data.
+Use the APK for testers; use Play for everyone else.
+
 ## Versions
 
 - `versionName` is the release tag without a leading `v` (`v1.0.11` becomes `1.0.11`).
@@ -27,13 +32,13 @@ exist the job skips with a warning, and the rest of the release (iOS) is unaffec
 | --- | --- |
 | `ANDROID_KEYSTORE_BASE64` | The upload keystore (`.jks`), base64-encoded: `base64 -i upload.jks \| pbcopy` on macOS |
 | `ANDROID_KEYSTORE_PASSWORD` | The keystore password |
-| `ANDROID_KEY_ALIAS` | The alias of the upload key inside the keystore |
+| `ANDROID_KEY_ALIAS` | The alias of the upload key inside the keystore. GitHub masks secret values everywhere in the logs, so pick something distinctive such as `boop-upload`, not a common word like `upload` |
 | `ANDROID_KEY_PASSWORD` | The password of that key (often the same as the keystore password) |
 
 To make a new upload key (keep the file and passwords out of the repo):
 
 ```sh
-keytool -genkeypair -keystore upload.jks -storetype PKCS12 -alias upload \
+keytool -genkeypair -keystore upload.jks -storetype PKCS12 -alias boop-upload \
   -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Boop"
 ```
 
@@ -44,7 +49,7 @@ Play Console shows under App integrity → Upload key certificate.
 ## What the job checks
 
 `scripts/android-release-build.sh` builds `bundleRelease` and `assembleRelease`, then fails
-unless the APK passes `apksigner verify` with the keystore's certificate and the AAB passes
-`jarsigner -verify`. Every pull request runs the same script with a throwaway key generated on
+unless the APK passes `apksigner verify`, the AAB passes `jarsigner -verify`, and both are
+signed by the keystore's certificate and nothing else. Every pull request runs the same script with a throwaway key generated on
 the runner (the "Signed release smoke test" step), so a broken signing setup shows up before a
 release does.

@@ -32,6 +32,9 @@ out_dir="${BOOP_OUT_DIR:-android-release}"
 mkdir -p "$out_dir"
 out_dir="$(cd "$out_dir" && pwd)"
 
+# Clear earlier outputs so a stale file from a previous run can never be picked up.
+rm -rf android/app/build/outputs/bundle/release android/app/build/outputs/apk/release
+
 (
   cd android
   ./gradlew --no-daemon \
@@ -51,18 +54,36 @@ sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
 build_tools="$(ls "$sdk/build-tools" | sort -V | tail -1)"
 apksigner="$sdk/build-tools/$build_tools/apksigner"
 
-# The certificate the keystore holds, as lowercase hex without colons.
+# SHA-256 certificate digests as lowercase hex without colons, one per line, de-duplicated.
+# Matches both "SHA256: AB:CD:…" (keytool) and "certificate SHA-256 digest: abcd…" (apksigner,
+# whose line prefix changed across build-tools versions: "Signer #1 …" up to 36, "V3.0 Signer: …"
+# from 37, with a "(minSdkVersion=…)" suffix in 38).
+sha256_digests() {
+  grep -oiE '(SHA256: ([0-9A-F]{2}:){31}[0-9A-F]{2}|certificate SHA-256 digest: [0-9a-f]{64})' \
+    | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f' | sort -u || true
+}
+
+# Fails unless every signer certificate in $2 (one digest per line) is the keystore's.
+require_keystore_cert() {
+  local what="$1" digests="$2"
+  [ -n "$digests" ] || fail "could not read any signer certificate from the $what"
+  [ "$digests" = "$expected_sha256" ] \
+    || fail "the $what is signed by a different certificate than the keystore's (found: $(echo "$digests" | tr '\n' ' '))"
+}
+
 expected_sha256="$(keytool -list -v -keystore "$BOOP_ANDROID_KEYSTORE_PATH" \
-  -storepass:env BOOP_ANDROID_KEYSTORE_PASSWORD -alias "$BOOP_ANDROID_KEY_ALIAS" \
-  | awk '/SHA256:/ && !n++ {print $2}' | tr -d ':' | tr 'A-F' 'a-f')"
+  -storepass:env BOOP_ANDROID_KEYSTORE_PASSWORD -alias "$BOOP_ANDROID_KEY_ALIAS" | sha256_digests)"
 [ -n "$expected_sha256" ] || fail "could not read the certificate fingerprint for the key alias"
+[ "$(echo "$expected_sha256" | wc -l)" -eq 1 ] || fail "the key alias has more than one certificate fingerprint"
 
+# APK: full apksigner verification, then every signer must be the keystore's certificate.
 apk_certs="$("$apksigner" verify --verbose --print-certs "$apk")" || fail "apksigner rejected $apk"
-apk_sha256="$(printf '%s\n' "$apk_certs" | awk -F': ' '/Signer #1 certificate SHA-256 digest/ && !n++ {print $2}')"
-[ "$apk_sha256" = "$expected_sha256" ] || fail "APK is signed by a different certificate than the keystore's"
+require_keystore_cert "APK" "$(printf '%s\n' "$apk_certs" | sha256_digests)"
 
+# AAB: jarsigner checks the signature is intact, keytool reads who signed it.
 aab_check="$(jarsigner -verify "$aab" 2>&1)" || fail "jarsigner rejected $aab"
 printf '%s\n' "$aab_check" | grep -q '^jar verified\.' || fail "AAB is not signed: $aab_check"
+require_keystore_cert "AAB" "$(keytool -printcert -jarfile "$aab" | sha256_digests)"
 
 base="boop-${BOOP_VERSION_NAME}-${BOOP_VERSION_CODE}"
 cp "$aab" "$out_dir/$base.aab"
