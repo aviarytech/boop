@@ -55,6 +55,11 @@ export function jsonResponse(
   });
 }
 
+/** A 400 for a broken tag rule, with code "tag" like the ones thrown from mutations. */
+export function tagErrorResponse(request: Request, message: string): Response {
+  return jsonResponse(request, { error: message, code: "tag" }, 400);
+}
+
 export function errorResponse(
   request: Request,
   message: string,

@@ -261,7 +261,8 @@ const listWithItemsOperation = actorQuery({
     // the item's order, not ids, matching what add and update accept. The
     // list's whole tag set, with colours, is `tags` at the top level.
     const listTags = await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", args.listId)).collect();
-    listTags.sort((a, b) => a.createdAt - b.createdAt);
+    // By name, as the Board's chips are.
+    listTags.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
     const tagById = new Map(listTags.map((tag) => [tag._id as string, tag]));
     const withColumns = (await withAssignmentsBatch(ctx, items)).map(item => ({
       ...item,

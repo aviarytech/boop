@@ -106,13 +106,14 @@ All writes need `items:write`.
   recorded like any other field (`changed` includes `"column"`); moving a card
   to the column it is already in changes nothing. The card keeps its `order`.
 - **`tags`** (add and update): an array of tag **names**, at most 10, each up
-  to 40 characters. Tags belong to one list. A name matches the list's tag
+  to 40 characters, no control or invisible characters. Tags belong to one list. A name matches the list's tag
   ignoring case (the stored spelling wins); a name the list doesn't have
   creates that tag on the list. On update `tags` **replaces** the whole set
   (`[]` or `null` clears): to add one, send the item's current `tags` plus the
   new name. The same set in another order or case changes nothing. A change
-  is recorded (`changed` includes `"tags"`). A list holds at most 50 tags; a
-  new name past that is `400` with `"code":"tag"`.
+  is recorded (`changed` includes `"tags"`). A list holds at most 50 tags. Any
+  tag refusal (a bad name, too many, a new name past 50) is `400` with
+  `"code":"tag"`.
 - **update with `expectedName` / `expectedColumn`**: applies only if the item's
   name / column id is still that value; otherwise `409` and nothing is written.
   Use `expectedColumn` to claim a card on a board, `expectedName` on a list

@@ -152,13 +152,26 @@ export function BoardView({
   // Tag filter: one tag at a time (a project), stored per list on this device.
   const listTags = useQuery(api.tags.getListTags, { listId });
   const [chosenTag, setChosenTag] = useState<string | null>(() => readStorage(tagKey(listId)));
-  // While tags load, keep the stored choice so a reload doesn't flash every card;
-  // once they have loaded, a tag that has since been deleted filters nothing.
-  const activeTag = chosenTag && (listTags === undefined || listTags.some((t) => t._id === chosenTag)) ? chosenTag : null;
+  // The stored choice applies only once the list's tags have loaded and still
+  // include it. Before that (offline, signing in) the chip row isn't shown, so a
+  // filter there would hide cards with nothing on screen to clear it.
+  const activeTag = chosenTag && listTags?.some((t) => t._id === chosenTag) ? chosenTag : null;
   const chooseTag = useCallback((id: string | null) => {
     setChosenTag(id);
     writeStorage(tagKey(listId), id);
   }, [listId]);
+  const moveChipFocus = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+    if (!keys.includes(e.key)) return;
+    const chips = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+    const at = chips.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    e.preventDefault();
+    const next = e.key === "Home" ? 0 : e.key === "End" ? chips.length - 1
+      : Math.min(chips.length - 1, Math.max(0, at + (e.key === "ArrowRight" ? 1 : -1)));
+    chips[next].focus();
+    chips[next].scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, []);
   const filter = useMemo(
     () => ({ assignedTo: mine ? myDids : undefined, text, tagId: activeTag ?? undefined }),
     [mine, myDids, text, activeTag]
@@ -167,7 +180,11 @@ export function BoardView({
 
   // ── Data ─────────────────────────────────────────────────────────────────
   const columns = useMemo(() => groupBoard(items, ownColumns ? itemCategories : undefined, filter), [items, ownColumns, itemCategories, filter]);
-  const done = useMemo(() => doneItems(items), [items]);
+  // Done follows the tag filter too, so a project view shows that project's done cards.
+  const done = useMemo(
+    () => doneItems(items).filter((i) => !activeTag || (i.tags as string[] | undefined)?.includes(activeTag)),
+    [items, activeTag]
+  );
   const progress = useMemo(() => subItemProgress(items), [items]);
   const mineCount = useMemo(
     () => items.filter((i) => !i.checked && !i.parentId && assigneesOf(i).some((d) => myDids.includes(d))).length,
@@ -225,6 +242,19 @@ export function BoardView({
     // Alternate a trailing no-break space so a repeated message is re-read.
     setMessage((prev) => (prev === text ? `${text}\u00a0` : text));
   }, []);
+
+  // A stored tag that no longer exists (deleted, perhaps on another device)
+  // already filters nothing (activeTag is null). Forget it and say so, once.
+  useEffect(() => {
+    if (!chosenTag || listTags === undefined || listTags.some((t) => t._id === chosenTag)) return;
+    if (readStorage(tagKey(listId)) !== chosenTag) return;
+    // Queued, like any live-region message; a re-run before it fires starts over.
+    const timer = setTimeout(() => {
+      writeStorage(tagKey(listId), null);
+      announce("That tag no longer exists, so the tag filter is off.");
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [chosenTag, listTags, listId, announce]);
 
   // ── Focus (roving tab stop) ──────────────────────────────────────────────
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -828,24 +858,27 @@ export function BoardView({
       </div>
 
       {/* Tag filter: one chip per tag (a project, say). Tap one to show only its
-          cards; tap it again, or All tags, to clear. Combines with Mine and the text filter. */}
+          cards; tap it again, or All cards, to clear. Combines with Mine and the text filter.
+          One Tab stop: arrow keys, Home and End move between chips. */}
       {sortedTags.length > 0 && (
         <div
           role="group"
           aria-label="Filter by tag"
           data-board-tag-filter
-          className={`mb-4 flex items-center gap-1.5 ${phone ? "-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none]" : "flex-wrap"}`}
+          onKeyDown={moveChipFocus}
+          className={`mb-4 flex items-center gap-1.5 ${phone ? "-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]" : "flex-wrap"}`}
         >
           <button
             type="button"
             aria-pressed={!activeTag}
+            tabIndex={!activeTag ? 0 : -1}
             onClick={() => {
               chooseTag(null);
-              announce("Showing cards with any tag.");
+              announce("Showing all cards.");
             }}
             className={`board-focus inline-flex h-9 flex-none items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold transition-colors ${!activeTag ? "bg-[var(--boop-ink)] text-[var(--boop-card)]" : "text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"}`}
           >
-            All tags
+            All cards
           </button>
           {sortedTags.map((tag) => {
             const pressed = activeTag === tag._id;
@@ -855,12 +888,13 @@ export function BoardView({
                 key={tag._id}
                 type="button"
                 aria-pressed={pressed}
+                tabIndex={pressed ? 0 : -1}
                 aria-label={`${tag.name}, ${count} open ${count === 1 ? "card" : "cards"}`}
                 title={tag.name}
                 onClick={() => {
                   const next = pressed ? null : tag._id;
                   chooseTag(next);
-                  announce(next ? `Showing cards tagged ${tag.name}.` : "Showing cards with any tag.");
+                  announce(next ? `Showing cards tagged ${tag.name}.` : "Showing all cards.");
                 }}
                 className={`board-focus inline-flex h-9 flex-none items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold transition-colors pl-3 ${pressed ? "bg-[var(--boop-ink)] text-[var(--boop-card)]" : "text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"}`}
               >

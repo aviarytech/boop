@@ -8,7 +8,7 @@ import { parseActionRecordPayload } from "../shared/actionRecord.ts";
 // Tags by name through the API-key HTTP API: label cards with `tags` on
 // /api/items/add and /api/items/update, and read them back by name from
 // GET /api/v1/lists/items. convex/lib/itemTags.ts holds the scope rule.
-const names = ["items", "itemsHttp", "agentReadHttp", "actionRecords", "actorSession", "lists", "notificationActions", "lib/httpResponses"];
+const names = ["items", "itemsHttp", "agentReadHttp", "actionRecords", "actorSession", "lists", "notificationActions", "tags", "lib/httpResponses"];
 await build({
   entryPoints: names.map(name => `convex/${name}.ts`), outdir: "tmp/board-tags-api-test",
   bundle: true, platform: "node", format: "esm", outExtension: { ".js": ".mjs" },
@@ -39,7 +39,7 @@ test("the list read returns each item's tags by name, and the list's tags with c
     const response = await read(ctx, key);
     assert.equal(response.status, 200, key);
     const body = await response.json();
-    assert.deepEqual(body.tags, [{ name: "Secret tag", color: "red" }, { name: "1Keep", color: "#3b82f6" }]);
+    assert.deepEqual(body.tags, [{ name: "1Keep", color: "#3b82f6" }, { name: "Secret tag", color: "red" }], "by name, as the Board's chips");
     const byName = Object.fromEntries(body.items.map(i => [i.name, i.tags]));
     assert.deepEqual(byName, { "Secret item": ["Secret tag", "1Keep"], Child: [] }, "names in the item's order; a deleted tag's id is dropped");
   }
@@ -74,10 +74,13 @@ test("add rejects malformed tags with a 400 and writes no item and no tag", asyn
   const ctx = make();
   const itemsBefore = ctx.rows.items.length;
   const tagsBefore = ctx.rows.tags.length;
-  for (const tags of ["1Keep", [7], [""], ["   "], ["x".repeat(41)], Array.from({ length: 11 }, (_, i) => `P${i}`), null, { name: "1Keep" }]) {
+  const hidden = ["Secret\u200btag", "\u202eSecret tag", "Ding\u0007", "a\nb"];
+  for (const tags of ["1Keep", [7], [""], ["   "], ["x".repeat(41)], ["🚀".repeat(41)], Array.from({ length: 11 }, (_, i) => `P${i}`), null, { name: "1Keep" }, ...hidden.map(n => [n])]) {
     const response = await add(ctx, { listId: "L", name: "Card", tags });
     assert.equal(response.status, 400, JSON.stringify(tags));
-    assert.match((await response.json()).error, /tags must be an array/);
+    const body = await response.json();
+    assert.match(body.error, /tags must be an array/);
+    assert.equal(body.code, "tag", "every tag refusal carries code tag");
   }
   assert.equal(ctx.rows.items.length, itemsBefore);
   assert.equal(ctx.rows.tags.length, tagsBefore);
@@ -142,6 +145,7 @@ test("a list holds at most 50 tags: a new name past that is a 400 with code tag;
   const body = await full.json();
   assert.equal(body.code, "tag");
   assert.match(body.error, /at most 50/);
+  assert.doesNotMatch(body.error, /49|50 tags|Project/, "the message doesn't reveal the list's count or names");
   assert.equal(listTags(ctx).length, 50);
   assert.deepEqual(item(ctx), before, "nothing written");
 
@@ -179,16 +183,18 @@ test("an editor's key can tag cards; a write-only key gets no changed list back"
 // The app's Board adds a card under an active tag filter with that tag's id.
 const addWithIds = (ctx, tagIds, extra = {}) => modules.items.addItemInternal._handler(ctx, { apiKey: "key-owner", listId: "L", name: "Board card", createdAt: 5, tagIds, ...extra });
 
-test("addItem's tagIds: a tag of the list is applied; a tag of another list or a missing one is refused", async () => {
+test("addItem's tagIds: a tag of the list is applied; a deleted tag or another list's is dropped, and the card still adds", async () => {
   const ctx = make();
   const itemId = await addWithIds(ctx, ["T"]);
   assert.deepEqual(item(ctx, itemId).tags, ["T"]);
 
   ctx.rows.tags.push({ _id: "FOREIGN", listId: "OTHER", name: "Boop", color: "#000000", createdByDid: "did:outsider", createdAt: 1 });
-  const before = ctx.rows.items.length;
-  await assert.rejects(() => addWithIds(ctx, ["FOREIGN"]));
-  await assert.rejects(() => addWithIds(ctx, ["no-such-tag"]));
-  assert.equal(ctx.rows.items.length, before, "no card is added with a tag it may not use");
+  // A card added offline under a tag deleted meanwhile must still sync, not fail forever.
+  const fromStale = await addWithIds(ctx, ["no-such-tag", "T"]);
+  assert.deepEqual(item(ctx, fromStale).tags, ["T"]);
+  const fromForeign = await addWithIds(ctx, ["FOREIGN"]);
+  assert.equal(item(ctx, fromForeign).tags, undefined, "another list's tag is never applied");
+  assert.equal(ctx.rows.tags.find(t => t._id === "FOREIGN").listId, "OTHER");
 });
 
 test("addItem's tagIds and tag names combine without duplicates, and more than 10 in all is refused", async () => {
@@ -199,3 +205,33 @@ test("addItem's tagIds and tag names combine without duplicates, and more than 1
   await assert.rejects(() => addWithIds(ctx, ["T"], { tagNames: Array.from({ length: 10 }, (_, i) => `P${i}`) }), /at most 10 tags/);
 });
 
+test("tag sets are compared safely: a name holding a newline can't pass for two names", async () => {
+  const ctx = make();
+  // The API refuses such a name now; one may still exist from before or from the app.
+  ctx.rows.tags.push({ _id: "NL", listId: "L", name: "a\nb", color: "#000000", createdByDid: "did:owner", createdAt: 3 });
+  item(ctx).tags = ["NL"];
+  const response = await update(ctx, { itemId: "I", tags: ["a", "b"] });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).changed, ["tags"]);
+  assert.deepEqual(tagNames(ctx), ["a", "b"]);
+});
+
+test("a name is at most 40 characters, counting an emoji as one; the zero-width joiner stays allowed", async () => {
+  const ctx = make();
+  const response = await add(ctx, { listId: "L", name: "Card", tags: ["🚀".repeat(40), "👩‍💻 Dev"] });
+  assert.equal(response.status, 200);
+  assert.deepEqual(tagNames(ctx, (await response.json()).itemId), ["🚀".repeat(40), "👩‍💻 Dev"]);
+});
+
+test("the app's tag editor keeps the same caps: 50 tags per list, 10 per item", async () => {
+  const ctx = make();
+  for (let i = 1; i < 50; i++) ctx.rows.tags.push({ _id: `CAP${i}`, listId: "L", name: `Project ${i}`, color: "#6b7280", createdByDid: "did:owner", createdAt: 10 + i });
+  await assert.rejects(() => modules.tags.createTagInternal._handler(ctx, { apiKey: "key-owner", listId: "L", name: "One more", color: "#000000" }), /at most 50/);
+  assert.equal(listTags(ctx).length, 50);
+
+  item(ctx).tags = Array.from({ length: 10 }, (_, i) => `CAP${i + 1}`);
+  await assert.rejects(() => modules.tags.addTagToItemInternal._handler(ctx, { apiKey: "key-owner", itemId: "I", tagId: "CAP20" }), /at most 10 tags/);
+  assert.equal(item(ctx).tags.length, 10);
+  // Re-adding a tag the item has is still a no-op, not a refusal.
+  await modules.tags.addTagToItemInternal._handler(ctx, { apiKey: "key-owner", itemId: "I", tagId: "CAP1" });
+});

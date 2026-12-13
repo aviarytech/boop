@@ -15,6 +15,7 @@ import type { Doc } from "./_generated/dataModel";
 
 // Predefined tag colors (shared with the API's tag-by-name path).
 export { TAG_COLORS } from "./lib/itemTags";
+import { MAX_TAGS_PER_ITEM, MAX_TAGS_PER_LIST, TagError, itemTagCapMessage, tagCapMessage } from "./lib/itemTags";
 
 /**
  * Create a new tag for a list.
@@ -42,6 +43,9 @@ export const { public: createTag, internal: createTagInternal } = actorMutation(
     if (existing) {
       throw new Error("A tag with this name already exists");
     }
+    // The same cap as tagging by name in the API (lib/itemTags.ts).
+    const count = (await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", args.listId)).collect()).length;
+    if (count >= MAX_TAGS_PER_LIST) throw new TagError(tagCapMessage());
 
     return await ctx.db.insert("tags", {
       listId: args.listId,
@@ -159,6 +163,7 @@ export const { public: addTagToItem, internal: addTagToItemInternal } = actorMut
 
     const currentTags = item.tags ?? [];
     if (!currentTags.includes(args.tagId)) {
+      if (currentTags.length >= MAX_TAGS_PER_ITEM) throw new TagError(itemTagCapMessage());
       await ctx.db.patch(args.itemId, {
         tags: [...currentTags, args.tagId],
         updatedAt: Date.now(),

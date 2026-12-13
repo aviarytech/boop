@@ -1287,6 +1287,7 @@ export function ListView() {
       {viewMode === "board" && did && (
         <div className="mt-4">
           <BoardView
+            key={listId}
             listId={listId}
             itemCategories={listItemCategories}
             items={items}

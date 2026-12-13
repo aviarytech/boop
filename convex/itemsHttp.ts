@@ -4,7 +4,7 @@ import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { authenticatedRequest } from "./lib/actor";
-import { jsonResponse, errorResponse, handlerErrorResponse } from "./lib/httpResponses";
+import { jsonResponse, errorResponse, handlerErrorResponse, tagErrorResponse } from "./lib/httpResponses";
 import { ADD_DESCRIPTION_MAX, EDIT_DESCRIPTION_MAX, NAME_MAX, URL_MAX, isValidDueDate, isWebUrl } from "./lib/itemFields";
 import { MAX_CATEGORY_ID_LENGTH } from "./lib/itemCategories";
 import { parseTagNames } from "./lib/itemTags";
@@ -110,7 +110,7 @@ export const addItem = httpAction(async (ctx, request) => {
     const column = parseColumn(body.column, false);
     if (column && typeof column === "object") return errorResponse(request, column.error);
     const tagNames = parseTagNames(body.tags, false);
-    if (tagNames && !Array.isArray(tagNames)) return errorResponse(request, tagNames.error);
+    if (tagNames && !Array.isArray(tagNames)) return tagErrorResponse(request, tagNames.error);
 
     // Call the mutation with server-verified acting DID
     const itemId = await ctx.runMutation(internal.items.addItemInternal, {
@@ -172,7 +172,7 @@ export const updateItem = httpAction(async (ctx, request) => {
     const column = parseColumn(body.column, true);
     if (column && typeof column === "object") return errorResponse(request, column.error);
     const tagNames = parseTagNames(body.tags, true);
-    if (tagNames && !Array.isArray(tagNames)) return errorResponse(request, tagNames.error);
+    if (tagNames && !Array.isArray(tagNames)) return tagErrorResponse(request, tagNames.error);
     if (name === undefined && column === undefined && tagNames === undefined && Object.keys(details).length === 0) {
       return errorResponse(request, "Provide at least one of name, description, priority, url, dueDate, column, tags");
     }

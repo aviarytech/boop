@@ -434,6 +434,7 @@ const backend = Bun.serve({
       if (account.options.inviteNudgeDone !== false) storage['boop:onboarding_invite_nudge_done'] = 'done';
       // Read by the test-only script below: stands in for a plain-HTTP origin, where crypto.subtle is absent.
       storage['e2e:insecure-context'] = account.options.insecureContext ? '1' : '0';
+      Object.assign(storage, account.options.storage ?? {});
       const literal = value => JSON.stringify(value).replaceAll('<', '\\u003c');
       return new Response(`<script>for (const [k,v] of Object.entries(${literal(storage)})) localStorage.setItem(k,v); location.replace(${literal(path)});</script>`, {
         headers: { 'content-type': 'text/html' },

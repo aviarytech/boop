@@ -398,10 +398,25 @@ test.describe('Board view', () => {
     await expect.poll(async () => (await itemIn(scenario, 'Draft the post')).tags).toEqual(['tags:mocktag0']);
     await expect(screen.getByRole('button', /^Draft the post\./)).toBeVisible();
 
-    // Keyboard: All tags clears the filter.
-    await screen.getByRole('button', 'All tags').focus();
+    // Keyboard: one Tab stop; arrows move between chips, and All cards clears the filter.
+    await screen.getByRole('button', 'Boop, 3 open cards').focus();
+    await browser.keyboard.press('Home');
+    await expect(screen.getByRole('button', 'All cards')).toBeFocused();
     await browser.keyboard.press('Enter');
-    await expect(screen.getByRole('button', 'All tags')).toHaveAttribute('aria-pressed', 'true');
+    await expect(screen.getByRole('button', 'All cards')).toHaveAttribute('aria-pressed', 'true');
     await expect(screen.getByRole('button', /^Book the venue\./)).toBeVisible();
+  });
+
+  test('a saved tag that no longer exists filters nothing and is forgotten', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, {
+      ...BOARD,
+      tags: [{ name: 'Boop', color: '#7c3aed' }],
+      storage: { 'boop.board.tag.lists:mocklist0': 'tags:deleted' },
+    });
+    await expect(screen.getByRole('button', 'All cards')).toHaveAttribute('aria-pressed', 'true');
+    await expect(screen.getByRole('button', /^Book the venue\./)).toBeVisible();
+    await expect(screen.getByRole('button', /^Fix the login bug\./)).toBeVisible();
+    await expect.poll(() => browser.evaluate(() => localStorage.getItem('boop.board.tag.lists:mocklist0'))).toBe(null);
   });
 });

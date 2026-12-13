@@ -17,7 +17,7 @@ import { MAX_NOTE_LENGTH, isNote } from "./lib/noteBody";
 import { CategoryError, MAX_CATEGORY_ID_LENGTH, boardColumnOf, materialiseCategories, requireColumn } from "./lib/itemCategories";
 import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, itemUpdated, recordActions, type ListRef } from "./lib/actionRecords";
 import type { ItemDetailChanges } from "../shared/actionRecord";
-import { MAX_TAGS_PER_ITEM, TagError, requireTagNames, resolveTagNames, tagNamesOf } from "./lib/itemTags";
+import { MAX_TAGS_PER_ITEM, TagError, itemTagCapMessage, requireTagNames, resolveTagNames, tagNamesOf } from "./lib/itemTags";
 
 /** The Board shows top-level cards only, so a sub-item takes no column. */
 const SUB_ITEM_COLUMN = "Sub-items have no column: the board shows top-level items only. Set column on the parent item.";
@@ -106,17 +106,22 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
     }
 
     // Validated before anything is written; resolving may create tags on this list.
-    if (args.tagIds && args.tagIds.length > MAX_TAGS_PER_ITEM) throw new TagError(`An item can have at most ${MAX_TAGS_PER_ITEM} tags`);
+    if (args.tagIds && args.tagIds.length > MAX_TAGS_PER_ITEM) throw new TagError(itemTagCapMessage());
+    // tagIds come from the Board's tag filter. A tag deleted since (perhaps while
+    // this add waited offline) is dropped, so the add still syncs. A tag of another
+    // list is dropped the same way: it is never applied, and the caller can't tell
+    // it apart from a missing one.
+    const listTagIds: Id<"tags">[] = [];
     for (const tagId of args.tagIds ?? []) {
       const tag = await ctx.db.get(tagId);
-      if (!tag || tag.listId !== args.listId) throw resourceUnavailable();
+      if (tag && tag.listId === args.listId) listTagIds.push(tagId);
     }
     const named = args.tagNames === undefined
       ? []
       : await resolveTagNames(ctx, args.listId, requireTagNames(args.tagNames), ctx.actor.did);
-    const tagIds = [...new Set([...(args.tagIds ?? []), ...named])];
+    const tagIds = [...new Set([...listTagIds, ...named])];
     // Refuse rather than drop; the mutation rolls back any tag created above.
-    if (tagIds.length > MAX_TAGS_PER_ITEM) throw new TagError(`An item can have at most ${MAX_TAGS_PER_ITEM} tags`);
+    if (tagIds.length > MAX_TAGS_PER_ITEM) throw new TagError(itemTagCapMessage());
 
     // Get min order to add new item at the top (for items with same parent)
     const existingItems = await ctx.db
@@ -346,7 +351,7 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
       const listTags = await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", item.listId)).collect();
       const byId = new Map(listTags.map((tag) => [tag._id as string, tag]));
       tagsBefore = tagNamesOf(item.tags, byId);
-      const keys = (names: string[]) => [...new Set(names.map((n) => n.toLowerCase()))].sort().join("\n");
+      const keys = (names: string[]) => JSON.stringify([...new Set(names.map((n) => n.toLowerCase()))].sort());
       if (keys(tagsBefore) !== keys(tagNames)) {
         tagIds = await resolveTagNames(ctx, item.listId, tagNames, ctx.actor.did);
         const stored = new Map((await Promise.all(tagIds.map((id) => ctx.db.get(id)))).filter((t) => t !== null).map((t) => [t._id as string, t]));

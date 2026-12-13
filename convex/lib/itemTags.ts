@@ -9,7 +9,13 @@
  * with the next colour in TAG_COLORS. Nothing is shared across lists: the same
  * name on two lists is two tags. Creating needs what tagging needs (items:write
  * and edit access to the list), and a list holds at most MAX_TAGS_PER_LIST
- * tags, so an agent's typo loop cannot grow it without bound.
+ * tags, so an agent's typo loop cannot grow it without bound. The app's own
+ * tag editor (convex/tags.ts) keeps the same caps.
+ *
+ * A name is at most TAG_NAME_MAX characters (code points, so an emoji is one)
+ * and may not hold control or invisible formatting characters (a zero-width
+ * space, a right-to-left override), which would let two different tags look
+ * the same on a card. The zero-width joiner stays allowed, for emoji.
  */
 
 import { ConvexError } from "convex/values";
@@ -53,6 +59,14 @@ export function tagErrorMessage(error: unknown): string | null {
 
 const key = (name: string) => name.trim().toLowerCase();
 
+// Control (Cc) and format (Cf) characters, except U+200D ZERO WIDTH JOINER.
+const HIDDEN_CHARACTER = /(?!\u200d)[\p{Cc}\p{Cf}]/u;
+
+/** Whether a trimmed name is one a tag may have (length in characters, no hidden characters). */
+export function validTagName(name: string): boolean {
+  return name.length > 0 && [...name].length <= TAG_NAME_MAX && !HIDDEN_CHARACTER.test(name);
+}
+
 /**
  * The request's `tags`: an array of names, each trimmed, non-empty and at most
  * TAG_NAME_MAX characters, at most MAX_TAGS_PER_ITEM of them. Duplicates
@@ -62,14 +76,14 @@ const key = (name: string) => name.trim().toLowerCase();
 export function parseTagNames(value: unknown, editing: boolean): string[] | undefined | { error: string } {
   if (value === undefined) return undefined;
   if (value === null && editing) return [];
-  const shape = `tags must be an array of at most ${MAX_TAGS_PER_ITEM} tag names (non-empty strings of at most ${TAG_NAME_MAX} characters)${editing ? " or null" : ""}`;
+  const shape = `tags must be an array of at most ${MAX_TAGS_PER_ITEM} tag names (non-empty strings of at most ${TAG_NAME_MAX} characters, with no control or invisible formatting characters)${editing ? " or null" : ""}`;
   if (!Array.isArray(value)) return { error: shape };
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of value) {
     if (typeof raw !== "string") return { error: shape };
     const name = raw.trim();
-    if (!name || name.length > TAG_NAME_MAX) return { error: shape };
+    if (!validTagName(name)) return { error: shape };
     if (seen.has(key(name))) continue;
     seen.add(key(name));
     out.push(name);
@@ -101,7 +115,8 @@ export async function resolveTagNames(
   for (const tag of existing) if (!byKey.has(key(tag.name))) byKey.set(key(tag.name), tag);
   const missing = names.filter((name) => !byKey.has(key(name)));
   if (missing.length > 0 && existing.length + missing.length > MAX_TAGS_PER_LIST) {
-    throw new TagError(`This list already has ${existing.length} tags; a list holds at most ${MAX_TAGS_PER_LIST}. Reuse an existing tag name.`);
+    // No count or names here: a key that may write but not read learns nothing about the list's tags.
+    throw new TagError(tagCapMessage());
   }
   const ids: Id<"tags">[] = [];
   let count = existing.length;
@@ -121,6 +136,10 @@ export async function resolveTagNames(
   }
   return ids;
 }
+
+export const tagCapMessage = () =>
+  `This list can't take a new tag: a list holds at most ${MAX_TAGS_PER_LIST}. Reuse a tag name the list already has.`;
+export const itemTagCapMessage = () => `An item can have at most ${MAX_TAGS_PER_ITEM} tags`;
 
 /** An item's tags as names, in the item's order; ids whose tag is gone are skipped. */
 export function tagNamesOf(tagIds: readonly string[] | undefined, byId: ReadonlyMap<string, { name: string }>): string[] {

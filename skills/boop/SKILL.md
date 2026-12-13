@@ -116,7 +116,8 @@ The short version (details in [references/conventions.md](references/conventions
 - `400`: your request body is wrong; the `error` says how. Fix it, don't retry
   unchanged. `"code":"column"` means a column rule: an unknown column id, or a
   board setup the list refuses. Re-read the list's `columns`. `"code":"tag"`
-  means the list is at its tag limit: reuse a name from the read's `tags`.
+  means a tag rule: a bad name, more than 10 on the card, or the list is at
+  its 50-tag limit. Reuse a name from the read's `tags`.
 - `500`: on some endpoints an id that isn't a boop id gets a 500. Use only ids
   from a read; retry a 500 once at most, then report it.
 - `404` on `GET /api/v1/lists/items`: that list doesn't exist or you can't see it.

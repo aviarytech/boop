@@ -260,7 +260,7 @@ calls these endpoints with the session's JWT.
     `boardSetUpAt` existed counts while its owner's saved view is Board. This is the signal for "columns mean
     status here". `hasOwnColumns` alone is not: editing a grocery list's aisles
     in the app gives it its own set too.
-  - `tags` is the list's whole tag set, oldest first, each with its hex
+  - `tags` is the list's whole tag set, by name (as the Board's chips), each with its hex
     `color`. Each item's `tags` is its tag **names** (`["1Keep"]`), in the
     order they were added; `[]` when it has none. The read used to return tag
     ids there; names are what add and update accept.
@@ -328,10 +328,14 @@ A move is compared as the Board shows it (no column, a deleted column and
   next colour in boop's palette. Nothing is shared across lists: the same name
   on two lists is two tags. Creating needs what tagging needs: `items:write`
   and edit access to the list.
-- At most 10 tags per item, each a non-empty name of at most 40 characters;
+- At most 10 tags per item, each a non-empty name of at most 40 characters
+  (an emoji counts as one) with no control or invisible formatting characters;
   duplicates (ignoring case) collapse. A list holds at most 50 tags: a new name
-  past that is `400 { "code": "tag" }` and nothing is written, while names the
-  list already has keep working.
+  past that is refused, while names the list already has keep working. The app's
+  own tag editor keeps the same caps.
+- Every tag refusal is `400 { "error": "...", "code": "tag" }` and writes
+  nothing. Near the cap, a key that can write but not read can still tell
+  whether a name already exists (it is accepted rather than refused).
 - On update, `tags` **replaces** the item's whole tag set; `[]` or `null`
   clears it (the tags stay on the list). To add one tag, send the item's
   current `tags` from the read plus the new name. The same set in another
