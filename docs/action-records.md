@@ -156,12 +156,14 @@ before the server has run anything.
 | `item.reopened` | `{ itemId }` | `{ checked: false }` |
 | `list.created` | `{ createdAt }` (the creation time the author chose) | `{ name, kind: "list" \| "note" }` |
 | `list.renamed` | `{ listId }` | `{ name }` |
-| `item.updated` | `{ itemId }` | the changed fields among `name`, `description`, `priority`, `url`, `dueDate`, `column`; `null` where cleared |
+| `item.updated` | `{ itemId }` | the changed fields among `name`, `description`, `priority`, `url`, `dueDate`, `column`, `tags`; `null` where cleared |
 
 For `item.updated`, `attested.before` holds the previous value of each changed
 field (`null` where it was unset). `column` is a Board column id, never `null`:
 `"other"` is No column, and a card with no column or a deleted one counts as
-`"other"`, so moving it between those is not a change. Both `after` and `attested.before` are readable by
+`"other"`, so moving it between those is not a change. `tags` is the item's
+whole tag set by name, never `null` (`[]` when cleared); a change in order or
+case only is not a change. Both `after` and `attested.before` are readable by
 anyone who can read the item's records, so a value cleared through the API
 stays readable here until the item is removed. App clients built before
 `item.updated` existed show these records as unreadable.

@@ -34,9 +34,10 @@ curl -sS "$BOOP_API_BASE/api/v1/lists" -H "X-API-Key: $BOOP_API_KEY"
 1. **Find the list.** `GET /api/v1/lists`, then pick by name. If the person
    named a list, use that one; if several match, ask.
 2. **Read it.** `GET /api/v1/lists/items?listId=<id>`. Items have `_id`,
-   `name`, `checked`, `order` (lower is higher on the list), `column`, and
-   optionally `description`, `priority`, `url`, `dueDate`. The response's
-   `columns` are the list's Board columns (`id`, `name`, `emoji`, `order`).
+   `name`, `checked`, `order` (lower is higher on the list), `column`, `tags`
+   (names), and optionally `description`, `priority`, `url`, `dueDate`. The
+   response's `columns` are the list's Board columns (`id`, `name`, `emoji`,
+   `order`), and its `tags` are the list's tag names.
    `isBoard` is `true` when the list is a board: only then do columns mean
    status. Don't use `hasOwnColumns` for that; a grocery list with edited
    aisles has its own columns too.
@@ -76,9 +77,10 @@ curl -sS -X POST "$BOOP_API_BASE/api/items/check" \
 ```
 
 To add a follow-up task: `POST /api/items/add` with `listId`, `name` and,
-optionally, `description`, `priority`, `url`, `dueDate`, and `column` on a
-board. New items go to the top (of their column, on a board). Sub-items have
-no column.
+optionally, `description`, `priority`, `url`, `dueDate`, `column` on a
+board, and `tags` (names; on a team board, the project, e.g. `["1Keep"]`).
+New items go to the top (of their column, on a board). Sub-items have no
+column.
 
 To turn a list into a board: `POST /api/lists/board/setup` with
 `{ listId, columns: [{ name, emoji }] }`. Only when the person asked; it is
@@ -97,6 +99,8 @@ The short version (details in [references/conventions.md](references/conventions
   (Waiting on Brian, In progress, In review, Planned, Held). Lists without
   columns use a name prefix instead (`In progress · ` …); keep one at most and
   drop it when you check the item off.
+- On a team board, tag each card with its project (`tags: ["Originals Print"]`),
+  reusing a name from the read's `tags`. The Board filters by tag.
 
 ## When a call fails
 
@@ -111,7 +115,9 @@ The short version (details in [references/conventions.md](references/conventions
   anything else with it.
 - `400`: your request body is wrong; the `error` says how. Fix it, don't retry
   unchanged. `"code":"column"` means a column rule: an unknown column id, or a
-  board setup the list refuses. Re-read the list's `columns`.
+  board setup the list refuses. Re-read the list's `columns`. `"code":"tag"`
+  means a tag rule: a bad name, more than 10 on the card, or the list is at
+  its 50-tag limit. Reuse a name from the read's `tags`.
 - `500`: on some endpoints an id that isn't a boop id gets a 500. Use only ids
   from a read; retry a 500 once at most, then report it.
 - `404` on `GET /api/v1/lists/items`: that list doesn't exist or you can't see it.

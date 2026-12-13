@@ -7,6 +7,8 @@ import { useQuery, useMutation } from "../lib/authenticatedConvex";
 import { api } from "../../convex/_generated/api";
 import type { Id, Doc } from "../../convex/_generated/dataModel";
 import { useSettings } from "../hooks/useSettings";
+import { showGlobalToast } from "../lib/toast";
+import { tagErrorMessage } from "../../convex/lib/itemTags";
 
 const TAG_COLORS = [
   { name: "Red", value: "#ef4444" },
@@ -73,6 +75,9 @@ export function TagSelector({
       setShowCreateForm(false);
     } catch (err) {
       console.error("Failed to create tag:", err);
+      // A tag rule (a name the rule refuses, 50 per list, 10 per item) says so; other failures stay quiet as before.
+      const limit = tagErrorMessage(err);
+      if (limit) showGlobalToast(limit, "error");
       haptic("error");
     }
   };
@@ -99,6 +104,9 @@ export function TagSelector({
       }
     } catch (err) {
       console.error("Failed to toggle tag:", err);
+      // A tag rule (a name the rule refuses, 50 per list, 10 per item) says so; other failures stay quiet as before.
+      const limit = tagErrorMessage(err);
+      if (limit) showGlobalToast(limit, "error");
       haptic("error");
     }
   };

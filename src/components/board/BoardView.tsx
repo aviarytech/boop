@@ -26,10 +26,11 @@ import {
   orderAt,
   placeAt,
   subItemProgress,
+  tagCounts,
   type BoardColumnData,
   NO_COLUMN_LABEL,
 } from "./boardModel";
-import { BoardCard, type BoardCardItem, type Density } from "./BoardCard";
+import { BoardCard, type BoardCardItem, type CardTag, type Density } from "./BoardCard";
 import { BoardCardMenu } from "./BoardCardMenu";
 import { BoardColumn, type ComposerPlace } from "./BoardColumn";
 import { BoardColumnPicker } from "./BoardColumnPicker";
@@ -47,7 +48,7 @@ export interface BoardViewProps {
   did: string;
   legacyDid?: string;
   canEdit: boolean;
-  addItem: (args: { name: string; createdByDid: string; legacyDid?: string; createdAt: number; groceryAisle?: string; order?: number }) => Promise<void>;
+  addItem: (args: { name: string; createdByDid: string; legacyDid?: string; createdAt: number; groceryAisle?: string; order?: number; tagIds?: Id<"tags">[] }) => Promise<void>;
   updateItem: (args: { itemId: Id<"items">; userDid: string; legacyDid?: string; [key: string]: unknown }) => Promise<void>;
   checkItem: (itemId: Id<"items">, did: string, legacyDid?: string) => Promise<void>;
   uncheckItem: (itemId: Id<"items">, did: string, legacyDid?: string) => Promise<void>;
@@ -63,6 +64,8 @@ export interface BoardViewProps {
 const DENSITY_KEY = "boop.board.density";
 const doneKey = (listId: string) => `boop.board.done.${listId}`;
 const groceryKey = (listId: string) => `boop.board.grocery.${listId}`;
+/** The tag filter chosen on this device for this list (a tag id), kept across reloads. */
+const tagKey = (listId: string) => `boop.board.tag.${listId}`;
 
 function readStorage(key: string): string | null {
   try {
@@ -146,19 +149,84 @@ export function BoardView({
   const [text, setText] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
   const myDids = useMemo(() => [did, legacyDid].filter((d): d is string => !!d), [did, legacyDid]);
-  const filter = useMemo(() => ({ assignedTo: mine ? myDids : undefined, text }), [mine, myDids, text]);
-  const filtered = mine || text.trim().length > 0;
+  // Tag filter: one tag at a time (a project), stored per list on this device.
+  const listTags = useQuery(api.tags.getListTags, { listId });
+  const [chosenTag, setChosenTag] = useState<string | null>(() => readStorage(tagKey(listId)));
+  // The stored choice applies only once the list's tags have loaded and still
+  // include it. Before that (offline, signing in) the chip row isn't shown, so a
+  // filter there would hide cards with nothing on screen to clear it.
+  const activeTag = chosenTag && listTags?.some((t) => t._id === chosenTag) ? chosenTag : null;
+  const chooseTag = useCallback((id: string | null) => {
+    setChosenTag(id);
+    writeStorage(tagKey(listId), id);
+  }, [listId]);
+  // On a phone the chip row scrolls sideways; its edge fades only while more chips are off to the right.
+  const chipRowRef = useRef<HTMLDivElement | null>(null);
+  const [chipsMoreRight, setChipsMoreRight] = useState(false);
+  const measureChips = useCallback(() => {
+    const el = chipRowRef.current;
+    setChipsMoreRight(!!el && el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+  }, []);
+  const moveChipFocus = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+    const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+    if (!keys.includes(e.key)) return;
+    const chips = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+    const at = chips.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    e.preventDefault();
+    const next = e.key === "Home" ? 0 : e.key === "End" ? chips.length - 1
+      : Math.min(chips.length - 1, Math.max(0, at + (e.key === "ArrowRight" ? 1 : -1)));
+    chips[next].focus();
+    chips[next].scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, []);
+  const filter = useMemo(
+    () => ({ assignedTo: mine ? myDids : undefined, text, tagId: activeTag ?? undefined }),
+    [mine, myDids, text, activeTag]
+  );
+  const filtered = mine || text.trim().length > 0 || !!activeTag;
 
   // ── Data ─────────────────────────────────────────────────────────────────
   const columns = useMemo(() => groupBoard(items, ownColumns ? itemCategories : undefined, filter), [items, ownColumns, itemCategories, filter]);
-  const done = useMemo(() => doneItems(items), [items]);
+  // Done follows the tag filter too, so a project view shows that project's done cards.
+  const done = useMemo(
+    () => doneItems(items).filter((i) => !activeTag || (i.tags as string[] | undefined)?.includes(activeTag)),
+    [items, activeTag]
+  );
   const progress = useMemo(() => subItemProgress(items), [items]);
   const mineCount = useMemo(
     () => items.filter((i) => !i.checked && !i.parentId && assigneesOf(i).some((d) => myDids.includes(d))).length,
     [items, myDids]
   );
   const checkedCount = items.filter((i) => i.checked).length;
+  const countsByTag = useMemo(() => tagCounts(items), [items]);
+  const sortedTags = useMemo(
+    () => [...(listTags ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true })),
+    [listTags]
+  );
+  // Each card's tags as names and colours. The array for a card is reused while
+  // its tags are unchanged, so a memoised card does not re-render for nothing.
+  const cardTagCache = useRef(new Map<string, { key: string; tags: CardTag[] }>());
+  const cardTagsOf = useCallback((item: Item): CardTag[] | undefined => {
+    if (!item.tags?.length || !listTags) return undefined;
+    const tags = item.tags.flatMap((id) => {
+      const tag = listTags.find((t) => t._id === id);
+      return tag ? [{ id: tag._id as string, name: tag.name, color: tag.color }] : [];
+    });
+    const key = tags.map((t) => `${t.id}\u0000${t.name}\u0000${t.color}`).join("\u0001");
+    const cached = cardTagCache.current.get(item._id);
+    if (cached && cached.key === key) return cached.tags;
+    cardTagCache.current.set(item._id, { key, tags });
+    return tags;
+  }, [listTags]);
   const userColumns = columns.filter((c) => c.category.id !== OTHER_CATEGORY_ID);
+  useEffect(() => {
+    const el = chipRowRef.current;
+    if (!el || !phone || typeof ResizeObserver === "undefined") return;
+    // Fires once on observe, then on resize; re-observed when the chips change.
+    const observer = new ResizeObserver(measureChips);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [measureChips, phone, sortedTags]);
 
   const dids = useMemo(() => {
     const set = new Set<string>();
@@ -189,6 +257,19 @@ export function BoardView({
     // Alternate a trailing no-break space so a repeated message is re-read.
     setMessage((prev) => (prev === text ? `${text}\u00a0` : text));
   }, []);
+
+  // A stored tag that no longer exists (deleted, perhaps on another device)
+  // already filters nothing (activeTag is null). Forget it and say so, once.
+  useEffect(() => {
+    if (!chosenTag || listTags === undefined || listTags.some((t) => t._id === chosenTag)) return;
+    if (readStorage(tagKey(listId)) !== chosenTag) return;
+    // Queued, like any live-region message; a re-run before it fires starts over.
+    const timer = setTimeout(() => {
+      writeStorage(tagKey(listId), null);
+      announce("That tag no longer exists, so the tag filter is off.");
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [chosenTag, listTags, listId, announce]);
 
   // ── Focus (roving tab stop) ──────────────────────────────────────────────
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -343,13 +424,15 @@ export function BoardView({
           createdAt: Date.now(),
           groceryAisle: columnId,
           order: orderAt(siblings, place === "top" ? 0 : siblings.length),
+          // A card added under a tag filter gets that tag, so it stays in view.
+          ...(activeTag ? { tagIds: [activeTag as Id<"tags">] } : {}),
         });
         announce(`Added ‘${name}’ to ${col?.category.name ?? "the board"}.`);
       } catch (e) {
         showGlobalToast(errorText(e, "Couldn't add the card. Try again."), "error");
       }
     },
-    [columnById, addItem, did, legacyDid, announce]
+    [columnById, addItem, did, legacyDid, announce, activeTag]
   );
 
   // ── Column edits ─────────────────────────────────────────────────────────
@@ -603,6 +686,7 @@ export function BoardView({
         columnName={columnName}
         names={names}
         progress={progress.get(item._id)}
+        tags={cardTagsOf(item)}
         density={density}
         tabbable={tabbableId === item._id}
         isSource={drag.state?.itemId === item._id}
@@ -787,6 +871,58 @@ export function BoardView({
           </button>
         )}
       </div>
+
+      {/* Tag filter: one chip per tag (a project, say). Tap one to show only its
+          cards; tap it again, or All cards, to clear. Combines with Mine and the text filter.
+          One Tab stop: arrow keys, Home and End move between chips. */}
+      {sortedTags.length > 0 && (
+        <div
+          ref={chipRowRef}
+          role="toolbar"
+          aria-label="Filter by tag"
+          data-board-tag-filter
+          onKeyDown={moveChipFocus}
+          onScroll={phone ? measureChips : undefined}
+          className={`mb-4 flex items-center gap-1.5 ${phone ? `-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] ${chipsMoreRight ? "[mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]" : ""}` : "flex-wrap"}`}
+        >
+          <button
+            type="button"
+            aria-pressed={!activeTag}
+            tabIndex={!activeTag ? 0 : -1}
+            onClick={() => {
+              chooseTag(null);
+              announce("Showing all cards.");
+            }}
+            className={`board-focus inline-flex h-9 flex-none items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold transition-colors ${!activeTag ? "bg-[var(--boop-ink)] text-[var(--boop-card)]" : "text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"}`}
+          >
+            All cards
+          </button>
+          {sortedTags.map((tag) => {
+            const pressed = activeTag === tag._id;
+            const count = countsByTag.get(tag._id) ?? 0;
+            return (
+              <button
+                key={tag._id}
+                type="button"
+                aria-pressed={pressed}
+                tabIndex={pressed ? 0 : -1}
+                aria-label={`${tag.name}, ${count} open ${count === 1 ? "card" : "cards"}`}
+                title={tag.name}
+                onClick={() => {
+                  const next = pressed ? null : tag._id;
+                  chooseTag(next);
+                  announce(next ? `Showing cards tagged ${tag.name}.` : "Showing all cards.");
+                }}
+                className={`board-focus inline-flex h-9 flex-none items-center gap-1.5 rounded-full px-3.5 text-[14px] font-semibold transition-colors pl-3 ${pressed ? "bg-[var(--boop-ink)] text-[var(--boop-card)]" : "text-[var(--boop-ink)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:bg-[var(--boop-panel)]"}`}
+              >
+                <span aria-hidden="true" className="h-2.5 w-2.5 flex-none rounded-full" style={{ backgroundColor: tag.color }} />
+                <span className="max-w-[10rem] truncate">{tag.name}</span>
+                <span aria-hidden="true" className={`tabular-nums ${pressed ? "opacity-80" : "text-[var(--boop-muted)]"}`}>{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {phone ? (
         <>

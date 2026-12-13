@@ -17,6 +17,7 @@ import { MAX_NOTE_LENGTH, isNote } from "./lib/noteBody";
 import { CategoryError, MAX_CATEGORY_ID_LENGTH, boardColumnOf, materialiseCategories, requireColumn } from "./lib/itemCategories";
 import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, itemUpdated, recordActions, type ListRef } from "./lib/actionRecords";
 import type { ItemDetailChanges } from "../shared/actionRecord";
+import { MAX_TAGS_PER_ITEM, TagError, itemTagCapMessage, requireTagNames, resolveTagNames, tagNamesOf } from "./lib/itemTags";
 
 /** The Board shows top-level cards only, so a sub-item takes no column. */
 const SUB_ITEM_COLUMN = "Sub-items have no column: the board shows top-level items only. Set column on the parent item.";
@@ -54,6 +55,11 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
     // The API's column (POST /api/items/add): like groceryAisle, but it must be
     // a column the list has, or the add is refused (400). Wins over groceryAisle.
     column: v.optional(v.string()),
+    // The API's tags, by name (lib/itemTags.ts): a name the list lacks becomes a new tag on it.
+    tagNames: v.optional(v.array(v.string())),
+    // The app's tags, by id: the Board files a new card under its active tag filter.
+    // Each must be a tag of this list.
+    tagIds: v.optional(v.array(v.id("tags"))),
     signed: v.optional(actionSignatureEnvelope), // The author's action-record signature (lib/actionRecords.ts)
   },
   handler: async (ctx, args) => withMutationObservability("items.addItem", async () => {
@@ -99,6 +105,24 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
       }
     }
 
+    // Validated before anything is written; resolving may create tags on this list.
+    if (args.tagIds && args.tagIds.length > MAX_TAGS_PER_ITEM) throw new TagError(itemTagCapMessage());
+    // tagIds come from the Board's tag filter. A tag deleted since (perhaps while
+    // this add waited offline) is dropped, so the add still syncs. A tag of another
+    // list is dropped the same way: it is never applied, and the caller can't tell
+    // it apart from a missing one.
+    const listTagIds: Id<"tags">[] = [];
+    for (const tagId of args.tagIds ?? []) {
+      const tag = await ctx.db.get(tagId);
+      if (tag && tag.listId === args.listId) listTagIds.push(tagId);
+    }
+    const named = args.tagNames === undefined
+      ? []
+      : await resolveTagNames(ctx, args.listId, requireTagNames(args.tagNames), ctx.actor.did);
+    const tagIds = [...new Set([...listTagIds, ...named])];
+    // Refuse rather than drop; the mutation rolls back any tag created above.
+    if (tagIds.length > MAX_TAGS_PER_ITEM) throw new TagError(itemTagCapMessage());
+
     // Get min order to add new item at the top (for items with same parent)
     const existingItems = await ctx.db
       .query("items")
@@ -130,6 +154,7 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
       assignmentsVersion: 1,
       parentId: args.parentId,
       groceryAisle: column ?? args.groceryAisle,
+      ...(tagIds.length > 0 ? { tags: tagIds } : {}),
     });
 
     await changeAssignments(ctx, (await ctx.db.get(itemId))!, ctx.actor.did, { replace: args.assigneeDids ?? (args.assigneeDid ? [args.assigneeDid] : []) });
@@ -264,6 +289,8 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     expectedName: v.optional(v.string()),
     /** Apply the edit only if the card is still in this column ("other" for none; 409 otherwise). Needs items:read. */
     expectedColumn: v.optional(v.string()),
+    /** The item's whole tag set, by name ([] clears). Names the list lacks become new tags on it (lib/itemTags.ts). */
+    tagNames: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => withMutationObservability("items.editItem", async () => {
     const name = args.name?.trim();
@@ -278,6 +305,7 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
       throw new Error("URL must be an http or https link of at most 2000 characters");
     }
     if (typeof args.dueDate === "number" && !isValidDueDate(args.dueDate)) throw new Error("dueDate is out of range");
+    const tagNames = args.tagNames === undefined ? undefined : requireTagNames(args.tagNames);
     // A precondition answers "is the name X?", which is a read.
     const canRead = hasScope(ctx.actor.scopes, "items:read");
     if (args.expectedName !== undefined || args.expectedColumn !== undefined) requireScope(ctx.actor, "items:read");
@@ -315,15 +343,31 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
       columnBefore = boardColumnOf(item.groceryAisle, categories);
       if (target !== columnBefore) after.column = target;
     }
+    // Tags are a set: compared ignoring order and case, recorded as the stored
+    // names. Tags are only created once the set is known to change.
+    let tagsBefore: string[] | undefined;
+    let tagIds: Id<"tags">[] | undefined;
+    if (tagNames !== undefined) {
+      const listTags = await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", item.listId)).collect();
+      const byId = new Map(listTags.map((tag) => [tag._id as string, tag]));
+      tagsBefore = tagNamesOf(item.tags, byId);
+      const keys = (names: string[]) => JSON.stringify([...new Set(names.map((n) => n.toLowerCase()))].sort());
+      if (keys(tagsBefore) !== keys(tagNames)) {
+        tagIds = await resolveTagNames(ctx, item.listId, tagNames, ctx.actor.did);
+        const stored = new Map((await Promise.all(tagIds.map((id) => ctx.db.get(id)))).filter((t) => t !== null).map((t) => [t._id as string, t]));
+        after.tags = tagNamesOf(tagIds, stored);
+      }
+    }
 
     const changed = Object.keys(after) as (keyof ItemDetailChanges)[];
     if (changed.length > 0) {
       const patch: Record<string, unknown> = { updatedAt: Date.now() };
       for (const field of changed) {
         if (field === "column") patch.groceryAisle = after.column;
+        else if (field === "tags") patch.tags = tagIds;
         else patch[field] = after[field] ?? undefined;
       }
-      await recordActions(ctx, [itemUpdated(list, item, after, { column: columnBefore })]);
+      await recordActions(ctx, [itemUpdated(list, item, after, { column: columnBefore, tags: tagsBefore })]);
       await ctx.db.patch(itemId, patch);
     }
     // Without items:read, which fields changed would tell a write-only key

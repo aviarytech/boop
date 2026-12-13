@@ -23,7 +23,7 @@ export function projectItems(base: OfflineItem[], operations: QueuedMutation[], 
     const p = m.payload;
     if (m.type === 'addItem' && p.listId === listId) {
       const id = (typeof receipts.get(m.operationId)?.result === 'string' ? receipts.get(m.operationId)!.result : `temp-${m.operationId}`) as Id<'items'>;
-      items.set(id, { ...p, _id: id, _creationTime: m.timestamp, listId, name: String(p.name), createdAt: Number(p.createdAt), createdByDid: String(p.createdByDid), checked: false, order: typeof p.order === 'number' ? p.order : -m.timestamp, _isOptimistic: true, _syncError: m.error, _localKey: m.operationId, _operationId: m.operationId } as OptimisticItem);
+      items.set(id, { ...p, _id: id, _creationTime: m.timestamp, listId, name: String(p.name), createdAt: Number(p.createdAt), createdByDid: String(p.createdByDid), checked: false, order: typeof p.order === 'number' ? p.order : -m.timestamp, ...(Array.isArray(p.tagIds) ? { tags: p.tagIds as Id<'tags'>[] } : {}), _isOptimistic: true, _syncError: m.error, _localKey: m.operationId, _operationId: m.operationId } as OptimisticItem);
       continue;
     }
     const targets = typeof p.itemId === 'string' ? [p.itemId] : Array.isArray(p.itemIds) ? p.itemIds as string[] : [];

@@ -247,7 +247,7 @@ calls these endpoints with the session's JWT.
 - `GET /api/v1/lists` — list the caller's lists (`lists:read`).
   - response: `{ "lists": [...] }`
 - `GET /api/v1/lists/items?listId=<id>` — get a list and its items (`items:read`).
-  - response: `{ "list": {...}, "columns": [{ "id", "name", "emoji", "order" }], "hasOwnColumns": bool, "isBoard": bool, "items": [...] }`
+  - response: `{ "list": {...}, "columns": [{ "id", "name", "emoji", "order" }], "hasOwnColumns": bool, "isBoard": bool, "tags": [{ "name", "color" }], "items": [...] }`
   - `columns` is the list's Board column set in display order, `"other"` (No
     column) last; until the list has its own set it is boop's built-in grocery
     set and `hasOwnColumns` is `false`. Each top-level item carries `column`:
@@ -260,6 +260,10 @@ calls these endpoints with the session's JWT.
     `boardSetUpAt` existed counts while its owner's saved view is Board. This is the signal for "columns mean
     status here". `hasOwnColumns` alone is not: editing a grocery list's aisles
     in the app gives it its own set too.
+  - `tags` is the list's whole tag set, by name (as the Board's chips), each with its hex
+    `color`. Each item's `tags` is its tag **names** (`["1Keep"]`), in the
+    order they were added; `[]` when it has none. The read used to return tag
+    ids there; names are what add and update accept.
 - `GET /api/v1/action-records?itemId=<id>` — action records for an item (`items:read`).
 - `GET /api/v1/action-records?listId=<id>` — a list's own records, e.g. created/renamed (`lists:read`).
   - response: `{ "records": [...] }`, newest first, at most 50. Each record carries the exact
@@ -283,8 +287,9 @@ The existing mutation endpoints now also accept an `X-API-Key`. All require the
 `POST /api/items/add` takes `{ listId, name }` and, optionally, `description`
 (up to 2000 characters), `priority` (`"high"`, `"medium"` or `"low"`), `url`
 (an `http` or `https` link, up to 2000 characters) and `dueDate` (a whole Unix
-time in milliseconds between the years 2000 and 9999), and `column` (a Board
-column id from the read's `columns`). Names are trimmed (at most 500
+time in milliseconds between the years 2000 and 9999), `column` (a Board
+column id from the read's `columns`), and `tags` (an array of tag names, see
+[Tags](#tags-by-name)). Names are trimmed (at most 500
 characters), and an empty `description` or `url` is left out. It returns
 `{ itemId }`. A malformed field, or a column the list doesn't have, is refused
 with `400` and nothing is written. Sub-items take no `column` (`400`) on add
@@ -293,7 +298,7 @@ or update, and no `expectedColumn`: the read gives them `column: null`.
 `POST /api/items/update` edits an item's details:
 
 ```json
-{ "itemId": "...", "name": "New name", "description": "...", "priority": "low", "url": "https://...", "dueDate": 1704240000000, "column": "in-review", "expectedName": "Old name", "expectedColumn": "in-progress" }
+{ "itemId": "...", "name": "New name", "description": "...", "priority": "low", "url": "https://...", "dueDate": 1704240000000, "column": "in-review", "tags": ["1Keep"], "expectedName": "Old name", "expectedColumn": "in-progress" }
 ```
 
 Pass only the fields to change, with the same rules as add (descriptions may be
@@ -310,6 +315,34 @@ a rename, and the read returns both. A column the list doesn't have is
 `400 { "error": "Unknown column …", "code": "column" }` and nothing is written.
 A move is compared as the Board shows it (no column, a deleted column and
 `"other"` are the same place) and recorded like any other field.
+
+#### Tags by name
+
+`tags` on add and update labels a card, typically with its project
+(`"Originals Print"`, `"1Keep"`, `"Boop"`), and the Board filters by tag.
+
+- Tags belong to **one list**. A name is matched against that list's tags
+  ignoring case and surrounding spaces, and the stored spelling wins
+  (`"1keep"` files the card under an existing `"1Keep"`).
+- A name the list doesn't have yet **creates** the tag on that list, with the
+  next colour in boop's palette. Nothing is shared across lists: the same name
+  on two lists is two tags. Creating needs what tagging needs: `items:write`
+  and edit access to the list.
+- At most 10 tags per item; duplicates (ignoring case) collapse. A **new** name
+  is at most 40 characters (an emoji counts as one) with no control or
+  invisible formatting characters (emoji keep their joiners and flag tags). A
+  name the list already has is accepted as stored, so sending the read's tags
+  back always works. A list holds at most 50 tags: a new name past that is
+  refused, while names the list already has keep working. The app's own tag
+  editor keeps the same name rule and caps.
+- Every tag refusal is `400 { "error": "...", "code": "tag" }` and writes
+  nothing. Near the cap, a key that can write but not read can still tell
+  whether a name already exists (it is accepted rather than refused).
+- On update, `tags` **replaces** the item's whole tag set; `[]` or `null`
+  clears it (the tags stay on the list). To add one tag, send the item's
+  current `tags` from the read plus the new name. The same set in another
+  order or case is no change. A change is recorded in the item's action
+  record as `tags`, by name.
 
 `expectedName` and `expectedColumn` make the edit conditional: it applies only
 if the item's name / column id is still that value, otherwise

@@ -13,6 +13,13 @@ import { cardLabel, dueChip, linkChip, assigneesOf, type BoardItem } from "./boa
 
 export type Density = "comfortable" | "compact";
 
+/** A tag as a card shows it: its name and its colour dot. */
+export interface CardTag {
+  id: string;
+  name: string;
+  color: string;
+}
+
 export interface BoardCardItem extends BoardItem {
   checkedByDid?: string;
   _localKey?: string;
@@ -65,6 +72,8 @@ interface BoardCardProps {
   columnName: string;
   names: Record<string, string>;
   progress?: { done: number; total: number };
+  /** The card's tags, resolved to names (stable array per item, so memo holds). */
+  tags?: CardTag[];
   density: Density;
   /** This card holds the board's single tab stop. */
   tabbable: boolean;
@@ -89,6 +98,7 @@ export const BoardCard = memo(function BoardCard({
   columnName,
   names,
   progress,
+  tags,
   density,
   tabbable,
   isSource,
@@ -107,13 +117,14 @@ export const BoardCard = memo(function BoardCard({
 }: BoardCardProps) {
   const assignees = assigneesOf(item);
   const assigneeNames = assignees.map((did) => names[did] ?? "someone");
-  const label = cardLabel(item, columnName, assigneeNames, progress && progress.total > 0 ? progress : undefined, now);
+  const tagList = tags ?? [];
+  const label = cardLabel(item, columnName, assigneeNames, progress && progress.total > 0 ? progress : undefined, now, tagList.map((t) => t.name));
   const link = linkChip(item.url);
   const due = dueChip(item.dueDate, now);
   const high = item.priority === "high";
   const compact = density === "compact";
   const done = item.checked;
-  const hasChips = !!(link || high || due || (progress && progress.total > 0));
+  const hasChips = !!(link || high || due || (progress && progress.total > 0) || tagList.length > 0);
 
   return (
     <li
@@ -193,6 +204,12 @@ export const BoardCard = memo(function BoardCard({
               <span className="max-w-[9rem] truncate">{link.label}</span>
             </a>
           )}
+          {tagList.map((tag) => (
+            <span key={tag.id} data-card-tag className={`${CHIP} pointer-events-none text-[var(--boop-muted)] shadow-[inset_0_0_0_1px_var(--boop-line)]`}>
+              <span className="h-2 w-2 flex-none rounded-full" style={{ backgroundColor: tag.color }} />
+              <span className="max-w-[8rem] truncate">{tag.name}</span>
+            </span>
+          ))}
           {high && (
             <span className={`${CHIP} pointer-events-none bg-[var(--danger-soft)] text-[var(--danger-ink)]`}>
               <Icon name="chevronUp" className="h-3 w-3" strokeWidth={2.5} />

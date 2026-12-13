@@ -6,7 +6,12 @@ export const CHECKOUT_URL = 'https://checkout.stripe.com/pay/cs_test_e2e_fixture
 
 export interface ScenarioOptions {
   lists?: number;
-  items?: { name: string; checked?: boolean; groceryAisle?: string; order?: number }[];
+  /** Each item's tags, by name from `tags`. */
+  items?: { name: string; checked?: boolean; groceryAisle?: string; order?: number; tags?: string[] }[];
+  /** Extra localStorage entries seeded before the app loads. */
+  storage?: Record<string, string>;
+  /** The first list's tags. */
+  tags?: { name: string; color: string }[];
   /** The first list's own categories (board columns). */
   itemCategories?: { id: string; name: string; emoji: string; order: number }[];
   /** The first list's saved view. */
@@ -51,7 +56,7 @@ const fakeApiKey = (n: number) => `pa_live_E2EFIXTURE${String(n).padStart(4, '0'
 
 interface FixtureState {
   lists: { _id: string; name: string; itemCategories?: { id: string; name: string }[]; itemViewMode?: string }[];
-  items: { _id: string; name: string; checked: boolean; groceryAisle?: string; order?: number }[];
+  items: { _id: string; name: string; checked: boolean; groceryAisle?: string; order?: number; tags?: string[] }[];
   calls: { path: string; args: Record<string, unknown> }[];
   errors: string[];
   /** Refusals a person can read (CategoryError messages) not yet claimed with takeRefusals. */

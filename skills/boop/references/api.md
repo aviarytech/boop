@@ -15,7 +15,7 @@ H=(-H "X-API-Key: $BOOP_API_KEY" -H 'Content-Type: application/json')
 | Request | Scope | Response |
 |---|---|---|
 | `GET /api/v1/lists` | `lists:read` | `{ "lists": [list] }`, lists you own or that are shared with you |
-| `GET /api/v1/lists/items?listId=<id>` | `items:read` | `{ "list": list, "columns": [column], "hasOwnColumns": bool, "isBoard": bool, "items": [item] }`; `404` if missing or not visible to you |
+| `GET /api/v1/lists/items?listId=<id>` | `items:read` | `{ "list": list, "columns": [column], "hasOwnColumns": bool, "isBoard": bool, "tags": [{ "name", "color" }], "items": [item] }`; `404` if missing or not visible to you |
 | `GET /api/v1/action-records?itemId=<id>` | `items:read` | `{ "records": [...] }`, newest first, at most 50 |
 | `GET /api/v1/action-records?listId=<id>` | `lists:read` | the list's own records (created, renamed) |
 
@@ -46,6 +46,9 @@ the same as a board: editing a grocery list's aisles in the app gives it its
 own set too. While it is `false`, `POST /api/lists/board/setup` can set the
 list up.
 
+`tags` is the list's tag set (`name`, hex `color`), oldest first. Reuse these
+names before inventing new ones.
+
 An item has:
 
 | Field | Type | Notes |
@@ -59,9 +62,10 @@ An item has:
 | `url` | string | optional, up to 2000 characters |
 | `dueDate` | number | optional, Unix time in milliseconds |
 | `column` | string \| null | the column id the card sits in; `"other"` when it has none (or its column was deleted); `null` on a sub-item (the board shows top-level items only) |
+| `tags` | string[] | the item's tag **names** (`["1Keep"]`); `[]` when none |
 | `createdAt`, `checkedAt`, `updatedAt` | number | Unix ms |
 
-Items may carry other fields the app uses (tags, sub-items via `parentId`,
+Items may carry other fields the app uses (sub-items via `parentId`,
 recurrence); leave them alone.
 
 ## Writes
@@ -70,8 +74,8 @@ All writes need `items:write`.
 
 | Request | Body | Response |
 |---|---|---|
-| `POST /api/items/add` | `{ listId, name, description?, priority?, url?, dueDate?, column? }` | `{ "itemId" }` |
-| `POST /api/items/update` | `{ itemId, name?, description?, priority?, url?, dueDate?, column?, expectedName?, expectedColumn? }` | `{ "success": true, "changed": [field] }` |
+| `POST /api/items/add` | `{ listId, name, description?, priority?, url?, dueDate?, column?, tags? }` | `{ "itemId" }` |
+| `POST /api/items/update` | `{ itemId, name?, description?, priority?, url?, dueDate?, column?, tags?, expectedName?, expectedColumn? }` | `{ "success": true, "changed": [field] }` |
 | `POST /api/items/check` | `{ itemId }` | `{ "success": true }` |
 | `POST /api/items/uncheck` | `{ itemId }` | `{ "success": true }` |
 | `POST /api/items/reorder` | `{ listId, itemIds }` | `{ "success": true }` |
@@ -101,6 +105,16 @@ All writes need `items:write`.
   null`): the board shows top-level items only. A move is
   recorded like any other field (`changed` includes `"column"`); moving a card
   to the column it is already in changes nothing. The card keeps its `order`.
+- **`tags`** (add and update): an array of tag **names**, at most 10, each up
+  to 40 characters for a new name, no control or invisible characters (names
+  from the read are always accepted). Tags belong to one list. A name matches the list's tag
+  ignoring case (the stored spelling wins); a name the list doesn't have
+  creates that tag on the list. On update `tags` **replaces** the whole set
+  (`[]` or `null` clears): to add one, send the item's current `tags` plus the
+  new name. The same set in another order or case changes nothing. A change
+  is recorded (`changed` includes `"tags"`). A list holds at most 50 tags. Any
+  tag refusal (a bad name, too many, a new name past 50) is `400` with
+  `"code":"tag"`.
 - **update with `expectedName` / `expectedColumn`**: applies only if the item's
   name / column id is still that value; otherwise `409` and nothing is written.
   Use `expectedColumn` to claim a card on a board, `expectedName` on a list

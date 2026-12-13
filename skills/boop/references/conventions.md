@@ -60,6 +60,20 @@ unchecked item's `column` says where it stands, for example:
 - Checking an item off is what marks it done; you don't need to move it first.
 - Don't set up or change a list's columns unless the person asked.
 
+## Project tags on team boards
+
+A team board holds work from several projects; tags say which, and the Board
+filters by them.
+
+- Tag every card you add or pick up with its project:
+  `"tags": ["Originals Print"]`. One project tag per card is the norm.
+- Reuse a name from the read's `tags` (matching ignores case). Only create a
+  new name for a project the board doesn't have yet, spelled the way the team
+  names it ("1Keep", "Boop", "CIPPS", "portcullis").
+- On update, `tags` replaces the whole set: send the card's current `tags` plus
+  yours, so you don't drop a tag someone else added.
+- Don't rename, recolour or delete tags; people manage those in the app.
+
 ## Status prefixes on lists that aren't boards
 
 On a team list that isn't a board, an unchecked item's name starts with where

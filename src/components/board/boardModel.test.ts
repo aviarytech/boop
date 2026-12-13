@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { boardCategories } from "../../../convex/lib/itemCategories";
-import { cardLabel, doneItems, dueChip, groupBoard, linkChip, orderAt, placeAt, subItemProgress, type BoardItem } from "./boardModel";
+import { cardLabel, doneItems, dueChip, groupBoard, linkChip, orderAt, placeAt, subItemProgress, tagCounts, type BoardItem } from "./boardModel";
 
 const cols = boardCategories([
   { name: "Waiting on me", emoji: "👋" },
@@ -38,6 +38,33 @@ describe("groupBoard", () => {
     ], cols, { assignedTo: ["did:me"] });
     expect(columns[1].items).toHaveLength(2);
     expect(columns[1].visible.map((i) => i._id)).toEqual(["Mine"]);
+  });
+
+  test("a tag filter shows only cards with that tag, and combines with mine and text", () => {
+    const cards = [
+      item("Print runbook", { groceryAisle: "in-review", order: 1, tags: ["print"], assigneeDids: ["did:me"] }),
+      item("Print fees", { groceryAisle: "in-review", order: 2, tags: ["print", "boop"], assigneeDids: ["did:them"] }),
+      item("Keep sync", { groceryAisle: "in-review", order: 3, tags: ["keep"], assigneeDids: ["did:me"] }),
+      item("Untagged", { groceryAisle: "waiting-on-me" }),
+    ];
+    const byTag = groupBoard(cards, cols, { tagId: "print" });
+    expect(byTag[1].items).toHaveLength(3);
+    expect(byTag[1].visible.map((i) => i._id)).toEqual(["Print runbook", "Print fees"]);
+    expect(byTag[0].visible).toHaveLength(0);
+    expect(groupBoard(cards, cols, { tagId: "print", assignedTo: ["did:me"] })[1].visible.map((i) => i._id)).toEqual(["Print runbook"]);
+    expect(groupBoard(cards, cols, { tagId: "print", text: "fees" })[1].visible.map((i) => i._id)).toEqual(["Print fees"]);
+    expect(groupBoard(cards, cols, { tagId: "nope" }).every((c) => c.visible.length === 0)).toBe(true);
+  });
+
+  test("tag counts are open top-level cards per tag", () => {
+    const counts = tagCounts([
+      item("a", { tags: ["print", "print"] }),
+      item("b", { tags: ["print", "keep"] }),
+      item("done", { tags: ["print"], checked: true }),
+      item("child", { tags: ["keep"], parentId: "a" }),
+      item("none"),
+    ]);
+    expect(Object.fromEntries(counts)).toEqual({ print: 2, keep: 1 });
   });
 });
 
@@ -111,6 +138,8 @@ describe("chips", () => {
     const now = new Date(2026, 11, 12).getTime();
     expect(cardLabel(item("Ship it", { dueDate: now }), "In review", ["Loupe"], progress, now))
       .toBe("Ship it. In review. Assigned to Loupe. Due today. 1 of 2 sub-items.");
+    expect(cardLabel(item("Ship it"), "In review", ["Loupe"], undefined, now, ["1Keep", "Boop"]))
+      .toBe("Ship it. In review. Tagged 1Keep, Boop. Assigned to Loupe.");
     expect(doneItems([item("old", { checked: true, checkedAt: 1 }), item("new", { checked: true, checkedAt: 2 })]).map((i) => i._id))
       .toEqual(["new", "old"]);
   });

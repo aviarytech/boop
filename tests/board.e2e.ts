@@ -364,4 +364,59 @@ test.describe('Board view', () => {
     // It returns to its own column.
     await expect(screen.getByRole('region', 'Planned').getByRole('button', /^Write the brief\./)).toBeVisible();
   });
+
+  test('filters by a project tag, keeps it after a reload, and tags cards added under it', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, {
+      ...BOARD,
+      tags: [{ name: 'Boop', color: '#7c3aed' }, { name: '1Keep', color: '#0ea5e9' }],
+      items: [
+        { name: 'Write the brief', groceryAisle: 'planned', order: 0, tags: ['Boop'] },
+        { name: 'Book the venue', groceryAisle: 'planned', order: 1, tags: ['1Keep'] },
+        { name: 'Fix the login bug', groceryAisle: 'doing', order: 0, tags: ['Boop'] },
+      ],
+    });
+    // Tags show on the card and in its label.
+    await expect(screen.getByRole('button', /^Write the brief\. Planned\. Tagged Boop\./)).toBeVisible();
+
+    const boop = screen.getByRole('button', 'Boop, 2 open cards');
+    await boop.click();
+    await expect(boop).toHaveAttribute('aria-pressed', 'true');
+    await expect(screen.getByRole('button', /^Book the venue\./)).not.toBeVisible();
+    await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Fix the login bug\./)).toBeVisible();
+
+    // The chosen tag survives a reload.
+    await browser.reload();
+    await expect(screen.getByRole('button', 'Boop, 2 open cards')).toHaveAttribute('aria-pressed', 'true');
+    await expect(screen.getByRole('button', /^Write the brief\./)).toBeVisible();
+    await expect(screen.getByRole('button', /^Book the venue\./)).not.toBeVisible();
+
+    // A card added while filtered gets the tag, so it stays in view.
+    await screen.getByRole('button', 'Add card to Planned').click();
+    await screen.getByRole('textbox', 'New card in Planned').fill('Draft the post');
+    await browser.keyboard.press('Enter');
+    await expect.poll(async () => (await itemIn(scenario, 'Draft the post')).tags).toEqual(['tags:mocktag0']);
+    await expect(screen.getByRole('button', /^Draft the post\./)).toBeVisible();
+
+    // Keyboard: one Tab stop; arrows move between chips, and All cards clears the filter.
+    await screen.getByRole('button', 'Boop, 3 open cards').focus();
+    await browser.keyboard.press('Home');
+    await expect(screen.getByRole('button', 'All cards')).toBeFocused();
+    await browser.keyboard.press('Enter');
+    await expect(screen.getByRole('button', 'All cards')).toHaveAttribute('aria-pressed', 'true');
+    await expect(screen.getByRole('button', /^Book the venue\./)).toBeVisible();
+  });
+
+  test('a saved tag that no longer exists filters nothing and is forgotten', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1280, height: 860 });
+    await openList(scenario, screen, {
+      ...BOARD,
+      tags: [{ name: 'Boop', color: '#7c3aed' }],
+      storage: { 'boop.board.tag.lists:mocklist0': 'tags:deleted' },
+    });
+    await expect(screen.getByRole('button', 'All cards')).toHaveAttribute('aria-pressed', 'true');
+    await expect(screen.getByRole('button', /^Book the venue\./)).toBeVisible();
+    await expect(screen.getByRole('button', /^Fix the login bug\./)).toBeVisible();
+    await expect.poll(() => browser.evaluate(() => localStorage.getItem('boop.board.tag.lists:mocklist0'))).toBe(null);
+  });
 });

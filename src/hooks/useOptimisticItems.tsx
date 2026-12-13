@@ -91,7 +91,7 @@ export function useOptimisticItems(listId: Id<'lists'>) {
   const snapshots = useRef(base);
   snapshots.current = base;
   const enqueue = useCallback((type: Parameters<typeof queueMutation>[0]['type'], payload: unknown) => queueMutation({ type, payload }, snapshots.current).then(() => undefined), [queueMutation]);
-  const addItem = useCallback((args: { name: string; createdByDid: string; legacyDid?: string; createdAt: number; groceryAisle?: string; order?: number }) => enqueue('addItem', { listId, ...args }), [enqueue, listId]);
+  const addItem = useCallback((args: { name: string; createdByDid: string; legacyDid?: string; createdAt: number; groceryAisle?: string; order?: number; tagIds?: Id<'tags'>[] }) => enqueue('addItem', { listId, ...args }), [enqueue, listId]);
   const checkItem = useCallback((itemId: Id<'items'>, checkedByDid: string, legacyDid?: string) => enqueue('checkItem', { itemId, checkedByDid, legacyDid, checkedAt: Date.now() }), [enqueue]);
   const uncheckItem = useCallback((itemId: Id<'items'>, userDid: string, legacyDid?: string) => enqueue('uncheckItem', { itemId, userDid, legacyDid }), [enqueue]);
   const reorderItems = useCallback((itemIds: Id<'items'>[], userDid: string, legacyDid?: string) => enqueue('reorderItem', { listId, itemIds, userDid, legacyDid }), [enqueue, listId]);
