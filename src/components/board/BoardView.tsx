@@ -225,7 +225,10 @@ export function BoardView({
     // Fires once on observe, then on resize; re-observed when the chips change.
     const observer = new ResizeObserver(measureChips);
     observer.observe(el);
-    return () => observer.disconnect();
+    // The row's box doesn't resize when the web font arrives, but its chips widen: measure again then.
+    let live = true;
+    document.fonts?.ready.then(() => { if (live) measureChips(); }).catch(() => {});
+    return () => { live = false; observer.disconnect(); };
   }, [measureChips, phone, sortedTags]);
 
   const dids = useMemo(() => {
