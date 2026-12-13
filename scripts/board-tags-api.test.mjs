@@ -74,13 +74,21 @@ test("add rejects malformed tags with a 400 and writes no item and no tag", asyn
   const ctx = make();
   const itemsBefore = ctx.rows.items.length;
   const tagsBefore = ctx.rows.tags.length;
-  const hidden = ["Secret\u200btag", "\u202eSecret tag", "Ding\u0007", "a\nb"];
-  for (const tags of ["1Keep", [7], [""], ["   "], ["x".repeat(41)], ["🚀".repeat(41)], Array.from({ length: 11 }, (_, i) => `P${i}`), null, { name: "1Keep" }, ...hidden.map(n => [n])]) {
+  for (const tags of ["1Keep", [7], [""], ["   "], ["x".repeat(201)], Array.from({ length: 11 }, (_, i) => `P${i}`), null, { name: "1Keep" }]) {
     const response = await add(ctx, { listId: "L", name: "Card", tags });
     assert.equal(response.status, 400, JSON.stringify(tags));
     const body = await response.json();
     assert.match(body.error, /tags must be an array/);
     assert.equal(body.code, "tag", "every tag refusal carries code tag");
+  }
+  // Names a new tag may not have: too long, or hiding characters that make look-alikes.
+  const hidden = ["Secret\u200btag", "\u202eSecret tag", "Ding\u0007", "a\nb", "Secret\u200d tag"];
+  for (const name of ["x".repeat(41), "🚀".repeat(41), ...hidden]) {
+    const response = await add(ctx, { listId: "L", name: "Card", tags: [name] });
+    assert.equal(response.status, 400, JSON.stringify(name));
+    const body = await response.json();
+    assert.match(body.error, /A new tag name must be/);
+    assert.equal(body.code, "tag");
   }
   assert.equal(ctx.rows.items.length, itemsBefore);
   assert.equal(ctx.rows.tags.length, tagsBefore);
@@ -216,11 +224,25 @@ test("tag sets are compared safely: a name holding a newline can't pass for two 
   assert.deepEqual(tagNames(ctx), ["a", "b"]);
 });
 
-test("a name is at most 40 characters, counting an emoji as one; the zero-width joiner stays allowed", async () => {
+test("a name is at most 40 characters, counting an emoji as one; emoji built with joiners and flag tags are allowed", async () => {
   const ctx = make();
-  const response = await add(ctx, { listId: "L", name: "Card", tags: ["🚀".repeat(40), "👩‍💻 Dev"] });
+  const england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}";
+  const names = ["🚀".repeat(40), "👩‍💻 Dev", "👍🏽\u200d🔥", `${england} Team`];
+  const response = await add(ctx, { listId: "L", name: "Card", tags: names });
   assert.equal(response.status, 200);
-  assert.deepEqual(tagNames(ctx, (await response.json()).itemId), ["🚀".repeat(40), "👩‍💻 Dev"]);
+  assert.deepEqual(tagNames(ctx, (await response.json()).itemId), names);
+});
+
+test("a name the list already has is accepted as stored, even one the new-name rule would refuse", async () => {
+  const ctx = make();
+  const legacy = "Old\u200btag ".repeat(5).trim();
+  ctx.rows.tags.push({ _id: "OLD", listId: "L", name: legacy, color: "#000000", createdByDid: "did:owner", createdAt: 3 });
+  item(ctx).tags = ["OLD"];
+  const read1 = await (await read(ctx)).json();
+  const current = read1.items.find(i => i.name === "Secret item").tags;
+  const response = await update(ctx, { itemId: "I", tags: [...current, "Fresh"] });
+  assert.equal(response.status, 200, "the read's tags plus one");
+  assert.deepEqual(tagNames(ctx), [legacy, "Fresh"]);
 });
 
 test("the app's tag editor keeps the same caps: 50 tags per list, 10 per item", async () => {
@@ -234,4 +256,19 @@ test("the app's tag editor keeps the same caps: 50 tags per list, 10 per item", 
   assert.equal(item(ctx).tags.length, 10);
   // Re-adding a tag the item has is still a no-op, not a refusal.
   await modules.tags.addTagToItemInternal._handler(ctx, { apiKey: "key-owner", itemId: "I", tagId: "CAP1" });
+});
+
+test("the app's tag editor keeps the same name rule when creating and renaming", async () => {
+  const ctx = make();
+  const create = name => modules.tags.createTagInternal._handler(ctx, { apiKey: "key-owner", listId: "L", name, color: "#000000" });
+  const rename = name => modules.tags.updateTagInternal._handler(ctx, { apiKey: "key-owner", tagId: "T", name });
+  for (const name of ["Ops\u200b", "x".repeat(60), "Secret\u202etag", "   "]) {
+    await assert.rejects(() => create(name), /A new tag name must be/, JSON.stringify(name));
+    await assert.rejects(() => rename(name), /A new tag name must be/, JSON.stringify(name));
+  }
+  assert.equal(ctx.rows.tags.find(t => t._id === "T").name, "Secret tag");
+  const id = await create("  Ops  ");
+  assert.equal(ctx.rows.tags.find(t => t._id === id).name, "Ops", "trimmed");
+  await rename(" Renamed ");
+  assert.equal(ctx.rows.tags.find(t => t._id === "T").name, "Renamed");
 });

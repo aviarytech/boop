@@ -328,11 +328,13 @@ A move is compared as the Board shows it (no column, a deleted column and
   next colour in boop's palette. Nothing is shared across lists: the same name
   on two lists is two tags. Creating needs what tagging needs: `items:write`
   and edit access to the list.
-- At most 10 tags per item, each a non-empty name of at most 40 characters
-  (an emoji counts as one) with no control or invisible formatting characters;
-  duplicates (ignoring case) collapse. A list holds at most 50 tags: a new name
-  past that is refused, while names the list already has keep working. The app's
-  own tag editor keeps the same caps.
+- At most 10 tags per item; duplicates (ignoring case) collapse. A **new** name
+  is at most 40 characters (an emoji counts as one) with no control or
+  invisible formatting characters (emoji keep their joiners and flag tags). A
+  name the list already has is accepted as stored, so sending the read's tags
+  back always works. A list holds at most 50 tags: a new name past that is
+  refused, while names the list already has keep working. The app's own tag
+  editor keeps the same name rule and caps.
 - Every tag refusal is `400 { "error": "...", "code": "tag" }` and writes
   nothing. Near the cap, a key that can write but not read can still tell
   whether a name already exists (it is accepted rather than refused).

@@ -15,7 +15,7 @@ import type { Doc } from "./_generated/dataModel";
 
 // Predefined tag colors (shared with the API's tag-by-name path).
 export { TAG_COLORS } from "./lib/itemTags";
-import { MAX_TAGS_PER_ITEM, MAX_TAGS_PER_LIST, TagError, itemTagCapMessage, tagCapMessage } from "./lib/itemTags";
+import { MAX_TAGS_PER_ITEM, MAX_TAGS_PER_LIST, TagError, itemTagCapMessage, tagCapMessage, tagNameMessage, validTagName } from "./lib/itemTags";
 
 /**
  * Create a new tag for a list.
@@ -34,10 +34,14 @@ export const { public: createTag, internal: createTagInternal } = actorMutation(
       throw new Error("Not authorized to create tags for this list");
     }
 
+    // The same name rule as tagging by name in the API (lib/itemTags.ts).
+    const name = args.name.trim();
+    if (!validTagName(name)) throw new TagError(tagNameMessage());
+
     // Check if tag with same name already exists
     const existing = await ctx.db
       .query("tags")
-      .withIndex("by_list_name", (q) => q.eq("listId", args.listId).eq("name", args.name))
+      .withIndex("by_list_name", (q) => q.eq("listId", args.listId).eq("name", name))
       .first();
 
     if (existing) {
@@ -49,7 +53,7 @@ export const { public: createTag, internal: createTagInternal } = actorMutation(
 
     return await ctx.db.insert("tags", {
       listId: args.listId,
-      name: args.name,
+      name,
       color: args.color,
       createdByDid: ctx.actor.did,
       createdAt: Date.now(),
@@ -78,7 +82,11 @@ export const { public: updateTag, internal: updateTagInternal } = actorMutation(
     }
 
     const updates: Partial<Doc<"tags">> = {};
-    if (args.name !== undefined) updates.name = args.name;
+    if (args.name !== undefined) {
+      const name = args.name.trim();
+      if (!validTagName(name)) throw new TagError(tagNameMessage());
+      updates.name = name;
+    }
     if (args.color !== undefined) updates.color = args.color;
 
     await ctx.db.patch(args.tagId, updates);

@@ -75,7 +75,7 @@ export function TagSelector({
       setShowCreateForm(false);
     } catch (err) {
       console.error("Failed to create tag:", err);
-      // A tag limit (50 per list, 10 per item) says so; other failures stay quiet as before.
+      // A tag rule (a name the rule refuses, 50 per list, 10 per item) says so; other failures stay quiet as before.
       const limit = tagErrorMessage(err);
       if (limit) showGlobalToast(limit, "error");
       haptic("error");
@@ -104,7 +104,7 @@ export function TagSelector({
       }
     } catch (err) {
       console.error("Failed to toggle tag:", err);
-      // A tag limit (50 per list, 10 per item) says so; other failures stay quiet as before.
+      // A tag rule (a name the rule refuses, 50 per list, 10 per item) says so; other failures stay quiet as before.
       const limit = tagErrorMessage(err);
       if (limit) showGlobalToast(limit, "error");
       haptic("error");

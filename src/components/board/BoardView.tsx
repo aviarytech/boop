@@ -160,6 +160,13 @@ export function BoardView({
     setChosenTag(id);
     writeStorage(tagKey(listId), id);
   }, [listId]);
+  // On a phone the chip row scrolls sideways; its edge fades only while more chips are off to the right.
+  const chipRowRef = useRef<HTMLDivElement | null>(null);
+  const [chipsMoreRight, setChipsMoreRight] = useState(false);
+  const measureChips = useCallback(() => {
+    const el = chipRowRef.current;
+    setChipsMoreRight(!!el && el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+  }, []);
   const moveChipFocus = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
     if (!keys.includes(e.key)) return;
@@ -212,6 +219,14 @@ export function BoardView({
     return tags;
   }, [listTags]);
   const userColumns = columns.filter((c) => c.category.id !== OTHER_CATEGORY_ID);
+  useEffect(() => {
+    const el = chipRowRef.current;
+    if (!el || !phone || typeof ResizeObserver === "undefined") return;
+    // Fires once on observe, then on resize; re-observed when the chips change.
+    const observer = new ResizeObserver(measureChips);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [measureChips, phone, sortedTags]);
 
   const dids = useMemo(() => {
     const set = new Set<string>();
@@ -862,11 +877,13 @@ export function BoardView({
           One Tab stop: arrow keys, Home and End move between chips. */}
       {sortedTags.length > 0 && (
         <div
-          role="group"
+          ref={chipRowRef}
+          role="toolbar"
           aria-label="Filter by tag"
           data-board-tag-filter
           onKeyDown={moveChipFocus}
-          className={`mb-4 flex items-center gap-1.5 ${phone ? "-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]" : "flex-wrap"}`}
+          onScroll={phone ? measureChips : undefined}
+          className={`mb-4 flex items-center gap-1.5 ${phone ? `-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] ${chipsMoreRight ? "[mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)]" : ""}` : "flex-wrap"}`}
         >
           <button
             type="button"

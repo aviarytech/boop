@@ -106,7 +106,8 @@ All writes need `items:write`.
   recorded like any other field (`changed` includes `"column"`); moving a card
   to the column it is already in changes nothing. The card keeps its `order`.
 - **`tags`** (add and update): an array of tag **names**, at most 10, each up
-  to 40 characters, no control or invisible characters. Tags belong to one list. A name matches the list's tag
+  to 40 characters for a new name, no control or invisible characters (names
+  from the read are always accepted). Tags belong to one list. A name matches the list's tag
   ignoring case (the stored spelling wins); a name the list doesn't have
   creates that tag on the list. On update `tags` **replaces** the whole set
   (`[]` or `null` clears): to add one, send the item's current `tags` plus the

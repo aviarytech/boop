@@ -12,10 +12,14 @@
  * tags, so an agent's typo loop cannot grow it without bound. The app's own
  * tag editor (convex/tags.ts) keeps the same caps.
  *
- * A name is at most TAG_NAME_MAX characters (code points, so an emoji is one)
- * and may not hold control or invisible formatting characters (a zero-width
- * space, a right-to-left override), which would let two different tags look
- * the same on a card. The zero-width joiner stays allowed, for emoji.
+ * A new name is at most TAG_NAME_MAX characters (code points, so an emoji is
+ * one) and may not hold control or invisible formatting characters (a
+ * zero-width space, a right-to-left override), which would let two different
+ * tags look the same on a card. Emoji keep what they are built from: the
+ * zero-width joiner between two emoji, and the tag characters of a subdivision
+ * flag such as England's. The app's tag editor applies the same rule. A name
+ * the list already has is always accepted as it is stored, so "send the
+ * read's tags plus one" works for tags made before this rule.
  */
 
 import { ConvexError } from "convex/values";
@@ -59,13 +63,24 @@ export function tagErrorMessage(error: unknown): string | null {
 
 const key = (name: string) => name.trim().toLowerCase();
 
-// Control (Cc) and format (Cf) characters, except U+200D ZERO WIDTH JOINER.
-const HIDDEN_CHARACTER = /(?!\u200d)[\p{Cc}\p{Cf}]/u;
+// Control (Cc) and format (Cf) characters, once the emoji sequences below are set aside.
+const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}]/u;
+// A zero-width joiner between two emoji (an optional variation selector or skin tone before it).
+// (A capture, not a lookbehind: lookbehind across surrogate pairs differs between engines.)
+const EMOJI_JOINER = /(\p{Extended_Pictographic}(?:\u{FE0F}|\p{Emoji_Modifier})?)\u200d(?=\p{Extended_Pictographic})/gu;
+// The tag characters of a subdivision flag: 🏴 then tag letters, then CANCEL TAG.
+const FLAG_TAGS = /(\u{1F3F4})[\u{E0020}-\u{E007E}]+\u{E007F}/gu;
+// A sanity bound for names sent in a request; new names keep to TAG_NAME_MAX.
+const SENT_NAME_MAX = 200;
 
-/** Whether a trimmed name is one a tag may have (length in characters, no hidden characters). */
+/** Whether a trimmed name is one a new tag may have (length in characters, no hidden characters). */
 export function validTagName(name: string): boolean {
-  return name.length > 0 && [...name].length <= TAG_NAME_MAX && !HIDDEN_CHARACTER.test(name);
+  if (name.length === 0 || [...name].length > TAG_NAME_MAX) return false;
+  return !HIDDEN_CHARACTER.test(name.replace(EMOJI_JOINER, "$1").replace(FLAG_TAGS, "$1"));
 }
+
+export const tagNameMessage = () =>
+  `A new tag name must be at most ${TAG_NAME_MAX} characters, with no control or invisible formatting characters`;
 
 /**
  * The request's `tags`: an array of names, each trimmed, non-empty and at most
@@ -76,14 +91,16 @@ export function validTagName(name: string): boolean {
 export function parseTagNames(value: unknown, editing: boolean): string[] | undefined | { error: string } {
   if (value === undefined) return undefined;
   if (value === null && editing) return [];
-  const shape = `tags must be an array of at most ${MAX_TAGS_PER_ITEM} tag names (non-empty strings of at most ${TAG_NAME_MAX} characters, with no control or invisible formatting characters)${editing ? " or null" : ""}`;
+  const shape = `tags must be an array of at most ${MAX_TAGS_PER_ITEM} tag names (non-empty strings)${editing ? " or null" : ""}`;
   if (!Array.isArray(value)) return { error: shape };
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of value) {
     if (typeof raw !== "string") return { error: shape };
     const name = raw.trim();
-    if (!validTagName(name)) return { error: shape };
+    // A name the list doesn't have yet is checked against the name rule when it
+    // is created (resolveTagNames); one it has is accepted as stored.
+    if (!name || [...name].length > SENT_NAME_MAX) return { error: shape };
     if (seen.has(key(name))) continue;
     seen.add(key(name));
     out.push(name);
@@ -114,6 +131,8 @@ export async function resolveTagNames(
   const byKey = new Map<string, Doc<"tags">>();
   for (const tag of existing) if (!byKey.has(key(tag.name))) byKey.set(key(tag.name), tag);
   const missing = names.filter((name) => !byKey.has(key(name)));
+  const invalid = missing.find((name) => !validTagName(name));
+  if (invalid !== undefined) throw new TagError(`${tagNameMessage()}: ${JSON.stringify(invalid)}`);
   if (missing.length > 0 && existing.length + missing.length > MAX_TAGS_PER_LIST) {
     // No count or names here: a key that may write but not read learns nothing about the list's tags.
     throw new TagError(tagCapMessage());
