@@ -334,7 +334,10 @@ A move is compared as the Board shows it (no column, a deleted column and
   name the list already has is accepted as stored, so sending the read's tags
   back always works. A list holds at most 50 tags: a new name past that is
   refused, while names the list already has keep working. The app's own tag
-  editor keeps the same name rule and caps.
+  editor keeps the same name rule and caps, and refuses to create or rename a
+  tag to a name another tag on the list has in a different case, so a list
+  never holds both `"Print"` and `"print"`. (Lists made before this rule may
+  still hold such a pair; the API files a name under the older of the two.)
 - Every tag refusal is `400 { "error": "...", "code": "tag" }` and writes
   nothing. Near the cap, a key that can write but not read can still tell
   whether a name already exists (it is accepted rather than refused).

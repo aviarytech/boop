@@ -15,7 +15,7 @@ import type { Doc } from "./_generated/dataModel";
 
 // Predefined tag colors (shared with the API's tag-by-name path).
 export { TAG_COLORS } from "./lib/itemTags";
-import { MAX_TAGS_PER_ITEM, MAX_TAGS_PER_LIST, TagError, itemTagCapMessage, tagCapMessage, tagNameMessage, validTagName } from "./lib/itemTags";
+import { MAX_TAGS_PER_ITEM, MAX_TAGS_PER_LIST, TagError, duplicateTagMessage, findTagNamed, itemTagCapMessage, tagCapMessage, tagNameMessage, validTagName } from "./lib/itemTags";
 
 /**
  * Create a new tag for a list.
@@ -38,18 +38,12 @@ export const { public: createTag, internal: createTagInternal } = actorMutation(
     const name = args.name.trim();
     if (!validTagName(name)) throw new TagError(tagNameMessage());
 
-    // Check if tag with same name already exists
-    const existing = await ctx.db
-      .query("tags")
-      .withIndex("by_list_name", (q) => q.eq("listId", args.listId).eq("name", name))
-      .first();
-
-    if (existing) {
-      throw new Error("A tag with this name already exists");
-    }
+    // Reading the whole list (not one exact name) also makes two racing creates conflict and retry.
+    const tags = await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", args.listId)).collect();
+    // One name per list, ignoring case, as the API matches names (lib/itemTags.ts).
+    if (findTagNamed(tags, name)) throw new TagError(duplicateTagMessage());
     // The same cap as tagging by name in the API (lib/itemTags.ts).
-    const count = (await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", args.listId)).collect()).length;
-    if (count >= MAX_TAGS_PER_LIST) throw new TagError(tagCapMessage());
+    if (tags.length >= MAX_TAGS_PER_LIST) throw new TagError(tagCapMessage());
 
     return await ctx.db.insert("tags", {
       listId: args.listId,
@@ -85,6 +79,9 @@ export const { public: updateTag, internal: updateTagInternal } = actorMutation(
     if (args.name !== undefined) {
       const name = args.name.trim();
       if (!validTagName(name)) throw new TagError(tagNameMessage());
+      // Another tag on the list may not have this name in any case; changing this tag's own capitals is fine.
+      const tags = await ctx.db.query("tags").withIndex("by_list", (q) => q.eq("listId", tag.listId)).collect();
+      if (findTagNamed(tags, name, args.tagId)) throw new TagError(duplicateTagMessage());
       updates.name = name;
     }
     if (args.color !== undefined) updates.color = args.color;

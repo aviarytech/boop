@@ -4,6 +4,7 @@ import { build } from "esbuild";
 import { pathToFileURL } from "node:url";
 import { fixture, digest, PRIVATE_SHARING_JWT_SECRET } from "./helpers/private-sharing-fixture.mjs";
 import { parseActionRecordPayload } from "../shared/actionRecord.ts";
+import { findTagNamed } from "../convex/lib/itemTags.ts";
 
 // Tags by name through the API-key HTTP API: label cards with `tags` on
 // /api/items/add and /api/items/update, and read them back by name from
@@ -271,4 +272,43 @@ test("the app's tag editor keeps the same name rule when creating and renaming",
   assert.equal(ctx.rows.tags.find(t => t._id === id).name, "Ops", "trimmed");
   await rename(" Renamed ");
   assert.equal(ctx.rows.tags.find(t => t._id === "T").name, "Renamed");
+});
+
+test("the app's tag editor refuses a name the list already has in another case, on create and rename", async () => {
+  const ctx = make();
+  const create = name => modules.tags.createTagInternal._handler(ctx, { apiKey: "key-owner", listId: "L", name, color: "#000000" });
+  const rename = (tagId, name) => modules.tags.updateTagInternal._handler(ctx, { apiKey: "key-owner", tagId, name });
+  // The fixture's list L holds "Secret tag" (T).
+  for (const name of ["Secret tag", "secret tag", "SECRET TAG", "  sEcReT TaG  "]) {
+    const error = await create(name).then(() => null, e => e);
+    assert.ok(error, `${JSON.stringify(name)} is refused`);
+    assert.equal(error.data?.code, "TAG", "a TagError, which the app shows as a toast");
+    assert.match(error.message, /already has a tag with that name/);
+    assert.doesNotMatch(error.message, /Secret tag/, "the stored spelling is not echoed");
+  }
+  assert.equal(listTags(ctx).length, 1, "nothing was created");
+
+  const ops = await create("Ops");
+  await assert.rejects(() => rename(ops, "SECRET tag"), /already has a tag with that name/, "rename onto another tag's name in another case");
+  assert.equal(ctx.rows.tags.find(t => t._id === ops).name, "Ops");
+  await rename(ops, " OPS ");
+  assert.equal(ctx.rows.tags.find(t => t._id === ops).name, "OPS", "a tag may change its own capitals");
+  await rename("T", "secret tag");
+  assert.equal(ctx.rows.tags.find(t => t._id === "T").name, "secret tag");
+  // A colour-only update never looks at names.
+  await modules.tags.updateTagInternal._handler(ctx, { apiKey: "key-owner", tagId: ops, color: "#ffffff" });
+
+  // The same name on another list is a different tag.
+  ctx.rows.tags.push({ _id: "OTHER", listId: "L2", name: "Elsewhere", color: "#000000", createdByDid: "did:owner", createdAt: 1 });
+  const again = await create("elsewhere");
+  assert.equal(ctx.rows.tags.find(t => t._id === again).listId, "L");
+});
+
+test("findTagNamed matches ignoring case and surrounding spaces, and skips the tag being renamed", () => {
+  const tags = [{ _id: "A", name: "Print" }, { _id: "B", name: "Ops" }];
+  assert.equal(findTagNamed(tags, "print")?._id, "A");
+  assert.equal(findTagNamed(tags, "  PRINT ")?._id, "A");
+  assert.equal(findTagNamed(tags, "Print", "A"), undefined, "a tag doesn't clash with itself");
+  assert.equal(findTagNamed(tags, "Prints"), undefined);
+  assert.equal(findTagNamed(tags, "   "), undefined);
 });

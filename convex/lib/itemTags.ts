@@ -63,6 +63,26 @@ export function tagErrorMessage(error: unknown): string | null {
 
 const key = (name: string) => name.trim().toLowerCase();
 
+/**
+ * One list never holds two tags whose names differ only in case ("Print" and
+ * "print"): the API files a name under the first match, and the Board would
+ * show two chips that look the same. The tag in `tags` that `name` matches
+ * this way, other than `exceptId` (the tag being renamed), if there is one.
+ */
+export function findTagNamed<T extends { _id: string; name: string }>(
+  tags: readonly T[],
+  name: string,
+  exceptId?: string
+): T | undefined {
+  const wanted = key(name);
+  if (!wanted) return undefined;
+  return tags.find((tag) => tag._id !== exceptId && key(tag.name) === wanted);
+}
+
+// No stored spelling here: a key that may write but not read learns nothing about the list's tags.
+export const duplicateTagMessage = () =>
+  "This list already has a tag with that name (tag names ignore capitals). Use that tag, or pick another name.";
+
 // Control (Cc) and format (Cf) characters, once the emoji sequences below are set aside.
 const HIDDEN_CHARACTER = /[\p{Cc}\p{Cf}]/u;
 // A zero-width joiner between two emoji (an optional variation selector or skin tone before it).
@@ -84,7 +104,9 @@ export const tagNameMessage = () =>
 
 /**
  * The request's `tags`: an array of names, each trimmed, non-empty and at most
- * TAG_NAME_MAX characters, at most MAX_TAGS_PER_ITEM of them. Duplicates
+ * SENT_NAME_MAX characters, at most MAX_TAGS_PER_ITEM of them. (TAG_NAME_MAX
+ * and the rest of the name rule apply later, in resolveTagNames, and only to
+ * names the list doesn't have yet.) Duplicates
  * (ignoring case) collapse to the first. On update `null` clears, like `[]`.
  * Returns undefined when the field is absent, or an error string.
  */

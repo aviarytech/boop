@@ -8,7 +8,7 @@ import { api } from "../../convex/_generated/api";
 import type { Id, Doc } from "../../convex/_generated/dataModel";
 import { useSettings } from "../hooks/useSettings";
 import { showGlobalToast } from "../lib/toast";
-import { tagErrorMessage } from "../../convex/lib/itemTags";
+import { findTagNamed, tagErrorMessage } from "../../convex/lib/itemTags";
 
 const TAG_COLORS = [
   { name: "Red", value: "#ef4444" },
@@ -50,9 +50,16 @@ export function TagSelector({
   const addTagToItem = useMutation(api.tags.addTagToItem);
   const removeTagFromItem = useMutation(api.tags.removeTagFromItem);
 
+  // A name the list already has, ignoring case, is refused here as on the server (convex/tags.ts).
+  const sameNameTag = findTagNamed(tags, newTagName);
+
   const handleCreateTag = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTagName.trim() || !canEdit) return;
+    if (sameNameTag) {
+      haptic("error");
+      return;
+    }
     haptic("medium");
     
     try {
@@ -170,10 +177,18 @@ export function TagSelector({
             value={newTagName}
             onChange={(e) => setNewTagName(e.target.value)}
             placeholder="Tag name..."
+            aria-label="New tag name"
+            aria-invalid={sameNameTag ? true : undefined}
+            aria-describedby={sameNameTag ? "tag-name-taken" : undefined}
             autoFocus
             className="w-full px-3 py-1.5 bg-[var(--boop-card)] border border-[var(--boop-line)] rounded text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
           />
-          
+          {sameNameTag && (
+            <p id="tag-name-taken" role="alert" className="text-xs text-red-600">
+              This list already has the tag “{sameNameTag.name}”. Tag names ignore capitals, so pick that tag above instead.
+            </p>
+          )}
+
           <div className="flex flex-wrap gap-1">
             {TAG_COLORS.map((color) => (
               <button
@@ -203,7 +218,7 @@ export function TagSelector({
             </button>
             <button
               type="submit"
-              disabled={!newTagName.trim()}
+              disabled={!newTagName.trim() || !!sameNameTag}
               className="px-3 py-1 text-xs bg-amber-500 hover:bg-amber-600 text-white rounded disabled:opacity-50"
             >
               Create
