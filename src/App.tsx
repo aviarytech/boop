@@ -28,6 +28,7 @@ const Home = lazy(() => import('./pages/Home').then(m => ({ default: m.Home })))
 const Sites = lazy(() => import('./pages/Sites').then(m => ({ default: m.Sites })))
 const SiteDetail = lazy(() => import('./pages/SiteDetail').then(m => ({ default: m.SiteDetail })))
 const Login = lazy(() => import('./pages/Login').then(m => ({ default: m.Login })))
+const OneKeepDone = lazy(() => import('./pages/OneKeepDone').then(m => ({ default: m.OneKeepDone })))
 const Landing = lazy(() => import('./pages/Landing').then(m => ({ default: m.Landing })))
 const ListView = lazy(() => import('./pages/ListView').then(m => ({ default: m.ListView })))
 const JoinList = lazy(() => import('./pages/JoinList').then(m => ({ default: m.JoinList })))
@@ -291,6 +292,7 @@ function App() {
             {/* Public routes - accessible without authentication */}
             <Route path="/invite/:code" element={<InviteLanding />} />
             <Route path="/login" element={<Login />} />
+            <Route path="/auth/1keep/done" element={<OneKeepDone />} />
             <Route path="/join/:listId/:token" element={<JoinList />} />
             <Route path="/public/:did" element={<PublicList />} />
             <Route path="/:userPath/resources/:resourceId" element={<SharedListResource />} />

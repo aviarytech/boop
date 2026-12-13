@@ -71,6 +71,7 @@ import type * as lib_listGrants from "../lib/listGrants.js";
 import type * as lib_noteBody from "../lib/noteBody.js";
 import type * as lib_noteConflict from "../lib/noteConflict.js";
 import type * as lib_observability from "../lib/observability.js";
+import type * as lib_oneKeep from "../lib/oneKeep.js";
 import type * as lib_originalsSubmission from "../lib/originalsSubmission.js";
 import type * as lib_permissions from "../lib/permissions.js";
 import type * as lib_planError from "../lib/planError.js";
@@ -90,6 +91,8 @@ import type * as migrations_remintUserDidDb from "../migrations/remintUserDidDb.
 import type * as notes from "../notes.js";
 import type * as notificationActions from "../notificationActions.js";
 import type * as notifications from "../notifications.js";
+import type * as oneKeep from "../oneKeep.js";
+import type * as oneKeepHttp from "../oneKeepHttp.js";
 import type * as originals from "../originals.js";
 import type * as originalsHost from "../originalsHost.js";
 import type * as presence from "../presence.js";
@@ -180,6 +183,7 @@ declare const fullApi: ApiFromModules<{
   "lib/noteBody": typeof lib_noteBody;
   "lib/noteConflict": typeof lib_noteConflict;
   "lib/observability": typeof lib_observability;
+  "lib/oneKeep": typeof lib_oneKeep;
   "lib/originalsSubmission": typeof lib_originalsSubmission;
   "lib/permissions": typeof lib_permissions;
   "lib/planError": typeof lib_planError;
@@ -199,6 +203,8 @@ declare const fullApi: ApiFromModules<{
   notes: typeof notes;
   notificationActions: typeof notificationActions;
   notifications: typeof notifications;
+  oneKeep: typeof oneKeep;
+  oneKeepHttp: typeof oneKeepHttp;
   originals: typeof originals;
   originalsHost: typeof originalsHost;
   presence: typeof presence;

@@ -1,0 +1,234 @@
+// Sign in with 1Keep (docs/1keep-signin.md): the flow and link rules in
+// convex/oneKeep.ts, against the real handlers over an in-memory database.
+// Accounts are found only by (iss, sub); a link is made only by the same
+// signed-in session that started it; every step and code works once.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { pathToFileURL } from 'node:url';
+import { createHash, randomBytes } from 'node:crypto';
+import { SignJWT } from 'jose';
+import { createAuthFixture } from './helpers/auth-fixture.mjs';
+
+const ISSUER = 'https://1keep.test';
+Object.assign(process.env, {
+  ONEKEEP_SIGNIN: 'true', ONEKEEP_ISSUER: ISSUER, ONEKEEP_CLIENT_ID: 'boop', ONEKEEP_CLIENT_SECRET: 'x'.repeat(43),
+  CONVEX_SITE_URL: 'https://site.test', ONEKEEP_WEB_ORIGINS: 'https://boop.test',
+});
+
+const outdir = 'tmp/onekeep-flows-test';
+await build({
+  entryPoints: ['convex/oneKeep.ts'], outdir, bundle: true, platform: 'node', format: 'esm',
+  outExtension: { '.js': '.mjs' }, packages: 'external', logLevel: 'error',
+});
+const oneKeep = await import(pathToFileURL(`${process.cwd()}/${outdir}/oneKeep.mjs`));
+
+const b64u = buf => Buffer.from(buf).toString('base64url');
+const token = () => b64u(randomBytes(32));
+const s256 = value => createHash('sha256').update(value).digest('base64url');
+const hex = value => createHash('sha256').update(value).digest('hex');
+
+const alice = await createAuthFixture('did:webvh:alice', { email: 'alice@example.test', displayName: 'Alice' });
+const bob = await createAuthFixture('did:webvh:bob', { email: 'alice@example.test', displayName: 'Bob' });
+
+/** A second, separate session for the same account. */
+async function secondSession(fixture) {
+  const expiresAt = (Math.floor(Date.now() / 1000) + 3600) * 1000;
+  const authToken = await new SignJWT({ email: 'fixture@example.test', n: token() }).setProtectedHeader({ alg: 'HS256' })
+    .setSubject(fixture.user.turnkeySubOrgId).setIssuer('originals-auth').setAudience('originals-api')
+    .setIssuedAt().setExpirationTime(expiresAt / 1000).sign(new TextEncoder().encode(process.env.JWT_SECRET));
+  return { authToken, accessSession: { _id: `session-2-${fixture.user.did}`, tokenHash: hex(authToken), subject: fixture.user.turnkeySubOrgId, expiresAt } };
+}
+const alice2 = await secondSession(alice);
+
+function fixture() {
+  const tables = {
+    users: [alice.user, bob.user].map(u => ({ ...u })),
+    accessSessions: [alice.accessSession, bob.accessSession, alice2.accessSession].map(s => ({ ...s })),
+    oneKeepFlows: [], oneKeepLinks: [],
+  };
+  let next = 0;
+  const locate = id => { for (const rows of Object.values(tables)) { const row = rows.find(r => r._id === id); if (row) return [rows, row]; } return []; };
+  const query = table => {
+    const tests = [];
+    const q = {
+      withIndex: (_name, fn) => {
+        const b = {
+          eq: (k, v) => { tests.push(r => r[k] === v); return b; },
+          lt: (k, v) => { tests.push(r => r[k] < v); return b; },
+        };
+        fn?.(b); return q;
+      },
+      collect: async () => tables[table].filter(r => tests.every(t => t(r))),
+      take: async n => (await q.collect()).slice(0, n),
+      first: async () => (await q.collect())[0] ?? null,
+    };
+    return q;
+  };
+  const ctx = {
+    db: {
+      query,
+      get: async id => locate(id)[1] ?? null,
+      insert: async (table, value) => { const _id = `${table}:${++next}`; tables[table].push({ _id, ...value }); return _id; },
+      patch: async (id, value) => { Object.assign(locate(id)[1], value); },
+      delete: async id => { const [rows, row] = locate(id); rows.splice(rows.indexOf(row), 1); },
+    },
+  };
+  return { ctx, tables };
+}
+
+const call = (fn, ctx, args) => fn._handler(ctx, args);
+
+/**
+ * Run a flow up to the point where the app holds a one-time code. Returns the
+ * code's hash (what redeem looks up) and the app's verifier.
+ */
+async function returnedFlow(ctx, { intent = 'signin', platform = 'ios', authToken, sub = 'pairwise-1', iss = ISSUER } = {}) {
+  const verifier = token();
+  const flow = { flowId: token(), state: token(), nonce: token(), codeVerifier: token() };
+  const created = await call(oneKeep.createFlowInternal, ctx, {
+    ...flow, handoffChallenge: s256(verifier), intent, platform,
+    returnTo: platform === 'web' ? 'https://boop.test/auth/1keep/done' : 'ad.boop.app:/auth/1keep/done',
+    authToken, started: platform !== 'web',
+  });
+  if (!created.ok) return { created };
+  let bindingHash;
+  if (platform === 'web') {
+    bindingHash = s256(`${flow.flowId}.${token()}`);
+    assert.ok(await call(oneKeep.startFlowInternal, ctx, { flowId: flow.flowId, bindingHash }));
+  }
+  const claim = await call(oneKeep.claimCallbackInternal, ctx, { state: flow.state, bindingHash });
+  assert.equal(claim.ok, true, JSON.stringify(claim));
+  const handoffHash = s256(token());
+  await call(oneKeep.finishCallbackInternal, ctx, { flowId: flow.flowId, iss, sub, handoffHash });
+  return { created, flow, verifier, handoffHash };
+}
+
+const redeem = (ctx, f, authToken, verifier = f.verifier) => call(oneKeep.redeemInternal, ctx, { handoffHash: f.handoffHash, verifier, authToken });
+
+test('a 1Keep that is not linked signs in to nothing, even when an account has a matching email', async () => {
+  const { ctx, tables } = fixture();
+  const f = await returnedFlow(ctx);
+  assert.deepEqual(await redeem(ctx, f), { kind: 'unlinked' });
+  assert.equal(tables.oneKeepLinks.length, 0);
+});
+
+test('link from the signed-in session, then sign in with that 1Keep', async () => {
+  const { ctx, tables } = fixture();
+  const link = await returnedFlow(ctx, { intent: 'link', platform: 'web', authToken: alice.authToken });
+  assert.deepEqual(await redeem(ctx, link, alice.authToken), { kind: 'linked' });
+  assert.deepEqual(tables.oneKeepLinks.map(l => [l.iss, l.sub, l.userId]), [[ISSUER, 'pairwise-1', alice.user._id]]);
+
+  const signin = await returnedFlow(ctx, { platform: 'android' });
+  const result = await redeem(ctx, signin);
+  assert.equal(result.kind, 'signin');
+  assert.equal(result.turnkeySubOrgId, alice.user.turnkeySubOrgId);
+  assert.equal(result.platform, 'android');
+});
+
+test('a link cannot start without a session', async () => {
+  const { ctx } = fixture();
+  const { created } = await returnedFlow(ctx, { intent: 'link' });
+  assert.equal(created.ok, false);
+  assert.equal(created.status, 401);
+});
+
+test('a link redeemed by another account, or another session of the same account, is refused', async () => {
+  for (const other of [bob.authToken, alice2.authToken, undefined]) {
+    const { ctx, tables } = fixture();
+    const f = await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken });
+    const result = await redeem(ctx, f, other);
+    assert.equal(result.kind, 'error');
+    assert.ok([401, 403].includes(result.status), JSON.stringify(result));
+    assert.equal(tables.oneKeepLinks.length, 0);
+  }
+});
+
+test('the app must hold the verifier, and a code works once', async () => {
+  const { ctx } = fixture();
+  const f = await returnedFlow(ctx);
+  const wrong = await redeem(ctx, f, undefined, token());
+  assert.equal(wrong.kind, 'error');
+  assert.match(wrong.error, /started somewhere else/);
+  // Used up by the failed try: the right verifier no longer helps.
+  assert.equal((await redeem(ctx, f)).kind, 'error');
+});
+
+test('a web callback must come back to the browser that started it, and only once', async () => {
+  const { ctx } = fixture();
+  const verifier = token();
+  const flow = { flowId: token(), state: token(), nonce: token(), codeVerifier: token() };
+  await call(oneKeep.createFlowInternal, ctx, { ...flow, handoffChallenge: s256(verifier), intent: 'signin', platform: 'web', returnTo: 'https://boop.test/auth/1keep/done', started: false });
+  // Not started (no /go): no callback.
+  assert.deepEqual(await call(oneKeep.claimCallbackInternal, ctx, { state: flow.state }), { ok: false, reason: 'used' });
+  const bindingHash = s256('cookie');
+  assert.ok(await call(oneKeep.startFlowInternal, ctx, { flowId: flow.flowId, bindingHash }));
+  assert.equal(await call(oneKeep.startFlowInternal, ctx, { flowId: flow.flowId, bindingHash: s256('again') }), null, '/go works once');
+  assert.deepEqual(await call(oneKeep.claimCallbackInternal, ctx, { state: flow.state }), { ok: false, reason: 'browser' });
+  assert.deepEqual(await call(oneKeep.claimCallbackInternal, ctx, { state: flow.state, bindingHash: s256('other') }), { ok: false, reason: 'browser' });
+  assert.equal((await call(oneKeep.claimCallbackInternal, ctx, { state: flow.state, bindingHash })).ok, true, 'a mismatch did not burn the flow');
+  assert.deepEqual(await call(oneKeep.claimCallbackInternal, ctx, { state: flow.state, bindingHash }), { ok: false, reason: 'used' });
+});
+
+test('a native flow cannot be sent through /go', async () => {
+  const { ctx } = fixture();
+  const flow = { flowId: token(), state: token(), nonce: token(), codeVerifier: token() };
+  await call(oneKeep.createFlowInternal, ctx, { ...flow, handoffChallenge: s256(token()), intent: 'signin', platform: 'ios', returnTo: 'ad.boop.app:/auth/1keep/done', started: true });
+  assert.equal(await call(oneKeep.startFlowInternal, ctx, { flowId: flow.flowId, bindingHash: s256('x') }), null);
+});
+
+test('one 1Keep per account, and one account per 1Keep', async () => {
+  const { ctx, tables } = fixture();
+  assert.equal((await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken)).kind, 'linked');
+  // Same 1Keep, same account: idempotent.
+  assert.equal((await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: bob.authToken, sub: 'bob-1' }), bob.authToken)).kind, 'linked');
+  // Alice already has one: refused at the start.
+  const again = await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken, sub: 'another' });
+  assert.equal(again.created.status, 409);
+  // Bob unlinks, then tries Alice's 1Keep: refused.
+  await call(oneKeep.unlink, ctx, { authToken: bob.authToken });
+  const stolen = await returnedFlow(ctx, { intent: 'link', authToken: bob.authToken, sub: 'pairwise-1' });
+  const result = await redeem(ctx, stolen, bob.authToken);
+  assert.equal(result.status, 409);
+  assert.deepEqual(tables.oneKeepLinks.map(l => l.userId), [alice.user._id]);
+});
+
+test('a code from another issuer, or after the handoff expired, is refused', async () => {
+  const { ctx, tables } = fixture();
+  await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken);
+  const other = await returnedFlow(ctx, { iss: 'https://other-1keep.test' });
+  assert.equal((await redeem(ctx, other)).kind, 'error');
+  const late = await returnedFlow(ctx);
+  tables.oneKeepFlows.find(f => f.handoffHash === late.handoffHash).expiresAt = Date.now() - 1;
+  assert.equal((await redeem(ctx, late)).kind, 'error');
+});
+
+test('an account being deleted cannot be signed in to', async () => {
+  const { ctx, tables } = fixture();
+  await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken);
+  tables.users.find(u => u._id === alice.user._id).deletionRequestedAt = Date.now();
+  assert.equal((await redeem(ctx, await returnedFlow(ctx))).kind, 'error');
+});
+
+test('Settings: status and unlink need the session', async () => {
+  const { ctx, tables } = fixture();
+  await assert.rejects(call(oneKeep.linkStatus, ctx, {}), /Authentication required/);
+  await assert.rejects(call(oneKeep.unlink, ctx, {}), /Authentication required/);
+  assert.equal((await call(oneKeep.linkStatus, ctx, { authToken: alice.authToken })).linked, false);
+  await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken);
+  assert.deepEqual(Object.keys(await call(oneKeep.linkStatus, ctx, { authToken: alice.authToken })).sort(), ['enabled', 'linked', 'linkedAt']);
+  assert.equal((await call(oneKeep.linkStatus, ctx, { authToken: alice.authToken })).linked, true);
+  // Bob's unlink leaves Alice's link alone.
+  await call(oneKeep.unlink, ctx, { authToken: bob.authToken });
+  assert.equal(tables.oneKeepLinks.length, 1);
+  await call(oneKeep.unlink, ctx, { authToken: alice.authToken });
+  assert.equal(tables.oneKeepLinks.length, 0);
+});
+
+test('expired flows are cleaned up', async () => {
+  const { ctx, tables } = fixture();
+  await returnedFlow(ctx);
+  tables.oneKeepFlows[0].expiresAt = Date.now() - 1;
+  assert.equal(await call(oneKeep.cleanupExpiredFlows, ctx, {}), 1);
+  assert.equal(tables.oneKeepFlows.length, 0);
+});

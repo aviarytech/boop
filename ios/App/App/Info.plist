@@ -55,6 +55,17 @@
 	<string>boop needs photo library access to attach images to your list items.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>boop needs permission to save photos to your library.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>ad.boop.app.1keep</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>ad.boop.app</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>boop uses Face ID to unlock the app and protect your data.</string>
 </dict>

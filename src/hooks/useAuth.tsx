@@ -104,6 +104,12 @@ interface AuthContextValue {
   startOtp: (email: string) => Promise<void>;
   /** Verify OTP code and complete authentication */
   verifyOtp: (code: string) => Promise<void>;
+  /**
+   * Take on a session boop issued without an email code (Sign in with 1Keep).
+   * No Turnkey session comes with it: this device can sign actions once it has
+   * signed in with an email code.
+   */
+  adoptSession: (token: string, user: { turnkeySubOrgId: string; email: string; did: string | null; displayName: string }) => Promise<void>;
   /** Log out and clear session */
   logout: () => Promise<void>;
 }
@@ -465,6 +471,42 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [otpFlowState, convex]
   );
 
+  const adoptSession = useCallback(
+    async (jwtToken: string, serverUser: { turnkeySubOrgId: string; email: string; did: string | null; displayName: string }) => {
+      if (authTransitionRef.current) throw new Error("Authentication is already in progress");
+      authTransitionRef.current = true;
+      setIsLoading(true);
+      try {
+        // Only an email sign-in can mint an account's author DID (#286). An
+        // account without one has to finish setting up that way first.
+        if (!serverUser.did) throw new Error("Finish setting up this account by signing in with your email first.");
+        await withAuthTimeout(convex.mutation(api.actorSession.establish, { authToken: jwtToken }));
+        const authUser: AuthUser = {
+          turnkeySubOrgId: serverUser.turnkeySubOrgId,
+          email: serverUser.email,
+          did: serverUser.did,
+          displayName: serverUser.displayName,
+        };
+        await storageAdapter.set(AUTH_STORAGE_KEY, JSON.stringify({ user: authUser, token: jwtToken } satisfies PersistedAuthState));
+        await storageAdapter.set(JWT_STORAGE_KEY, jwtToken);
+        setToken(jwtToken);
+        setUser(authUser);
+        identifyUser(authUser.turnkeySubOrgId, { email_domain: authUser.email.split('@')[1] });
+      } catch (err) {
+        void revokeServerSession(jwtToken);
+        setUser(null);
+        setToken(null);
+        await storageAdapter.remove(AUTH_STORAGE_KEY);
+        await storageAdapter.remove(JWT_STORAGE_KEY);
+        throw err;
+      } finally {
+        authTransitionRef.current = false;
+        setIsLoading(false);
+      }
+    },
+    [convex]
+  );
+
   /**
    * Log out and clear session.
    * Calls /auth/logout HTTP endpoint to clear the auth cookie.
@@ -549,6 +591,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     token,
     startOtp,
     verifyOtp,
+    adoptSession,
     logout,
   };
 

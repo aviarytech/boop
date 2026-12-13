@@ -35,6 +35,7 @@ import { resolveSiteHost, resolveSiteAsset } from "./sitesHttp";
 import { createApiKey, listApiKeys, revokeApiKey } from "./apiKeysHttp";
 import { getActionRecords, getLists, getListWithItems } from "./agentReadHttp";
 import { clientPlatform, declaredCapabilities } from "../shared/clientCapabilities";
+import { oneKeepBegin, oneKeepCallback, oneKeepGo, oneKeepPreflight, oneKeepRedeem } from "./oneKeepHttp";
 const RATE_LIMITS = {
   initiate: { windowMs: 60000, maxAttempts: 5 },
   verify: { windowMs: 60000, maxAttempts: 5 },
@@ -381,6 +382,14 @@ const corsHandler = httpAction(async (_ctx, request) => {
 http.route({ path: "/auth/initiate", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/auth/verify", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/auth/logout", method: "OPTIONS", handler: corsHandler });
+
+// Sign in with 1Keep (convex/oneKeepHttp.ts). 404 unless ONEKEEP_SIGNIN=true.
+http.route({ path: "/auth/1keep/begin", method: "POST", handler: oneKeepBegin });
+http.route({ path: "/auth/1keep/begin", method: "OPTIONS", handler: oneKeepPreflight });
+http.route({ path: "/auth/1keep/go", method: "GET", handler: oneKeepGo });
+http.route({ path: "/auth/1keep/callback", method: "GET", handler: oneKeepCallback });
+http.route({ path: "/auth/1keep/redeem", method: "POST", handler: oneKeepRedeem });
+http.route({ path: "/auth/1keep/redeem", method: "OPTIONS", handler: oneKeepPreflight });
 
 // ============================================================================
 // Protected API endpoints (Phase 8.3)

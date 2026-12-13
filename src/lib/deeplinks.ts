@@ -2,6 +2,21 @@ import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { App } from '@capacitor/app';
 
 let launchHandled = false;
+
+/** Where 1Keep sends the app back to (convex/lib/oneKeep.ts NATIVE_RETURN). */
+const ONEKEEP_RETURN = 'ad.boop.app:/auth/1keep/done';
+
+/**
+ * The in-app path for a URL the app was opened with, or null to ignore it:
+ * https://boop.ad links, and exactly the 1Keep return on the app's own scheme.
+ */
+export function appPathFor(value: string): string | null {
+  let url: URL;
+  try { url = new URL(value); } catch { return null; }
+  if (url.origin === 'https://boop.ad') return `${url.pathname}${url.search}${url.hash}`;
+  if (`${url.protocol}${url.pathname}` === ONEKEEP_RETURN && !url.host && !url.search) return `/auth/1keep/done${url.hash}`;
+  return null;
+}
 let nativeEventDelivered = false;
 
 export async function initDeepLinks(navigate: (path: string) => void, signal?: AbortSignal) {
@@ -21,20 +36,15 @@ export async function initDeepLinks(navigate: (path: string) => void, signal?: A
   };
   const open = (value: string) => {
     if (stopped) return;
-    try {
-      const url = new URL(value);
-      if (url.origin !== 'https://boop.ad') return;
-      navigate(`${url.pathname}${url.search}${url.hash}`);
-    } catch { /* Ignore malformed native launch URLs. */ }
+    const path = appPathFor(value);
+    if (path) navigate(path);
   };
   try {
     await listen(App.addListener('appUrlOpen', event => {
       if (stopped) return;
       // Capacitor retains the cold-start event until a listener consumes it.
       // A delivered event takes precedence over the later launch lookup.
-      try {
-        if (new URL(event.url).origin === 'https://boop.ad') nativeEventDelivered = true;
-      } catch { /* The shared parser below ignores malformed URLs. */ }
+      if (appPathFor(event.url)) nativeEventDelivered = true;
       open(event.url);
     }));
     if (stopped) return cleanup;

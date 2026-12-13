@@ -24,6 +24,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="boop.ad" android:pathPrefix="/invitations/" />
             </intent-filter>
+            <!-- Sign in with 1Keep returns here (ad.boop.app:/auth/1keep/done); src/lib/deeplinks.ts accepts only that path. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="ad.boop.app" />
+            </intent-filter>
         </activity>
 
         <provider

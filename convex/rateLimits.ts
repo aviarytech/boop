@@ -19,6 +19,15 @@ export const RATE_LIMITS = {
     maxAttempts: 5, // 5 attempts per window
     windowMs: 60 * 1000, // 1 minute window
   },
+  // Sign in with 1Keep (oneKeepHttp.ts), keyed by client IP.
+  oneKeepBegin: {
+    maxAttempts: 20,
+    windowMs: 60 * 1000,
+  },
+  oneKeepRedeem: {
+    maxAttempts: 20,
+    windowMs: 60 * 1000,
+  },
   // Minting agent enrollment codes (agentEnrollment.ts), keyed by account.
   enrollmentCodeMint: {
     maxAttempts: 10,
@@ -28,7 +37,7 @@ export const RATE_LIMITS = {
 
 export type RateLimitEndpoint = keyof typeof RATE_LIMITS;
 
-const endpointValidator = v.union(v.literal("initiate"), v.literal("verify"), v.literal("enrollmentCodeMint"));
+const endpointValidator = v.union(v.literal("initiate"), v.literal("verify"), v.literal("enrollmentCodeMint"), v.literal("oneKeepBegin"), v.literal("oneKeepRedeem"));
 
 export type RateLimitResult = { allowed: boolean; retryAfterMs?: number; currentAttempts: number };
 

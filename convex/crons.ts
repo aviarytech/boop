@@ -21,4 +21,10 @@ crons.interval(
   internal.agentEnrollment.cleanupEnrollmentCodes
 );
 
+crons.interval(
+  "clean up 1Keep sign-in flows",
+  { hours: 1 },
+  internal.oneKeep.cleanupExpiredFlows
+);
+
 export default crons;

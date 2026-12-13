@@ -41,6 +41,8 @@ const SELF_AUTHENTICATED = new Set([
   'actorSession:establish', 'actorSession:revoke',
   'auth:getUserByTurnkeyId', 'auth:getUserByEmail', 'auth:upsertUser',
   'clientCapabilities:report',
+  // Sign in with 1Keep, Settings: requireSession first (scripts/onekeep-flows.test.mjs).
+  'oneKeep:linkStatus', 'oneKeep:unlink',
 ]);
 /** Compatibility names that reject every caller (#241/#251). */
 const REJECTING = new Set([
@@ -209,6 +211,9 @@ const PUBLIC_ROUTES = new Set([
   'POST /auth/initiate', 'POST /auth/verify', 'POST /auth/logout', 'POST /api/stripe/webhook',
   'GET /api/did/log', 'GET /api/sites/resolve-host', 'GET /api/sites/resolve-asset', 'GET /health',
   'GET /d/*', 'GET /api/attachments/download',
+  // Sign in with 1Keep (convex/oneKeepHttp.ts): 404 unless ONEKEEP_SIGNIN=true;
+  // a link needs the account's own session (scripts/onekeep-flows.test.mjs).
+  'POST /auth/1keep/begin', 'GET /auth/1keep/go', 'GET /auth/1keep/callback', 'POST /auth/1keep/redeem',
 ]);
 test('every non-public HTTP route rejects anonymous, forged-key and asserted-identity requests without writing', async () => {
   const routes = modules.http.default.getRoutes().filter(([, method]) => method !== 'OPTIONS');

@@ -1,0 +1,100 @@
+/**
+ * Where 1Keep sends the person back to: https://<boop>/auth/1keep/done on the
+ * web, ad.boop.app:/auth/1keep/done in the app (src/lib/deeplinks.ts). The
+ * one-time code is in the fragment; it is taken off the address bar at once
+ * and redeemed with the verifier this device kept (src/lib/oneKeep.ts).
+ */
+import { useEffect, useRef, useState } from "react";
+import { Link, Navigate, useNavigate } from "react-router-dom";
+import { useAuth } from "../hooks/useAuth";
+import { parseOneKeepReturn, redeemOneKeep, takePendingFlow } from "../lib/oneKeep";
+import { ONEKEEP_SIGNIN_ENABLED } from "../lib/featureFlags";
+
+type View =
+  | { kind: "working" }
+  | { kind: "linked" }
+  | { kind: "unlinked" }
+  | { kind: "error"; message: string; intent: "signin" | "link" | null };
+
+const RETURN_ERRORS = {
+  cancelled: "You cancelled signing in with 1Keep.",
+  expired: "That took too long, so the sign-in expired.",
+  failed: "1Keep couldn't finish signing you in.",
+};
+
+export function OneKeepDone() {
+  const { isLoading, isAuthenticated, token, adoptSession } = useAuth();
+  const navigate = useNavigate();
+  const [view, setView] = useState<View>({ kind: "working" });
+  // The fragment is read once, before anything else can change the URL.
+  const returned = useRef(parseOneKeepReturn(window.location.hash));
+  const ran = useRef(false);
+
+  useEffect(() => {
+    // The code must not stay in the address bar or in history.
+    if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
+  }, []);
+
+  useEffect(() => {
+    if (!ONEKEEP_SIGNIN_ENABLED || isLoading || ran.current) return;
+    ran.current = true;
+    void (async () => {
+      const pending = await takePendingFlow();
+      const result = returned.current;
+      if (!result) return setView({ kind: "error", message: "Nothing came back from 1Keep.", intent: pending?.intent ?? null });
+      if ("error" in result) return setView({ kind: "error", message: RETURN_ERRORS[result.error], intent: pending?.intent ?? null });
+      if (!pending) return setView({ kind: "error", message: "This sign-in wasn't started on this device, or it expired.", intent: null });
+      if (pending.intent === "signin" && isAuthenticated) return navigate("/d", { replace: true });
+      if (pending.intent === "link" && !token) return setView({ kind: "error", message: "Sign in to boop again, then link 1Keep from Settings.", intent: "link" });
+      try {
+        const redeemed = await redeemOneKeep(result.code, pending, token);
+        if (redeemed.status === "linked") return setView({ kind: "linked" });
+        if (redeemed.status === "unlinked") return setView({ kind: "unlinked" });
+        await adoptSession(redeemed.token, redeemed.user);
+        navigate("/d", { replace: true });
+      } catch (err) {
+        setView({ kind: "error", message: err instanceof Error ? err.message : "Couldn't finish signing in with 1Keep.", intent: pending.intent });
+      }
+    })();
+  }, [isLoading, isAuthenticated, token, adoptSession, navigate]);
+
+  if (!ONEKEEP_SIGNIN_ENABLED) return <Navigate to="/login" replace />;
+
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center p-4" style={{ background: "var(--boop-bg)" }}>
+      <div className="boop-sheet max-w-md w-full p-8 text-center" role="status" aria-live="polite">
+        {view.kind === "working" && (
+          <p className="text-[var(--boop-muted)]">Finishing with 1Keep…</p>
+        )}
+        {view.kind === "linked" && (
+          <>
+            <h1 className="text-xl font-bold text-[var(--boop-ink)] mb-2">1Keep linked</h1>
+            <p className="text-sm text-[var(--boop-muted)] mb-6">Next time, you can sign in to boop with 1Keep.</p>
+            <Link to="/d" className="inline-block bg-amber-500 text-white py-3 px-5 rounded-xl font-semibold hover:bg-amber-600">Back to boop</Link>
+          </>
+        )}
+        {view.kind === "unlinked" && (
+          <>
+            <h1 className="text-xl font-bold text-[var(--boop-ink)] mb-2">This 1Keep isn't linked to boop yet</h1>
+            <p className="text-sm text-[var(--boop-muted)] mb-6">
+              Sign in with your email code, then open Settings and choose Link 1Keep. After that, 1Keep signs you straight in.
+            </p>
+            <Link to="/login" className="inline-block bg-amber-500 text-white py-3 px-5 rounded-xl font-semibold hover:bg-amber-600">Sign in with email</Link>
+          </>
+        )}
+        {view.kind === "error" && (
+          <>
+            <h1 className="text-xl font-bold text-[var(--boop-ink)] mb-2">Couldn't finish with 1Keep</h1>
+            <p className="text-sm text-[var(--boop-muted)] mb-6">{view.message}</p>
+            <Link
+              to={view.intent === "link" && isAuthenticated ? "/d" : "/login"}
+              className="inline-block bg-amber-500 text-white py-3 px-5 rounded-xl font-semibold hover:bg-amber-600"
+            >
+              {view.intent === "link" && isAuthenticated ? "Back to boop" : "Back to sign in"}
+            </Link>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -15,6 +15,8 @@ import { OtpInput } from "../components/auth/OtpInput";
 import { trackSignupStarted, trackSignupCompleted } from "../lib/analytics";
 
 import { loginDestination } from "../lib/loginDestination";
+import { ONEKEEP_SIGNIN_ENABLED } from "../lib/featureFlags";
+import { startOneKeep } from "../lib/oneKeep";
 
 type LoginStep = "email" | "otp";
 
@@ -40,6 +42,7 @@ export function Login({ embedded = false }: LoginProps) {
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSendingCode, setIsSendingCode] = useState(false);
+  const [isLeavingForOneKeep, setIsLeavingForOneKeep] = useState(false);
 
   // Redirect if already authenticated (unless embedded)
   if (isAuthenticated && !embedded) {
@@ -94,6 +97,20 @@ export function Login({ embedded = false }: LoginProps) {
       // Server sanitizes /auth/verify errors, so its message is safe to show.
       const message = err instanceof Error ? err.message : "Verification failed";
       setError(message);
+    }
+  };
+
+  const handleOneKeep = async () => {
+    setError(null);
+    setIsLeavingForOneKeep(true);
+    try {
+      await startOneKeep("signin");
+      // On the web this page is leaving for 1Keep. In the app, 1Keep opened in
+      // the browser and this screen stays: let the button work again.
+      setTimeout(() => setIsLeavingForOneKeep(false), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't start signing in with 1Keep.");
+      setIsLeavingForOneKeep(false);
     }
   };
 
@@ -162,6 +179,22 @@ export function Login({ embedded = false }: LoginProps) {
             >
               {isSendingCode ? "Sending code..." : "Send Code"}
             </button>
+
+            {ONEKEEP_SIGNIN_ENABLED && (
+              <>
+                <div className="my-5 flex items-center gap-3 text-xs text-[var(--boop-dim)]" aria-hidden="true">
+                  <span className="h-px flex-1 bg-[var(--boop-line)]" />or<span className="h-px flex-1 bg-[var(--boop-line)]" />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOneKeep}
+                  disabled={isLoading || isLeavingForOneKeep}
+                  className="w-full border border-[var(--boop-line)] bg-[var(--boop-card)] text-[var(--boop-ink)] py-3 px-4 rounded-xl font-semibold hover:bg-[var(--boop-panel)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  {isLeavingForOneKeep ? "Opening 1Keep..." : "Sign in with 1Keep"}
+                </button>
+              </>
+            )}
           </form>
         ) : (
           <div>
