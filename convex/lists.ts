@@ -9,6 +9,7 @@ import { withMutationObservability } from "./lib/observability";
 import { hasScope } from "./lib/apiKeyHelpers";
 import { canUserEditList, canUserViewList } from "./lib/permissions";
 import { isNote } from "./lib/noteBody";
+import { boardColumnOf, hasOwnCategories, materialiseCategories } from "./lib/itemCategories";
 import { actionSignatureEnvelope, deleteActionRecords, listCreated, listRenamed, recordActions } from "./lib/actionRecords";
 
 /**
@@ -244,7 +245,24 @@ const listWithItemsOperation = actorQuery({
       (a, b) => (a.order ?? a.createdAt) - (b.order ?? b.createdAt)
     );
 
-    return { list, items: await withAssignmentsBatch(ctx, items) };
+    // Board columns as the app shows them, and each top-level item's column by
+    // the Board's rule (explicit category still in the set, else "other");
+    // sub-items are not cards, so theirs is null. hasOwnColumns is false while
+    // the list still uses the built-in grocery set, which is when
+    // POST /api/lists/board/setup accepts it. It is not a board signal: editing
+    // a grocery list's aisles in the app also gives it its own set. isBoard is:
+    // the list was set up as a board (boardSetUpAt, whoever did it, kept when
+    // anyone switches views), or, for boards set up before that mark existed,
+    // the owner's saved view is Board.
+    const set = materialiseCategories(list.itemCategories, list.customAisles);
+    const columns = set.map(({ id, name, emoji, order }) => ({ id, name, emoji, order }));
+    const withColumns = (await withAssignmentsBatch(ctx, items)).map(item => ({
+      ...item,
+      column: item.parentId ? null : boardColumnOf(item.groceryAisle, set),
+    }));
+    const hasOwnColumns = hasOwnCategories(list.itemCategories);
+    const isBoard = hasOwnColumns && (list.boardSetUpAt !== undefined || list.itemViewMode === "board");
+    return { list, columns, hasOwnColumns, isBoard, items: withColumns };
   },
 });
 

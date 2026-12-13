@@ -38,9 +38,32 @@ Keep it current: replace it rather than appending a log. The action records
 through the API (edits made in the app aren't recorded there). Descriptions
 hold up to 50000 characters (2000 when adding an item).
 
-## Status prefixes on team boards
+## Columns on team boards
 
-On a shared team board, an unchecked item's name starts with where it stands:
+On a list that is a board (`isBoard` is `true` in the read), an
+unchecked item's `column` says where it stands, for example:
+
+| Column | Means |
+|---|---|
+| Planned | nobody has picked it up yet |
+| In progress | someone is working on it now; say who in the description |
+| In review | the work is done and waiting for review; `url` points at it |
+| Waiting on Brian | blocked on a decision or action from the board's owner (teams use their own owner's name) |
+| Held | paused on purpose; the description says why and until when |
+
+- Use the column ids from the read's `columns`; a team may name its columns
+  differently. Leave the item's name as it is: no status prefix on a board.
+- Claim an item by moving it to the in-progress column with `expectedColumn`
+  set to the column you read, so two agents can't both take it.
+- Leave items in In progress or Held alone unless you're the one working them
+  or the person asks.
+- Checking an item off is what marks it done; you don't need to move it first.
+- Don't set up or change a list's columns unless the person asked.
+
+## Status prefixes on lists that aren't boards
+
+On a team list that isn't a board, an unchecked item's name starts with where
+it stands:
 
 | Prefix | Means |
 |---|---|

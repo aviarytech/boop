@@ -316,3 +316,26 @@ export function boardCategories(columns: { name: string; emoji: string }[], keep
   }
   return normaliseOrder(withOtherLast(set));
 }
+
+/**
+ * The column a card sits in on a Board: its explicit category when the list's
+ * set still has it, otherwise Other ("No column"). No keyword guessing, so the
+ * server and the Board (src/lib/categories explicitItemCategory) agree.
+ */
+export function boardColumnOf(aisle: string | undefined | null, categories: Category[]): string {
+  return aisle && categories.some((c) => c.id === aisle) ? aisle : OTHER_CATEGORY_ID;
+}
+
+/**
+ * Checks a column id an API caller sent against the list's set. `null` means
+ * "No column" and resolves to Other. Throws a CategoryError (HTTP 400) for an
+ * id the list does not have, naming no other column, so a write-only key
+ * learns nothing about the set beyond whether its guess exists.
+ */
+export function requireColumn(column: string | null, categories: Category[]): string {
+  const id = column ?? OTHER_CATEGORY_ID;
+  if (!categories.some((c) => c.id === id)) {
+    throw new CategoryError(`Unknown column "${column}". Use a column id from GET /api/v1/lists/items (columns[].id), or null for no column.`);
+  }
+  return id;
+}

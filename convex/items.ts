@@ -14,9 +14,12 @@ import { internal } from "./_generated/api";
 import { withMutationObservability } from "./lib/observability";
 import { canUserEditList, canUserViewList } from "./lib/permissions";
 import { MAX_NOTE_LENGTH, isNote } from "./lib/noteBody";
-import { MAX_CATEGORY_ID_LENGTH } from "./lib/itemCategories";
+import { CategoryError, MAX_CATEGORY_ID_LENGTH, boardColumnOf, materialiseCategories, requireColumn } from "./lib/itemCategories";
 import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, itemUpdated, recordActions, type ListRef } from "./lib/actionRecords";
 import type { ItemDetailChanges } from "../shared/actionRecord";
+
+/** The Board shows top-level cards only, so a sub-item takes no column. */
+const SUB_ITEM_COLUMN = "Sub-items have no column: the board shows top-level items only. Set column on the parent item.";
 
 /**
  * Add an item to a list.
@@ -48,6 +51,9 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
     // Both optional; without them the item goes to the top with no explicit category.
     groceryAisle: v.optional(v.string()),
     order: v.optional(v.number()),
+    // The API's column (POST /api/items/add): like groceryAisle, but it must be
+    // a column the list has, or the add is refused (400). Wins over groceryAisle.
+    column: v.optional(v.string()),
     signed: v.optional(actionSignatureEnvelope), // The author's action-record signature (lib/actionRecords.ts)
   },
   handler: async (ctx, args) => withMutationObservability("items.addItem", async () => {
@@ -79,6 +85,11 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
     if (!canEdit) {
       throw resourceUnavailable();
     }
+
+    if (args.column !== undefined && args.parentId) throw new CategoryError(SUB_ITEM_COLUMN);
+    const column = args.column === undefined
+      ? undefined
+      : requireColumn(args.column, materialiseCategories(list.itemCategories, list.customAisles));
 
     // If it's a sub-item, verify parent exists and belongs to same list
     if (args.parentId) {
@@ -118,7 +129,7 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
       priority: args.priority,
       assignmentsVersion: 1,
       parentId: args.parentId,
-      groceryAisle: args.groceryAisle,
+      groceryAisle: column ?? args.groceryAisle,
     });
 
     await changeAssignments(ctx, (await ctx.db.get(itemId))!, ctx.actor.did, { replace: args.assigneeDids ?? (args.assigneeDid ? [args.assigneeDid] : []) });
@@ -247,8 +258,12 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     priority: v.optional(v.union(v.literal("high"), v.literal("medium"), v.literal("low"), v.null())),
     url: v.optional(v.union(v.string(), v.null())),
     dueDate: v.optional(v.union(v.number(), v.null())),
+    /** Board column id to move the card to; null (or "other") is "No column". 400 if the list has no such column. */
+    column: v.optional(v.union(v.string(), v.null())),
     /** Apply the edit only if the item's name is still this (409 otherwise). Needs items:read. */
     expectedName: v.optional(v.string()),
+    /** Apply the edit only if the card is still in this column ("other" for none; 409 otherwise). Needs items:read. */
+    expectedColumn: v.optional(v.string()),
   },
   handler: async (ctx, args) => withMutationObservability("items.editItem", async () => {
     const name = args.name?.trim();
@@ -265,7 +280,7 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     if (typeof args.dueDate === "number" && !isValidDueDate(args.dueDate)) throw new Error("dueDate is out of range");
     // A precondition answers "is the name X?", which is a read.
     const canRead = hasScope(ctx.actor.scopes, "items:read");
-    if (args.expectedName !== undefined) requireScope(ctx.actor, "items:read");
+    if (args.expectedName !== undefined || args.expectedColumn !== undefined) requireScope(ctx.actor, "items:read");
 
     const itemId = ctx.db.normalizeId("items", args.itemId);
     const item = itemId ? await ctx.db.get(itemId) : null;
@@ -273,7 +288,13 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     if (!await canUserEditList(ctx, item.listId, ctx.actor.did, ctx.actor.legacyDid)) throw resourceUnavailable();
     const list = await ctx.db.get(item.listId);
     if (!list) throw resourceUnavailable();
+    // The read gives a sub-item column null: it has none to expect or set.
+    if (item.parentId && (args.column !== undefined || args.expectedColumn !== undefined)) throw new CategoryError(SUB_ITEM_COLUMN);
     if (args.expectedName !== undefined && args.expectedName !== item.name) throw new ConvexError(CONFLICT);
+    const categories = materialiseCategories(list.itemCategories, list.customAisles);
+    if (args.expectedColumn !== undefined && args.expectedColumn !== boardColumnOf(item.groceryAisle, categories)) {
+      throw new ConvexError(CONFLICT);
+    }
 
     // Only fields whose value actually changes; an empty string clears like null.
     const after: ItemDetailChanges = {};
@@ -286,12 +307,23 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     }
     if (args.priority !== undefined && args.priority !== (item.priority ?? null)) after.priority = args.priority;
     if (args.dueDate !== undefined && args.dueDate !== (item.dueDate ?? null)) after.dueDate = args.dueDate;
+    // A column is compared as the Board shows it: no category, a deleted one and
+    // Other are all "No column", so moving between them is not a change.
+    let columnBefore: string | undefined;
+    if (args.column !== undefined) {
+      const target = requireColumn(args.column, categories);
+      columnBefore = boardColumnOf(item.groceryAisle, categories);
+      if (target !== columnBefore) after.column = target;
+    }
 
     const changed = Object.keys(after) as (keyof ItemDetailChanges)[];
     if (changed.length > 0) {
       const patch: Record<string, unknown> = { updatedAt: Date.now() };
-      for (const field of changed) patch[field] = after[field] ?? undefined;
-      await recordActions(ctx, [itemUpdated(list, item, after)]);
+      for (const field of changed) {
+        if (field === "column") patch.groceryAisle = after.column;
+        else patch[field] = after[field] ?? undefined;
+      }
+      await recordActions(ctx, [itemUpdated(list, item, after, { column: columnBefore })]);
       await ctx.db.patch(itemId, patch);
     }
     // Without items:read, which fields changed would tell a write-only key
