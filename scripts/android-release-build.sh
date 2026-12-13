@@ -82,7 +82,9 @@ require_keystore_cert "APK" "$(printf '%s\n' "$apk_certs" | sha256_digests)"
 
 # AAB: jarsigner checks the signature is intact, keytool reads who signed it.
 aab_check="$(jarsigner -verify "$aab" 2>&1)" || fail "jarsigner rejected $aab"
-printf '%s\n' "$aab_check" | grep -q '^jar verified\.' || fail "AAB is not signed: $aab_check"
+# Here-string, not a pipe: grep -q stops reading at the first match, and under pipefail the
+# writer's broken pipe would turn a verified AAB into a failure.
+grep -q '^jar verified\.' <<<"$aab_check" || fail "AAB is not signed: $aab_check"
 require_keystore_cert "AAB" "$(keytool -printcert -jarfile "$aab" | sha256_digests)"
 
 base="boop-${BOOP_VERSION_NAME}-${BOOP_VERSION_CODE}"
