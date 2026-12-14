@@ -36,7 +36,7 @@ export async function reportFailure(env, request = fetch) {
   const job = env.CI_JOB?.replace(/[\s\p{Cc}]+/gu, " ").trim() ||
     (conclusion === "startup_failure" ? "Workflow startup" : conclusion === "timed_out" ? "Workflow timeout" : "");
   if (!job) throw new ReportError("Missing CI_JOB");
-  if (!/^[\w-]+\/[\w.-]+$/.test(repo) || !/^[1-9]\d*$/.test(runId) || /[\s\p{Cc}]/u.test(branch)) {
+  if (!/^[\w-]+\/[\w.-]+$/.test(repo) || !/^[1-9]\d*$/.test(runId) || /[\s\p{Cc}\p{Cf}]/u.test(branch)) {
     throw new ReportError("Invalid repository, run ID or branch");
   }
 
@@ -47,6 +47,8 @@ export async function reportFailure(env, request = fetch) {
   const room = 2000 - prefix.length - url.length - 2;
   if (room < 1) throw new ReportError("Branch exceeds Boop's description limit");
   const description = `${prefix}${shorten(job, room)}\n\n${url}`;
+  const titleBranch = shorten(branch, 400);
+  const titleJob = shorten(job, 500 - "CI failed:  ()".length - titleBranch.length);
 
   async function api(path, body) {
     const response = await request(new URL(path, base), {
@@ -58,7 +60,7 @@ export async function reportFailure(env, request = fetch) {
     });
     // A tag rejection (e.g. a full list) guarantees nothing was written.
     // Never retry an ambiguous failure or a second rejection.
-    if (body?.tags && response.status === 400 && (await response.json()).code === "tag") {
+    if (body?.tags && response.status === 400 && (await response.json().catch(() => null))?.code === "tag") {
       const { tags, ...untagged } = body;
       return { ...await api(path, untagged), untagged: true };
     }
@@ -78,7 +80,7 @@ export async function reportFailure(env, request = fetch) {
 
   const { itemId, untagged } = await api("/api/items/add", {
     listId,
-    name: shorten(`CI failed: ${job} (${branch})`, 500),
+    name: `CI failed: ${titleJob} (${titleBranch})`,
     description,
     url,
     priority: "high",

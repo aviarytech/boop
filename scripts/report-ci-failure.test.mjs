@@ -105,6 +105,7 @@ test("keep untrusted text literal and fit long Unicode jobs without losing the l
   assert.equal(await run({ CI_JOB, CI_BRANCH: "www.example.org" }), "created");
   const { name, description, url } = rows.items.at(-1);
   assert.ok(name.length <= 500 && description.length <= 2000);
+  assert.ok(name.endsWith("… (www.example.org)"));
   assert.doesNotMatch(name + description, /[\uD800-\uDFFF]|\0/u);
   assert.ok(description.includes("\n\n    Branch: www.example.org\n    Failing job: test [link]"));
   assert.ok(description.endsWith(url));
@@ -116,6 +117,7 @@ test("skip non-failures and reject missing or invalid inputs before sending cred
     assert.equal(await run({ CI_CONCLUSION, BOOP_API_KEY: "" }), "skipped");
   }
   for (const bad of [{ CI_JOB: "" }, { CI_BRANCH: "a\nb" }, { CI_RUN_ID: "../" },
+    { CI_BRANCH: "fix/\u202Eevil" }, { CI_BRANCH: "fix/\u200Bhidden" },
     { BOOP_API_BASE: "http://fixture.invalid" }, { BOOP_API_KEY: "" }]) {
     await assert.rejects(run(bad));
   }
@@ -138,6 +140,13 @@ test("fail closed on read errors and report write errors without retrying", asyn
     }), /write failed/);
     assert.equal(writes, 1);
   }
+  let attempts = 0;
+  await assert.rejects(reportFailure(env, async (_, init) => {
+    if (init.method === "GET") return Response.json({ items: [] });
+    attempts++;
+    return new Response("not JSON", { status: 400 });
+  }), /Boop write failed \(HTTP 400\)/);
+  assert.equal(attempts, 1);
 });
 
 test("Node runs the CLI through a symlinked directory", () => {
