@@ -151,15 +151,23 @@ export const setWebhookInternal = actorMutation({
 }).internal;
 
 export const deliveryTarget = internalQuery({
-  args: { hookId: v.id("commentWebhooks"), commentId: v.id("comments") },
+  args: {
+    hookId: v.id("commentWebhooks"), commentId: v.optional(v.id("comments")),
+    assignmentId: v.optional(v.id("itemAssignees")),
+  },
   handler: async (ctx, args) => {
     const hook = await ctx.db.get(args.hookId);
-    if (!hook) return null;
-    const comment = await ctx.db.get(args.commentId);
-    if (comment?.credential?.kind !== "session") return null;
-    const item = await ctx.db.get(comment.itemId);
-    if (item?.listId !== hook.listId) return null;
+    if (!hook || (args.commentId && args.assignmentId)) return null;
     const list = await ctx.db.get(hook.listId);
+    if (args.assignmentId) {
+      const row = await ctx.db.get(args.assignmentId);
+      if (row?.listId !== hook.listId || !list?.boardBots?.some(bot => bot.assigneeDid === row.assigneeDid)) return null;
+      if ((await ctx.db.get(row.itemId))?.listId !== hook.listId) return null;
+    } else if (args.commentId) {
+      const comment = await ctx.db.get(args.commentId);
+      if (comment?.credential?.kind !== "session") return null;
+      if ((await ctx.db.get(comment.itemId))?.listId !== hook.listId) return null;
+    } else return null;
     if (!list || !await canUserViewList(ctx, hook.listId, list.ownerDid)) return null;
     return { url: hook.url, secret: hook.secret };
   },

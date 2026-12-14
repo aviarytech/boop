@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { getFunctionName } from "convex/server";
 import { fixture, credentials, PRIVATE_SHARING_JWT_SECRET } from "./helpers/private-sharing-fixture.mjs";
 
-const names = ["comments", "commentsHttp", "commentDelivery", "actorSession", "notifications", "lists"];
+const names = ["assignees", "items", "comments", "commentsHttp", "commentDelivery", "actorSession", "notifications", "lists"];
 const outdir = "tmp/comment-api";
 await build({
   entryPoints: names.map(n => "convex/" + n + ".ts"), outdir, bundle: true,
@@ -237,4 +237,89 @@ test("delivery pins the checked address, ignores redirects and rechecks DNS on r
     delete globalThis.mockCommentDNS;
     delete globalThis.mockCommentRequest;
   }
+});
+
+const loupe = { name: "Loupe", assigneeDid: "boop:bot:L:Loupe" };
+const dev = { name: "Développeur", assigneeDid: "boop:bot:L:Développeur" };
+const assign = (ctx, bot, auth = credentials("editor")) =>
+  modules.assignees.assignItem._handler(ctx, { itemId: "I", assigneeDid: bot.assigneeDid, ...auth });
+const unassign = (ctx, bot) => modules.assignees.unassignItem._handler(ctx,
+  { ...credentials("editor"), itemId: "I", assigneeDid: bot.assigneeDid });
+
+test("only explicit new board bot assignments queue events, one per bot through picker and API", async () => {
+  const ctx = board();
+  ctx.rows.lists[0].boardBots = [loupe, dev];
+  await assign(ctx, loupe);
+  assert.equal(ctx.scheduled.length, 0);
+  await configure(ctx);
+  await assign(ctx, loupe); // No backfill on hook setup.
+  await unassign(ctx, loupe);
+  await assign(ctx, { assigneeDid: "did:editor" });
+  await assert.rejects(assign(ctx, { assigneeDid: "boop:bot:X:Loupe" }));
+  await assert.rejects(assign(ctx, dev, credentials("viewer")));
+  assert.equal(ctx.scheduled.length, 0);
+
+  const edit = () => modules.items.updateItem._handler(ctx, {
+    ...credentials("editor"), itemId: "I", assigneeDids: ["did:owner", loupe.assigneeDid, dev.assigneeDid],
+  });
+  await edit();
+  await edit();
+  await assign(ctx, loupe);
+  const deliveries = () => ctx.scheduled.filter(job => getFunctionName(job.ref) === "commentDelivery:deliver");
+  assert.equal(deliveries().length, 2);
+  for (const [index, { args }] of deliveries().entries()) {
+    const member = [loupe, dev][index];
+    const row = ctx.rows.itemAssignees.find(a => a.assigneeDid === member.assigneeDid);
+    assert.ok(!JSON.stringify(args).includes(hook.secret));
+    assert.equal(args.assignmentId, row._id);
+    assert.deepEqual(JSON.parse(args.body), {
+      event: "item.assigned", list: { id: "L" }, item: { id: "I" }, agentName: member.name,
+      assignment: { id: row._id, createdAt: row.assignedAt },
+      author: { did: "did:editor", kind: "session" },
+    });
+  }
+  await unassign(ctx, loupe);
+  await assign(ctx, loupe, { apiKey: "key-owner" });
+  assert.equal(deliveries().length, 3);
+  assert.deepEqual(JSON.parse(deliveries()[2].args.body).author, { did: "did:owner", kind: "apiKey" });
+  assert.notEqual(deliveries()[2].args.assignmentId, deliveries()[0].args.assignmentId);
+});
+
+test("assignment deliveries sign the row ID and stop on unassignment, rotation or deletion", async () => {
+  const ctx = board();
+  ctx.rows.lists[0].boardBots = [dev];
+  await configure(ctx);
+  await assign(ctx, dev);
+  const job = ctx.scheduled[0].args;
+  const sends = [], retries = [];
+  globalThis.mockCommentRequest = (url, options, respond) => ({
+    on() {}, end(body) {
+      sends.push({ url: url.href, headers: options.headers, body });
+      respond({ statusCode: 503, destroy() {} });
+    },
+  });
+  const deliver = args => modules.commentDelivery.deliver._handler({
+    ...ctx.action, scheduler: { runAfter: (delay, _ref, next) => retries.push({ delay, next }) },
+  }, args);
+  try {
+    await deliver(job);
+    assert.equal(sends.length, 1);
+    const { headers, body, url } = sends[0];
+    assert.equal(url, hook.url);
+    assert.equal(headers["X-Boop-Delivery"], JSON.parse(body).assignment.id);
+    const mac = createHmac("sha256", hook.secret).update(headers["X-Boop-Timestamp"] + ".").update(body).digest("hex");
+    assert.equal(headers["X-Boop-Signature"], "sha256=" + mac);
+    assert.equal(retries[0].delay, 10_000);
+    await unassign(ctx, dev);
+    await assign(ctx, dev);
+    await deliver(retries[0].next);
+    await configure(ctx);
+    await deliver(ctx.scheduled.at(-1).args);
+    await unassign(ctx, dev);
+    await assign(ctx, dev);
+    await ctx.db.delete("I");
+    await deliver(ctx.scheduled.at(-1).args);
+    assert.equal(sends.length, 1);
+    assert.equal(retries.length, 1);
+  } finally { delete globalThis.mockCommentRequest; }
 });
