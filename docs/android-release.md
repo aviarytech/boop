@@ -48,8 +48,14 @@ Play Console shows under App integrity → Upload key certificate.
 
 ## What the job checks
 
+Before Gradle runs, `scripts/android-keystore-check.sh` opens the key alias with the keystore
+password and stops the job with an error annotation if either is wrong (keytool's own failure
+used to end the script without a message). The key password is checked by Gradle when it signs,
+because keytool ignores it for PKCS12 keystores.
+
 `scripts/android-release-build.sh` builds `bundleRelease` and `assembleRelease`, then fails
 unless the APK passes `apksigner verify`, the AAB passes `jarsigner -verify`, and both are
 signed by the keystore's certificate and nothing else. Every pull request runs the same script with a throwaway key generated on
 the runner (the "Signed release smoke test" step), so a broken signing setup shows up before a
-release does.
+release does. That step also checks that a wrong alias and a wrong keystore password each fail
+with an error.

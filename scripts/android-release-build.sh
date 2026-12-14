@@ -28,6 +28,10 @@ done
 [[ "$BOOP_VERSION_NAME" =~ ^[0-9A-Za-z][0-9A-Za-z.+_-]{0,99}$ ]] \
   || fail "BOOP_VERSION_NAME '$BOOP_VERSION_NAME' is not a plain version (letters, digits, . + _ -)"
 
+# Open the key before the (slow) Gradle build, so a wrong keystore password or alias fails
+# here with a clear error. The script prints ::error:: itself; it exits non-zero on failure.
+expected_sha256="$(bash "$(dirname "$0")/android-keystore-check.sh")" || exit 1
+
 out_dir="${BOOP_OUT_DIR:-android-release}"
 mkdir -p "$out_dir"
 out_dir="$(cd "$out_dir" && pwd)"
@@ -70,11 +74,6 @@ require_keystore_cert() {
   [ "$digests" = "$expected_sha256" ] \
     || fail "the $what is signed by a different certificate than the keystore's (found: $(echo "$digests" | tr '\n' ' '))"
 }
-
-expected_sha256="$(keytool -list -v -keystore "$BOOP_ANDROID_KEYSTORE_PATH" \
-  -storepass:env BOOP_ANDROID_KEYSTORE_PASSWORD -alias "$BOOP_ANDROID_KEY_ALIAS" | sha256_digests)"
-[ -n "$expected_sha256" ] || fail "could not read the certificate fingerprint for the key alias"
-[ "$(echo "$expected_sha256" | wc -l)" -eq 1 ] || fail "the key alias has more than one certificate fingerprint"
 
 # APK: full apksigner verification, then every signer must be the keystore's certificate.
 apk_certs="$("$apksigner" verify --verbose --print-certs "$apk")" || fail "apksigner rejected $apk"
