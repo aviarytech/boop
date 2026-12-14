@@ -441,3 +441,42 @@ test('waiting cards show the request, elapsed time and lower bounds', async ({ b
     ['neutral', '1h in Waiting on me'], ['amber', '3d in Waiting on me'], ['red', 'at least 9d in Waiting on me'],
   ]);
 });
+
+test('a board card has a reloadable URL and saves inline edits on Enter and Back', async ({ browser, screen, scenario }) => {
+  await openBoard(scenario, screen, browser);
+  const item = await itemIn(scenario, 'Book the venue');
+  await screen.getByRole('button', /^Book the venue\./).click();
+  const title = screen.getByRole('textbox', 'Title');
+  await expect(title).toHaveValue(item.name);
+  expect(await browser.evaluate(() => new URL(location.href).searchParams.get('card'))).toBe(item._id);
+  await title.fill('Choose the venue');
+  await browser.keyboard.press('Enter');
+  await expect.poll(async () => (await scenario.state()).items.find(i => i._id === item._id)?.name).toBe('Choose the venue');
+  await screen.getByRole('textbox', 'Description').fill('Check capacity first');
+  await browser.evaluate(() => { history.back(); return null; });
+  await expect(screen.getByRole('button', /^Choose the venue\./)).toBeVisible();
+  await expect.poll(async () => (await scenario.state()).receipts.length).toBeGreaterThanOrEqual(2);
+  await browser.evaluate(() => { history.forward(); return null; });
+  await expect(title).toHaveValue('Choose the venue');
+  await browser.reload();
+  await expect(screen.getByRole('textbox', 'Description')).toHaveValue('Check capacity first');
+  await browser.keyboard.press('Escape');
+  await expect(screen.getByRole('button', /^Choose the venue\./)).toBeVisible();
+  expect(await browser.evaluate(() => new URL(location.href).searchParams.has('card'))).toBe(false);
+});
+
+test('a linked waiting card fills a phone and closes onto the board', async ({ browser, screen, scenario }) => {
+  await browser.setViewport({ width: 390, height: 844 });
+  await scenario.open('/list/lists:mocklist0?card=items%3Amockitem0', {
+    lists: 1,
+    itemCategories: [{ id: 'waiting-on-me', name: 'Waiting on me', order: 0, emoji: '👋' }, COLUMNS[2]],
+    items: [{ name: 'Venue', groceryAisle: 'waiting-on-me', updatedAt: Date.now() - 3 * 86400000, needsBrianTo: 'Choose a date' }],
+  });
+  await expect(screen.getByRole('textbox', 'Needs you to')).toHaveValue('Choose a date');
+  expect(await browser.evaluate(() => {
+    const el = document.querySelector('dialog[open]')!;
+    return [el.clientWidth === innerWidth, el.scrollWidth === el.clientWidth, el.textContent?.includes('at least 3d in Waiting on me')];
+  })).toEqual([true, true, true]);
+  await screen.getByRole('button', 'Close card').click();
+  await expect(screen.getByRole('button', /^Venue\./)).toBeVisible();
+});

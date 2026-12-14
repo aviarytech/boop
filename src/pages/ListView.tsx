@@ -39,6 +39,7 @@ import { StreakCelebration } from "../components/StreakCelebration";
 import { NoItemsEmptyState } from "../components/ui/EmptyState";
 import { ListViewSkeleton } from "../components/ui/Skeleton";
 import { CalendarView } from "../components/CalendarView";
+import { useBoardIssue } from "../components/board/useBoardIssue";
 import { BoardView } from "../components/board/BoardView";
 import { BoardSkeleton } from "../components/board/BoardSkeleton";
 import { BatchOperations } from "../components/BatchOperations";
@@ -51,6 +52,7 @@ import { isNote } from "../../convex/lib/noteBody";
 const DeleteListDialog = lazy(() => import("../components/DeleteListDialog").then(m => ({ default: m.DeleteListDialog })));
 const ShareModal = lazy(() => import("../components/ShareModal").then(m => ({ default: m.ShareModal })));
 const PublishModal = lazy(() => import("../components/publish/PublishModal").then(m => ({ default: m.PublishModal })));
+const BoardIssuePanel = lazy(() => import("../components/board/BoardIssuePanel"));
 const ItemDetailsModal = lazy(() => import("../components/ItemDetailsModal").then(m => ({ default: m.ItemDetailsModal })));
 const SaveAsTemplateModal = lazy(() => import("../components/SaveAsTemplateModal").then(m => ({ default: m.SaveAsTemplateModal })));
 const RenameListDialog = lazy(() => import("../components/RenameListDialog").then(m => ({ default: m.RenameListDialog })));
@@ -77,7 +79,7 @@ export function ListView() {
   const [isCategoryDialogOpen, setIsCategoryDialogOpen] = useState(false);
   const [draggedItemId, setDraggedItemId] = useState<Id<"items"> | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<Id<"items"> | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [selectedView, setViewMode] = useState<ViewMode>(() => new URLSearchParams(location.search).has("card") ? "board" : "list");
   const [doneCollapsed, setDoneCollapsed] = useState(true);
   // Store only IDs to avoid stale snapshots - we'll look up live items from the reactive items array
   const [selectedCalendarItemId, setSelectedCalendarItemId] = useState<Id<"items"> | null>(null);
@@ -120,6 +122,10 @@ export function ListView() {
     usingCache,
     serverReady: itemsServerReady,
   } = useOptimisticItems(listId);
+
+  const { issue, openIssue, closeIssue } = useBoardIssue(items);
+  const viewMode = issue ? "board" : selectedView;
+  const needsLabel = userIsOwner ? "Needs you to:" : `Waiting on ${access?.ownerName ?? "the list owner"}:`;
 
   // Genesis commits to the list as it is when minted, so wait for its items.
   const { isOnline } = useOffline();
@@ -1292,7 +1298,7 @@ export function ListView() {
             key={listId}
             listId={listId}
             itemCategories={listItemCategories}
-            needsLabel={userIsOwner ? "Needs you to:" : `Waiting on ${access?.ownerName ?? "the list owner"}:`}
+            needsLabel={needsLabel}
             items={items}
             did={did}
             legacyDid={legacyDid ?? undefined}
@@ -1301,7 +1307,7 @@ export function ListView() {
             updateItem={updateItem}
             checkItem={checkItemWithStreak}
             uncheckItem={uncheckItem}
-            onOpenDetails={(itemId) => setEditingItemId(itemId)}
+            onOpenDetails={openIssue}
             onShowAllDone={() => {
               setViewMode("list");
               setDoneCollapsed(false);
@@ -1383,6 +1389,22 @@ export function ListView() {
             listId={listId}
             listName={list.name}
             onClose={() => setIsSaveTemplateModalOpen(false)}
+          />
+        )}
+
+        {issue && !editingItem && did && (
+          <BoardIssuePanel
+            key={issue._localKey ?? issue._id}
+            item={issue}
+            boardName={list.name}
+            items={items}
+            categories={listItemCategories}
+            needsLabel={needsLabel}
+            did={did}
+            ownerDid={list.ownerDid}
+            canEdit={canUserEdit}
+            onClose={closeIssue}
+            onMore={() => setEditingItemId(issue._id)}
           />
         )}
 
