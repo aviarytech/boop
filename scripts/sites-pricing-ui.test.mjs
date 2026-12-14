@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: 'http://localhost/' });
 const React = await import('react');
-const { MemoryRouter, Routes, Route } = await import('react-router-dom');
+const { MemoryRouter, Routes, Route, createMemoryRouter, RouterProvider } = await import('react-router-dom');
 const { render, fireEvent, waitFor } = await import('@testing-library/react');
 await build({
   entryPoints: ['src/pages/Sites.tsx', 'src/pages/Pricing.tsx', 'src/pages/SiteDetail.tsx', 'src/components/sites/ConnectDomainModal.tsx'], outdir: 'tmp/sites-pricing-ui', outExtension: { '.js': '.mjs' },
@@ -23,7 +23,7 @@ await build({
       path.endsWith('useSettings') ? 'export const useSettings = () => ({ haptic() {} });' :
       path.endsWith('useToast') ? 'export const useToast = () => ({ addToast() {} });' :
       path.endsWith('useBilling') ? 'export const useBilling = () => ({ plan: "free", subscription: null, isLoading: false });' :
-      path.endsWith('useAuth') ? 'export const useAuth = () => ({ isAuthenticated: true, token: "fixture" });' :
+      path.endsWith('useAuth') ? 'export const useAuth = () => ({ isAuthenticated: !globalThis.siteUI.signedOut, token: "fixture" });' :
       path.endsWith('analytics') ? 'export const trackUpgradePageViewed = () => {}; export const trackUpgradeClicked = () => {};' :
       path.endsWith('SiteAssets') ? 'export const SiteAssets = () => null;' :
       path.endsWith('authenticatedConvex') ? 'export const useQuery = key => globalThis.siteUI[key]; export const useAction = key => async args => { if (globalThis.siteUI.action) return globalThis.siteUI.action(key, args); throw new Error("Unexpected action"); };' :
@@ -134,6 +134,7 @@ test('Pro defaults to $48 yearly checkout and monthly remains selectable', async
     // Stop before navigation, with no external request.
     return { ok: false, json: async () => ({ error: 'Fixture checkout stopped' }) };
   };
+  globalThis.siteUI = {};
   const view = mount(Pricing);
   try {
     assert.equal(view.getByRole('button', { name: /Yearly/ }).getAttribute('aria-pressed'), 'true');
@@ -150,4 +151,31 @@ test('Pro defaults to $48 yearly checkout and monthly remains selectable', async
     await waitFor(() => assert.equal(requests.length, 2));
     assert.equal(requests[1].body.priceId, 'price_monthly');
   } finally { view.unmount(); globalThis.fetch = originalFetch; }
+});
+
+test('visitors can start free or go home and retain their upgrade choice across login', async () => {
+  for (const plan of ['Pro', 'Team']) {
+    globalThis.siteUI = { signedOut: true };
+    const router = createMemoryRouter([
+      { path: '/pricing', element: React.createElement(Pricing) },
+      { path: '/login', element: React.createElement('p', null, 'Sign in') },
+    ], { initialEntries: ['/pricing?source=home'] });
+    const view = render(React.createElement(RouterProvider, { router }));
+    try {
+      assert.equal(view.queryByText('Current plan'), null);
+      assert.equal(view.getByRole('link', { name: 'Start free' }).getAttribute('href'), '/login');
+      assert.equal(view.getByRole('link', { name: /Back to home/ }).getAttribute('href'), '/');
+      assert.ok(view.getByText('$4/month'));
+      fireEvent.click(view.getByRole('button', { name: 'Monthly' }));
+      fireEvent.click(view.getByRole('button', { name: 'Upgrade to ' + plan }));
+      await waitFor(() => assert.equal(router.state.location.pathname, '/login'));
+      const { from } = router.state.location.state;
+      assert.equal(from.pathname + from.search, '/pricing?source=home');
+      globalThis.siteUI.signedOut = false;
+      await router.navigate(from, { state: from.state, replace: true });
+      assert.ok(await view.findByRole('button', { name: 'Continue with ' + plan }));
+      assert.ok(view.getByText('$5/mo'));
+      assert.ok(view.getAllByText('Current plan').length);
+    } finally { view.unmount(); router.dispose(); }
+  }
 });
