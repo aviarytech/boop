@@ -12,7 +12,8 @@ import { ReferralInviteCurrentUser } from './ReferralInvite';
 import { AgentEnrollmentCode } from './AgentEnrollmentCode';
 import { ApiKeysSection } from './ApiKeysSection';
 import type { SettingsSection } from '../lib/settingsSections';
-import { AGENT_ENROLLMENT_CODES_ENABLED } from '../lib/featureFlags';
+import { AGENT_ENROLLMENT_CODES_ENABLED, ONEKEEP_SIGNIN_ENABLED } from '../lib/featureFlags';
+import { OneKeepLink } from './OneKeepLink';
 import { supportsHaptics } from '../lib/haptics';
 import { supportsPushNotifications } from '../lib/notifications';
 import { biometrics } from '../lib/biometrics';
@@ -597,6 +598,18 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
             </h3>
             <div className="p-4 bg-[var(--boop-panel)] rounded-xl">
               <AgentEnrollmentCode />
+            </div>
+          </section>
+        )}
+
+        {/* 1Keep: off unless VITE_ONEKEEP_SIGNIN=true */}
+        {ONEKEEP_SIGNIN_ENABLED && user && (
+          <section>
+            <h3 className="text-[13px] font-semibold text-[var(--boop-muted)] mb-2">
+              1Keep
+            </h3>
+            <div className="p-4 bg-[var(--boop-panel)] rounded-xl">
+              <OneKeepLink key={user.turnkeySubOrgId} />
             </div>
           </section>
         )}

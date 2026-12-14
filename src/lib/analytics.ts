@@ -13,11 +13,28 @@
  */
 
 import posthog from 'posthog-js';
+import { scrubDeep } from './scrubUrls';
 
 const POSTHOG_KEY = import.meta.env.VITE_POSTHOG_KEY as string | undefined;
 const POSTHOG_HOST = (import.meta.env.VITE_POSTHOG_HOST as string | undefined) ?? 'https://eu.i.posthog.com';
 
 let initialized = false;
+
+type EventBags = { properties?: Record<string, unknown>; $set?: Record<string, unknown>; $set_once?: Record<string, unknown> };
+
+/**
+ * Scrub sign-in codes from everything an event carries (src/lib/scrubUrls.ts). PostHog
+ * copies the page URL into several places (`$current_url`, `$session_entry_url`,
+ * `$set_once` initial-URL props, …), and the 1Keep return puts a one-time code in the
+ * fragment.
+ */
+export function stripUrlFragments<T extends EventBags | null>(event: T): T {
+  if (!event) return event;
+  if (event.properties) scrubDeep(event.properties);
+  if (event.$set) scrubDeep(event.$set);
+  if (event.$set_once) scrubDeep(event.$set_once);
+  return event;
+}
 
 export function initAnalytics(): void {
   if (initialized || !POSTHOG_KEY) return;
@@ -28,6 +45,8 @@ export function initAnalytics(): void {
     capture_pageleave: true,
     autocapture: false,              // we fire explicit events; avoid PII leakage
     persistence: 'localStorage+cookie',
+    // The 1Keep return carries a one-time code in the fragment; never send it.
+    before_send: stripUrlFragments,
   });
   initialized = true;
 }

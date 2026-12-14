@@ -1,0 +1,249 @@
+/**
+ * Sign in with 1Keep: the stored state behind convex/oneKeepHttp.ts.
+ *
+ * A flow moves created → started → exchanging → returned → done, and each step
+ * happens once. The app that started a flow holds a verifier whose S256 is the
+ * flow's handoffChallenge, so the result (a session, or a new link) is handed
+ * only to that app, never to whoever opened a URL.
+ *
+ * Accounts are found only by (iss, sub) in oneKeepLinks. Nothing here reads a
+ * user's email to find, merge or link an account (1Keep PLAN.md R7.15). A link
+ * is made only from the account's own signed-in session: the same access
+ * session that started the link flow must redeem it.
+ */
+import { v } from "convex/values";
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import { requireSession } from "./lib/session";
+import { AuthError } from "./lib/auth";
+import { FLOW_TTL_MS, HANDOFF_TTL_MS, constantTimeEqual, oneKeepConfig, sha256b64u } from "./lib/oneKeep";
+
+const platformV = v.union(v.literal("web"), v.literal("ios"), v.literal("android"));
+
+async function flowBy<K extends "by_flow_id" | "by_state" | "by_handoff">(ctx: Pick<MutationCtx, "db">, index: K, value: string): Promise<Doc<"oneKeepFlows"> | null> {
+  const field = index === "by_flow_id" ? "flowId" : index === "by_state" ? "state" : "handoffHash";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return ctx.db.query("oneKeepFlows").withIndex(index, (q: any) => q.eq(field, value)).first();
+}
+
+async function linkFor(ctx: Pick<MutationCtx, "db">, iss: string, sub: string) {
+  return ctx.db.query("oneKeepLinks").withIndex("by_iss_sub", q => q.eq("iss", iss).eq("sub", sub)).first();
+}
+
+/** The configured issuer, or null while 1Keep sign-in is off here. */
+function currentIssuer(): string | null {
+  return oneKeepConfig(process.env, () => {})?.issuer ?? null;
+}
+
+/**
+ * This account's 1Keep under the configured issuer. A link made under an earlier
+ * issuer can't sign anyone in (redeem checks the issuer), so it doesn't count.
+ */
+async function currentLinkForUser(ctx: Pick<QueryCtx, "db">, userId: Id<"users">) {
+  const issuer = currentIssuer();
+  if (!issuer) return null;
+  const links = await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", userId)).collect();
+  return links.find(l => l.iss === issuer) ?? null;
+}
+
+async function sessionUser(ctx: MutationCtx, authToken: string | undefined) {
+  const session = await requireSession(ctx, authToken);
+  const user = await ctx.db.query("users").withIndex("by_turnkey_id", q => q.eq("turnkeySubOrgId", session.turnkeySubOrgId)).first();
+  if (!user || user.deletionRequestedAt !== undefined) throw new AuthError("Authentication required", "UNAUTHORIZED");
+  return { session, user };
+}
+
+/**
+ * Record a new flow. A link flow must come from a signed-in session, and is
+ * tied to that exact session.
+ */
+export const createFlowInternal = internalMutation({
+  args: {
+    flowId: v.string(),
+    state: v.string(),
+    nonce: v.string(),
+    codeVerifier: v.string(),
+    handoffChallenge: v.string(),
+    intent: v.union(v.literal("signin"), v.literal("link")),
+    platform: platformV,
+    returnTo: v.string(),
+    authToken: v.optional(v.string()),
+    // Native flows go straight to 1Keep (no /go step, so no cookie): see oneKeepHttp.begin.
+    started: v.boolean(),
+  },
+  handler: async (ctx, args): Promise<{ ok: true } | { ok: false; status: number; error: string }> => {
+    let linkSubject: string | undefined;
+    let linkAccessSessionId: Id<"accessSessions"> | undefined;
+    if (args.intent === "link") {
+      let found;
+      try { found = await sessionUser(ctx, args.authToken); }
+      catch { return { ok: false, status: 401, error: "Sign in to boop first." }; }
+      const existing = await currentLinkForUser(ctx, found.user._id);
+      if (existing) return { ok: false, status: 409, error: "This account already has a 1Keep. Unlink it first." };
+      linkSubject = found.session.turnkeySubOrgId;
+      linkAccessSessionId = found.session.accessSessionId;
+    }
+    const now = Date.now();
+    await ctx.db.insert("oneKeepFlows", {
+      flowId: args.flowId, state: args.state, nonce: args.nonce, codeVerifier: args.codeVerifier,
+      handoffChallenge: args.handoffChallenge, intent: args.intent, platform: args.platform, returnTo: args.returnTo,
+      linkSubject, linkAccessSessionId,
+      status: args.started ? "started" : "created",
+      createdAt: now, expiresAt: now + FLOW_TTL_MS,
+    });
+    return { ok: true };
+  },
+});
+
+/** /go: bind a web flow to this browser's cookie. Works once. */
+export const startFlowInternal = internalMutation({
+  args: { flowId: v.string(), bindingHash: v.string() },
+  handler: async (ctx, { flowId, bindingHash }): Promise<{ state: string; nonce: string; codeVerifier: string; intent: "signin" | "link" } | null> => {
+    const flow = await flowBy(ctx, "by_flow_id", flowId);
+    if (!flow || flow.status !== "created" || flow.platform !== "web" || flow.expiresAt <= Date.now()) return null;
+    await ctx.db.patch(flow._id, { status: "started", bindingHash });
+    return { state: flow.state, nonce: flow.nonce, codeVerifier: flow.codeVerifier, intent: flow.intent };
+  },
+});
+
+/**
+ * The callback: claim the flow named by `state`, once. A web flow must come
+ * back to the browser that started it (the cookie from /go).
+ */
+export const claimCallbackInternal = internalMutation({
+  args: { state: v.string(), bindingHash: v.optional(v.string()) },
+  handler: async (ctx, { state, bindingHash }): Promise<
+    | { ok: true; flowId: string; nonce: string; codeVerifier: string; returnTo: string; intent: "signin" | "link"; startedAt: number }
+    | { ok: false; reason: "unknown" | "used" | "expired" | "browser"; returnTo?: string }
+  > => {
+    const flow = await flowBy(ctx, "by_state", state);
+    if (!flow) return { ok: false, reason: "unknown" };
+    if (flow.status !== "started") return { ok: false, reason: "used" };
+    if (flow.expiresAt <= Date.now()) return { ok: false, reason: "expired", returnTo: flow.returnTo };
+    if (flow.platform === "web") {
+      // Not consumed on a mismatch: someone else's URL can't burn the real flow.
+      if (!flow.bindingHash || !bindingHash || !constantTimeEqual(flow.bindingHash, bindingHash)) return { ok: false, reason: "browser" };
+    }
+    await ctx.db.patch(flow._id, { status: "exchanging" });
+    return {
+      ok: true, flowId: flow.flowId, nonce: flow.nonce, codeVerifier: flow.codeVerifier, returnTo: flow.returnTo,
+      intent: flow.intent, startedAt: flow.createdAt,
+    };
+  },
+});
+
+/** The callback checked the ID token: hold its (iss, sub) for the app to redeem. */
+export const finishCallbackInternal = internalMutation({
+  args: { flowId: v.string(), iss: v.string(), sub: v.string(), handoffHash: v.string() },
+  handler: async (ctx, args) => {
+    const flow = await flowBy(ctx, "by_flow_id", args.flowId);
+    if (!flow || flow.status !== "exchanging") throw new Error("1Keep flow is not waiting for its callback");
+    await ctx.db.patch(flow._id, { status: "returned", iss: args.iss, sub: args.sub, handoffHash: args.handoffHash, expiresAt: Date.now() + HANDOFF_TTL_MS });
+  },
+});
+
+export const failFlowInternal = internalMutation({
+  args: { flowId: v.string() },
+  handler: async (ctx, { flowId }) => {
+    const flow = await flowBy(ctx, "by_flow_id", flowId);
+    if (flow && flow.status !== "done") await ctx.db.patch(flow._id, { status: "done" });
+  },
+});
+
+export type RedeemResult =
+  | { kind: "signin"; userId: Id<"users">; turnkeySubOrgId: string; email: string; did: string; displayName: string; platform: "web" | "ios" | "android" }
+  | { kind: "unlinked" }
+  | { kind: "linked" }
+  | { kind: "error"; status: number; error: string };
+
+/**
+ * The app redeems the handoff code with its verifier. The flow is used up
+ * whatever the outcome, so a code works at most once.
+ */
+export const redeemInternal = internalMutation({
+  args: { handoffHash: v.string(), verifier: v.string(), authToken: v.optional(v.string()) },
+  handler: async (ctx, args): Promise<RedeemResult> => {
+    const flow = await flowBy(ctx, "by_handoff", args.handoffHash);
+    const gone = { kind: "error", status: 400, error: "This sign-in has expired. Try again." } as const;
+    if (!flow || flow.status !== "returned" || !flow.iss || !flow.sub) return gone;
+    await ctx.db.patch(flow._id, { status: "done" });
+    if (flow.expiresAt <= Date.now()) return gone;
+    if (!constantTimeEqual(await sha256b64u(args.verifier), flow.handoffChallenge)) {
+      return { kind: "error", status: 400, error: "This sign-in was started somewhere else. Try again from this device." };
+    }
+    // The issuer must still be the configured one: a flow from before a
+    // settings change is not honoured against a different 1Keep.
+    if (oneKeepConfig(process.env, () => {})?.issuer !== flow.iss) return gone;
+
+    const link = await linkFor(ctx, flow.iss, flow.sub);
+    if (flow.intent === "signin") {
+      if (!link) return { kind: "unlinked" };
+      const user = await ctx.db.get(link.userId);
+      if (!user || user.deletionRequestedAt !== undefined || !user.turnkeySubOrgId || !user.email) {
+        return { kind: "error", status: 400, error: "That boop account can't be signed in to." };
+      }
+      // An account that never finished setup (no DID) gets no session from 1Keep.
+      if (!user.did) return { kind: "error", status: 400, error: "Finish setting up this boop account with your email code first." };
+      await ctx.db.patch(user._id, { lastLoginAt: Date.now() });
+      return {
+        kind: "signin", userId: user._id, turnkeySubOrgId: user.turnkeySubOrgId, email: user.email,
+        did: user.did, displayName: user.displayName, platform: flow.platform,
+      };
+    }
+
+    // Link: only the same signed-in session that started it.
+    let found;
+    try { found = await sessionUser(ctx, args.authToken); }
+    catch { return { kind: "error", status: 401, error: "Sign in to boop again, then link 1Keep." }; }
+    if (found.session.turnkeySubOrgId !== flow.linkSubject || found.session.accessSessionId !== flow.linkAccessSessionId) {
+      return { kind: "error", status: 403, error: "This link was started from a different sign-in. Try again." };
+    }
+    if (link) {
+      if (link.userId === found.user._id) return { kind: "linked" };
+      return { kind: "error", status: 409, error: "That 1Keep is already linked to another boop account." };
+    }
+    const mine = await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", found.user._id)).collect();
+    if (mine.some(l => l.iss === flow.iss)) return { kind: "error", status: 409, error: "This account already has a 1Keep. Unlink it first." };
+    // Links under an earlier issuer are dead; replace them rather than keep both.
+    for (const stale of mine) await ctx.db.delete(stale._id);
+    await ctx.db.insert("oneKeepLinks", { iss: flow.iss, sub: flow.sub, userId: found.user._id, linkedAt: Date.now() });
+    return { kind: "linked" };
+  },
+});
+
+/** Settings: whether 1Keep sign-in is on here, and whether this account has a 1Keep. */
+export const linkStatus = query({
+  args: { authToken: v.optional(v.string()) },
+  handler: async (ctx, { authToken }) => {
+    const session = await requireSession(ctx, authToken);
+    const user = await ctx.db.query("users").withIndex("by_turnkey_id", q => q.eq("turnkeySubOrgId", session.turnkeySubOrgId)).first();
+    if (!user) return { enabled: false, linked: false, linkedAt: null };
+    const link = await currentLinkForUser(ctx, user._id);
+    return { enabled: currentIssuer() !== null, linked: link !== null, linkedAt: link?.linkedAt ?? null };
+  },
+});
+
+/** Settings: remove this account's 1Keep. Email sign-in is unaffected. */
+export const unlink = mutation({
+  args: { authToken: v.optional(v.string()) },
+  handler: async (ctx, { authToken }) => {
+    const { user } = await sessionUser(ctx, authToken);
+    for (const link of await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", user._id)).collect()) {
+      await ctx.db.delete(link._id);
+    }
+  },
+});
+
+export const CLEANUP_BATCH = 200;
+
+/** Hourly (convex/crons.ts). A full batch means more are waiting: run again straight away. */
+export const cleanupExpiredFlows = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const expired = await ctx.db.query("oneKeepFlows").withIndex("by_expires_at", q => q.lt("expiresAt", Date.now())).take(CLEANUP_BATCH);
+    for (const flow of expired) await ctx.db.delete(flow._id);
+    if (expired.length === CLEANUP_BATCH) await ctx.scheduler.runAfter(0, internal.oneKeep.cleanupExpiredFlows, {});
+    return expired.length;
+  },
+});

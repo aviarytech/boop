@@ -97,6 +97,41 @@ export default defineSchema({
     .index("by_key_endpoint", ["key", "endpoint"])
     .index("by_expires_at", ["expiresAt"]),
 
+  // Sign in with 1Keep (convex/oneKeep.ts, off unless ONEKEEP_SIGNIN=true).
+  // One row per sign-in or link attempt, single use at every step.
+  oneKeepFlows: defineTable({
+    flowId: v.string(), // Opaque id in the /auth/1keep/go URL
+    state: v.string(), // OAuth state sent to 1Keep
+    nonce: v.string(),
+    codeVerifier: v.string(), // PKCE verifier for 1Keep's token endpoint; never leaves the server
+    handoffChallenge: v.string(), // S256 of the app's own verifier; only that app can redeem the result
+    intent: v.union(v.literal("signin"), v.literal("link")),
+    platform: v.union(v.literal("web"), v.literal("ios"), v.literal("android")),
+    returnTo: v.string(), // An allowed web origin's /auth/1keep/done, or the native scheme
+    linkSubject: v.optional(v.string()), // Link only: the session that started it
+    linkAccessSessionId: v.optional(v.id("accessSessions")),
+    bindingHash: v.optional(v.string()), // Web only: hash of the browser cookie set at /go
+    status: v.union(v.literal("created"), v.literal("started"), v.literal("exchanging"), v.literal("returned"), v.literal("done")),
+    iss: v.optional(v.string()),
+    sub: v.optional(v.string()),
+    handoffHash: v.optional(v.string()),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_flow_id", ["flowId"])
+    .index("by_state", ["state"])
+    .index("by_handoff", ["handoffHash"])
+    .index("by_expires_at", ["expiresAt"]),
+  // A Boop account's 1Keep, keyed on (iss, sub). Never matched on email (1Keep R7.15).
+  oneKeepLinks: defineTable({
+    iss: v.string(),
+    sub: v.string(),
+    userId: v.id("users"),
+    linkedAt: v.number(),
+  })
+    .index("by_iss_sub", ["iss", "sub"])
+    .index("by_user", ["userId"]),
+
   // Auth sessions table - for server-side OTP session storage (Phase 8)
   authSessions: defineTable({
     sessionId: v.string(), // Unique session identifier

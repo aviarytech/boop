@@ -4,6 +4,7 @@
       {
         "appIDs": ["8DHAG5YC38.ad.boop.app"],
         "components": [
+          { "/": "/auth/1keep/app", "comment": "Sign in with 1Keep returns to the app" },
           { "/": "/invitations/*/*", "comment": "Review a private invitation after sign-in" },
           { "/": "/list/*", "comment": "Individual list view" },
           { "/": "/join/*/*", "comment": "Join list via invite" },
