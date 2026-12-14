@@ -68,7 +68,7 @@ function fixture() {
   };
   const scheduled = [];
   const ctx = {
-    scheduler: { runAfter: async (ms, ref, args) => { scheduled.push([ms, getFunctionName(ref), args]); } },
+    scheduler: { runAfter: async (ms, ref, args) => { scheduled.push([ms, getFunctionName(ref), args]); }, runAt: async () => {} },
     db: {
       query,
       get: async id => locate(id)[1] ?? null,
@@ -307,4 +307,63 @@ test('a link redeemed by the wrong session sends no email', async () => {
   const f = await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken });
   assert.equal((await redeem(ctx, f, alice2.authToken)).kind, 'error');
   assert.deepEqual(scheduled, []);
+});
+
+/** A fresh token for an account, as createAuthToken would issue on a 1Keep sign-in. */
+async function issuedToken(fixture) {
+  return new SignJWT({ email: 'fixture@example.test', n: token(), sessionType: 'mobile_persistent' }).setProtectedHeader({ alg: 'HS256' })
+    .setSubject(fixture.user.turnkeySubOrgId).setIssuer('originals-auth').setAudience('originals-api')
+    .setIssuedAt().setJti(token()).sign(new TextEncoder().encode(process.env.JWT_SECRET));
+}
+
+async function linkAndSignIn(ctx) {
+  await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken);
+  const signin = await redeem(ctx, await returnedFlow(ctx, { platform: 'android' }));
+  assert.equal(signin.kind, 'signin');
+  const authToken = await issuedToken(alice);
+  await call(oneKeep.establishSessionInternal, ctx, { authToken, linkId: signin.linkId });
+  return { signin, authToken };
+}
+
+test('a 1Keep sign-in session is tagged with its link, and unlinking revokes it but not email sessions', async () => {
+  const { ctx, tables } = fixture();
+  const { signin, authToken } = await linkAndSignIn(ctx);
+  const tagged = tables.accessSessions.filter(s => s.oneKeepLinkId === signin.linkId);
+  assert.equal(tagged.length, 1);
+  assert.equal(tagged[0].tokenHash, hex(authToken));
+  assert.equal(tagged[0].revokedAt, undefined);
+
+  await call(oneKeep.unlink, ctx, { authToken: alice.authToken });
+  assert.equal(tables.oneKeepLinks.length, 0);
+  assert.equal(typeof tagged[0].revokedAt, 'number', 'the 1Keep session is revoked');
+  const others = tables.accessSessions.filter(s => s.oneKeepLinkId === undefined);
+  assert.ok(others.length >= 3);
+  for (const s of others) assert.equal(s.revokedAt, undefined, 'email sessions stay signed in');
+  // The revoked token no longer works.
+  await assert.rejects(call(oneKeep.linkStatus, ctx, { authToken }), /restore your session/);
+});
+
+test('a sign-in racing an unlink gets no session', async () => {
+  const { ctx, tables } = fixture();
+  await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken);
+  const signin = await redeem(ctx, await returnedFlow(ctx));
+  await call(oneKeep.unlink, ctx, { authToken: alice.authToken });
+  const before = tables.accessSessions.length;
+  await assert.rejects(call(oneKeep.establishSessionInternal, ctx, { authToken: await issuedToken(alice), linkId: signin.linkId }), /no longer linked/);
+  assert.equal(tables.accessSessions.length, before);
+});
+
+test("a 1Keep session for another account's token is refused", async () => {
+  const { ctx } = fixture();
+  await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken);
+  const signin = await redeem(ctx, await returnedFlow(ctx));
+  await assert.rejects(call(oneKeep.establishSessionInternal, ctx, { authToken: await issuedToken(bob), linkId: signin.linkId }), /does not match/);
+});
+
+test("replacing a link made under an earlier issuer revokes that link's sessions", async () => {
+  const { ctx, tables } = fixture();
+  tables.oneKeepLinks.push({ _id: 'oneKeepLinks:old', iss: 'https://old-1keep.test', sub: 'old-sub', userId: alice.user._id, linkedAt: 1 });
+  tables.accessSessions.push({ _id: 'accessSessions:old', tokenHash: 'h', subject: alice.user.turnkeySubOrgId, oneKeepLinkId: 'oneKeepLinks:old' });
+  assert.deepEqual(await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken), { kind: 'linked' });
+  assert.equal(typeof tables.accessSessions.find(s => s._id === 'accessSessions:old').revokedAt, 'number');
 });

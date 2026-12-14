@@ -18,6 +18,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { requireSession } from "./lib/session";
 import { AuthError } from "./lib/auth";
 import { FLOW_TTL_MS, HANDOFF_TTL_MS, constantTimeEqual, oneKeepConfig, sha256b64u } from "./lib/oneKeep";
+import { establishSessionRecord } from "./actorSession";
 
 const platformV = v.union(v.literal("web"), v.literal("ios"), v.literal("android"));
 
@@ -152,7 +153,7 @@ export const failFlowInternal = internalMutation({
 });
 
 export type RedeemResult =
-  | { kind: "signin"; userId: Id<"users">; turnkeySubOrgId: string; email: string; did: string; displayName: string; platform: "web" | "ios" | "android" }
+  | { kind: "signin"; userId: Id<"users">; linkId: Id<"oneKeepLinks">; turnkeySubOrgId: string; email: string; did: string; displayName: string; platform: "web" | "ios" | "android" }
   | { kind: "unlinked" }
   | { kind: "linked" }
   | { kind: "error"; status: number; error: string };
@@ -187,7 +188,7 @@ export const redeemInternal = internalMutation({
       if (!user.did) return { kind: "error", status: 400, error: "Finish setting up this boop account with your email code first." };
       await ctx.db.patch(user._id, { lastLoginAt: Date.now() });
       return {
-        kind: "signin", userId: user._id, turnkeySubOrgId: user.turnkeySubOrgId, email: user.email,
+        kind: "signin", userId: user._id, linkId: link._id, turnkeySubOrgId: user.turnkeySubOrgId, email: user.email,
         did: user.did, displayName: user.displayName, platform: flow.platform,
       };
     }
@@ -206,7 +207,7 @@ export const redeemInternal = internalMutation({
     const mine = await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", found.user._id)).collect();
     if (mine.some(l => l.iss === flow.iss)) return { kind: "error", status: 409, error: "This account already has a 1Keep. Unlink it first." };
     // Links under an earlier issuer are dead; replace them rather than keep both.
-    for (const stale of mine) await ctx.db.delete(stale._id);
+    for (const stale of mine) await removeLink(ctx, stale._id);
     const linkedAt = Date.now();
     await ctx.db.insert("oneKeepLinks", { iss: flow.iss, sub: flow.sub, userId: found.user._id, linkedAt });
     // Tell the account by email (convex/oneKeepMail.ts). Only for a new link,
@@ -228,13 +229,42 @@ export const linkStatus = query({
   },
 });
 
-/** Settings: remove this account's 1Keep. Email sign-in is unaffected. */
+/**
+ * Delete a link and revoke every session that signed in through it, so a 1Keep
+ * someone else linked stops working everywhere once it is unlinked. Email
+ * sign-in sessions are untouched.
+ */
+async function removeLink(ctx: Pick<MutationCtx, "db">, linkId: Id<"oneKeepLinks">) {
+  const now = Date.now();
+  for (const session of await ctx.db.query("accessSessions").withIndex("by_onekeep_link", q => q.eq("oneKeepLinkId", linkId)).collect()) {
+    if (session.revokedAt === undefined) await ctx.db.patch(session._id, { revokedAt: now });
+  }
+  await ctx.db.delete(linkId);
+}
+
+/**
+ * Record the session a 1Keep sign-in just issued, tagged with its link. Refused
+ * if the link was removed (or now belongs elsewhere) since redeem, so a sign-in
+ * racing an unlink can't leave an untagged session behind.
+ */
+export const establishSessionInternal = internalMutation({
+  args: { authToken: v.string(), linkId: v.id("oneKeepLinks") },
+  handler: async (ctx, { authToken, linkId }) => {
+    const link = await ctx.db.get(linkId);
+    const user = link ? await ctx.db.get(link.userId) : null;
+    if (!link || !user) throw new AuthError("That 1Keep is no longer linked", "UNAUTHORIZED");
+    const session = await establishSessionRecord(ctx, authToken, { oneKeepLinkId: linkId });
+    if (session.turnkeySubOrgId !== user.turnkeySubOrgId) throw new AuthError("Session does not match the linked account", "UNAUTHORIZED");
+  },
+});
+
+/** Settings: remove this account's 1Keep, and sign out every session that used it. Email sign-in is unaffected. */
 export const unlink = mutation({
   args: { authToken: v.optional(v.string()) },
   handler: async (ctx, { authToken }) => {
     const { user } = await sessionUser(ctx, authToken);
     for (const link of await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", user._id)).collect()) {
-      await ctx.db.delete(link._id);
+      await removeLink(ctx, link._id);
     }
   },
 });

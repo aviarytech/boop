@@ -9,18 +9,23 @@ Off by default. When it's off, the button and the Settings section aren't built 
   already linked to a Boop account. A 1Keep that isn't linked gets: "sign in with your email
   code, then link 1Keep in Settings". No Boop account is ever created through 1Keep.
 - **Link / unlink.** Settings → 1Keep. A link is made only from the Boop account's own
-  signed-in session, and only by the session that started it.
+  signed-in session, and only by the session that started it. Unlinking also signs out every
+  session that signed in with that 1Keep, on every device (each is tagged with its link in
+  `accessSessions.oneKeepLinkId`). Email sign-in sessions stay signed in. Replacing a link made
+  under an earlier issuer does the same for the old link.
 - **Accounts are keyed on (iss, sub).** Boop never looks up, merges or links accounts by
   email (R7.15). Boop asks 1Keep for `openid` only and never reads an email claim.
 - One 1Keep per Boop account and one Boop account per 1Keep.
 - **Link email.** When a 1Keep is newly linked, Boop emails the account's own address (through
-  Resend, from `brian@boop.ad`): which account, when, and how to unlink it (sign in with the
-  email code, then Settings → 1Keep → Unlink). A linked 1Keep can sign in, so a link made from
-  a borrowed or stolen session must not go unnoticed. The email holds no link that acts on the
-  account. It is sent once per link (a Resend idempotency key), never on sign-in, and never when
-  that 1Keep was already linked to the account. Without `RESEND_API_KEY` it is skipped and the
-  server logs that. The address is read only to send to it, never to find an account
-  (`convex/oneKeepMail.ts`).
+  Resend, from `brian@boop.ad`): when (in UTC), and how to unlink it (sign in with the email
+  code, then Settings → 1Keep → Unlink, which signs that 1Keep's sessions out). A linked 1Keep
+  can sign in, so a link made from a borrowed or stolen session must not go unnoticed. The
+  email holds no link that acts on the account and no text the account chose (not even the
+  display name). It is sent once per link (a Resend idempotency key), never on sign-in, and
+  never when that 1Keep was already linked to the account. A 429, a 5xx or a network failure
+  is tried again after 1, 10 and 60 minutes, then logged as given up; other errors aren't
+  retried. Without `RESEND_API_KEY` it is skipped and the server logs that. The address is
+  read only to send to it, never to find an account (`convex/oneKeepMail.ts`).
 
 ## How the flow works
 
@@ -98,7 +103,7 @@ the code (Vigie's review of #337). An https link is claimed only by the real app
   certificate the installed app is signed with in `public/.well-known/assetlinks.json`, which
   now holds `0C:AE:F0:70:…:38:D8:03:D0`. With Google Play App Signing, apps installed from
   Play are signed with Google's app-signing key, not the upload key, so that key's SHA-256
-  (Play Console → App integrity → App signing key certificate) must be in the list. Until the
+  (Play Console → Test and release → App integrity → Play app signing → Settings → App signing key certificate) must be in the list. Until the
   right fingerprint is live on boop.ad, Android 12 and later open the link in the browser, and
   Android 7–11 (boop's minSdk is 24) show a chooser in which any app that declares the link can
   appear. That is why `ONEKEEP_NATIVE` stays off until a Play-installed build verifies the link
@@ -157,7 +162,9 @@ in any case, at any depth, and drop the `#…` from any `scheme://` URL or `/pat
   `prompt=login`/`max_age=0` on links only, a link refused when `auth_time` is missing or
   older than the flow, sign-in unchanged, and `ONEKEEP_NATIVE`.
 - `scripts/onekeep-link-mail.test.mjs` covers the link email (address, idempotency key, no
-  acting link, skips and failures without logging the address) and `assetlinks.json`.
+  acting link or display name, skips, retries with backoff, failures without logging the
+  address) and `assetlinks.json`. `scripts/onekeep-flows.test.mjs` also covers tagging 1Keep
+  sessions and revoking them on unlink.
 - `src/__tests__/oneKeepPages.test.tsx`: `/auth/1keep/app` goes to /login while the switch is off.
 - `scripts/onekeep-live-check.ts` is an end-to-end check against a **real** 1Keep service on
   a random loopback port, with a **local** Convex backend. To run it:

@@ -1,6 +1,6 @@
 // The email sent when a 1Keep is linked (convex/oneKeepMail.ts), and the Android
 // App Link file the 1Keep return link depends on (docs/1keep-signin.md).
-import { test } from 'node:test';
+import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { readFileSync } from 'node:fs';
@@ -16,10 +16,17 @@ const mail = await import(pathToFileURL(`${process.cwd()}/${outdir}/oneKeepMail.
 
 const userId = 'users:alice';
 const linkedAt = Date.UTC(2026, 11, 13, 18, 30);
+const fetchBefore = globalThis.fetch;
+const keyBefore = process.env.RESEND_API_KEY;
+afterEach(() => {
+  globalThis.fetch = fetchBefore;
+  if (keyBefore === undefined) delete process.env.RESEND_API_KEY; else process.env.RESEND_API_KEY = keyBefore;
+});
 
-function harness({ user = { _id: userId, email: 'alice@example.test', displayName: 'Alice' }, status = 200, throws = false } = {}) {
+function harness({ user = { _id: userId, email: 'alice@example.test', displayName: 'Alice”. boop support made this link “x' }, status = 200, throws = false } = {}) {
   const sent = [];
   const queries = [];
+  const scheduled = [];
   globalThis.fetch = async (url, init) => {
     if (throws) throw new Error('network down for alice@example.test');
     sent.push({ url, init, body: JSON.parse(init.body) });
@@ -30,14 +37,23 @@ function harness({ user = { _id: userId, email: 'alice@example.test', displayNam
       queries.push([getFunctionName(ref), args]);
       return mail.linkNoticePayload._handler({ db: { get: async id => (user && id === user._id ? user : null) } }, args);
     },
+    scheduler: { runAfter: async (ms, ref, args) => { scheduled.push([ms, getFunctionName(ref), args]); } },
   };
-  return { ctx, sent, queries };
+  return { ctx, sent, queries, scheduled };
 }
-const send = ctx => mail.sendLinkNotice._handler(ctx, { userId, linkedAt });
+const send = (ctx, attempt) => mail.sendLinkNotice._handler(ctx, { userId, linkedAt, ...(attempt === undefined ? {} : { attempt }) });
 
-test('sends one notice to the account\'s own address, with an idempotency key per link', async () => {
+function quiet() {
+  const logged = [];
+  const { warn, error } = console;
+  console.warn = (...a) => logged.push(a.join(' '));
+  console.error = (...a) => logged.push(a.join(' '));
+  return { logged, restore: () => { console.warn = warn; console.error = error; } };
+}
+
+test("sends one notice to the account's own address, with an idempotency key per link", async () => {
   process.env.RESEND_API_KEY = 're_test';
-  const { ctx, sent, queries } = harness();
+  const { ctx, sent, queries, scheduled } = harness();
   assert.equal(await send(ctx), 'sent');
   assert.deepEqual(queries, [['oneKeepMail:linkNoticePayload', { userId }]]);
   assert.equal(sent.length, 1);
@@ -46,47 +62,64 @@ test('sends one notice to the account\'s own address, with an idempotency key pe
   assert.equal(sent[0].body.from, 'brian@boop.ad');
   assert.equal(sent[0].body.subject, 'A 1Keep was linked to your boop account');
   assert.equal(sent[0].init.headers['Idempotency-Key'], `onekeep-link/${userId}/${linkedAt}`);
-  assert.match(sent[0].body.text, /“Alice”/);
-  assert.match(sent[0].body.text, /Sun, 13 Dec 2026 18:30:00 GMT/);
+  assert.match(sent[0].body.text, /13 Dec 2026 at 18:30 UTC/);
   assert.match(sent[0].body.text, /Settings → 1Keep/);
+  assert.match(sent[0].body.text, /signs out every device that signed in with that 1Keep/);
+  assert.deepEqual(scheduled, []);
 });
 
-test('the notice holds no link that acts on the account', () => {
-  const { text } = mail.linkNoticeEmail({ displayName: 'Alice', linkedAt });
+test('the notice holds no acting link and no account-chosen text such as the display name', async () => {
+  process.env.RESEND_API_KEY = 're_test';
+  const { ctx, sent } = harness();
+  await send(ctx);
+  const { text, subject } = sent[0].body;
   assert.doesNotMatch(text, /https?:\/\//);
-});
-
-test('an empty display name still reads as a sentence', () => {
-  assert.match(mail.linkNoticeEmail({ displayName: '  ', linkedAt }).text, /“your boop account”/);
+  assert.doesNotMatch(text + subject, /Alice|support made this link/);
 });
 
 test('skips without a Resend key, or when the account is gone or has no email', async () => {
   delete process.env.RESEND_API_KEY;
-  let h = harness();
-  assert.equal(await send(h.ctx), 'skipped');
-  assert.equal(h.sent.length, 0);
-
-  process.env.RESEND_API_KEY = 're_test';
-  for (const user of [null, { _id: userId, displayName: 'Alice' }]) {
-    h = harness({ user });
+  const q = quiet();
+  try {
+    let h = harness();
     assert.equal(await send(h.ctx), 'skipped');
     assert.equal(h.sent.length, 0);
-  }
+    process.env.RESEND_API_KEY = 're_test';
+    for (const user of [null, { _id: userId, displayName: 'Alice' }]) {
+      h = harness({ user });
+      assert.equal(await send(h.ctx), 'skipped');
+      assert.equal(h.sent.length, 0);
+    }
+  } finally { q.restore(); }
 });
 
-test('a Resend error or network failure is reported as failed, without logging the address', async () => {
+test('a 429, a 5xx or a network failure is tried again with backoff, then given up', async () => {
   process.env.RESEND_API_KEY = 're_test';
-  const logged = [];
-  const warn = console.warn;
-  console.warn = (...a) => logged.push(a.join(' '));
+  const q = quiet();
   try {
-    assert.equal(await send(harness({ status: 422 }).ctx), 'failed');
-    assert.equal(await send(harness({ throws: true }).ctx), 'failed');
-  } finally {
-    console.warn = warn;
-  }
-  assert.equal(logged.length, 2);
-  for (const line of logged) assert.doesNotMatch(line, /alice@example\.test|re_test/);
+    for (const opts of [{ status: 429 }, { status: 503 }, { throws: true }]) {
+      for (let attempt = 0; attempt < mail.RETRY_DELAYS_MS.length; attempt++) {
+        const h = harness(opts);
+        assert.equal(await send(h.ctx, attempt === 0 ? undefined : attempt), 'retrying');
+        assert.deepEqual(h.scheduled, [[mail.RETRY_DELAYS_MS[attempt], 'oneKeepMail:sendLinkNotice', { userId, linkedAt, attempt: attempt + 1 }]]);
+      }
+      const last = harness(opts);
+      assert.equal(await send(last.ctx, mail.RETRY_DELAYS_MS.length), 'failed');
+      assert.deepEqual(last.scheduled, []);
+    }
+    assert.ok(mail.RETRY_DELAYS_MS.reduce((a, b) => a + b, 0) < 24 * 3600_000, "retries stay inside Resend's idempotency window");
+  } finally { q.restore(); }
+  for (const line of q.logged) assert.doesNotMatch(line, /alice@example\.test|re_test/);
+});
+
+test('a 4xx other than 429 is not retried', async () => {
+  process.env.RESEND_API_KEY = 're_test';
+  const q = quiet();
+  try {
+    const h = harness({ status: 422 });
+    assert.equal(await send(h.ctx), 'failed');
+    assert.deepEqual(h.scheduled, []);
+  } finally { q.restore(); }
 });
 
 test('assetlinks.json names the boop app and the release certificate, not a placeholder', () => {
