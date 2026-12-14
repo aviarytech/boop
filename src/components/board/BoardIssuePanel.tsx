@@ -11,6 +11,7 @@ import { Icon, type IconName } from "../ui/Icon";
 import { useCardStatus } from "./useCardStatus";
 import { AssigneeMark, ColumnAge } from "./BoardCard";
 import { assigneesOf, groupBoard, linkChip, orderAt, NO_COLUMN_LABEL } from "./boardModel";
+import { IssueDueDate } from "./IssueDueDate";
 import { IssueText } from "./IssueText";
 
 interface Props {
@@ -40,16 +41,10 @@ function Property({ label, icon, children }: { label: string; icon: IconName; ch
   );
 }
 
-// Board due chips use the local calendar day, including west of UTC.
-function dateValue(timestamp?: number) {
-  if (timestamp === undefined) return "";
-  const date = new Date(timestamp);
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, "0")).join("-");
-}
-
 export default function BoardIssuePanel({
   item, items, categories, boardName, did, ownerDid, needsLabel, canEdit, onMore, onClose,
 }: Props) {
+  const backdropPress = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const [now, setNow] = useState(() => Date.now());
   const [notice, setNotice] = useState("");
@@ -114,10 +109,14 @@ export default function BoardIssuePanel({
       ref={dialog}
       aria-label={`Board card: ${item.name}`}
       onCancel={event => { event.preventDefault(); onClose(); }}
-      onClick={event => {
-        if (event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left) onClose();
+      onPointerDown={event => {
+        backdropPress.current = event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left;
       }}
-      className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-none bg-[var(--boop-card)] p-0 text-[var(--boop-ink)] shadow-2xl outline-none backdrop:bg-black/15 sm:w-[min(94vw,64rem)] lg:w-[min(76vw,64rem)]"
+      onClick={event => {
+        if (backdropPress.current && event.target === event.currentTarget && event.clientX < event.currentTarget.getBoundingClientRect().left) onClose();
+        backdropPress.current = false;
+      }}
+      className="fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-full max-w-none bg-[var(--boop-card)] p-0 text-[var(--boop-ink)] shadow-2xl outline-none! backdrop:bg-black/15 sm:w-[min(94vw,64rem)] lg:w-[min(76vw,64rem)]"
     >
       <div className="flex h-full flex-col pt-[var(--safe-area-top)]">
         <header className="flex items-center gap-1 border-b border-[var(--boop-line)] px-3 py-2 text-[var(--boop-muted)] sm:px-6">
@@ -196,8 +195,7 @@ export default function BoardIssuePanel({
                 <TagSelector listId={item.listId} itemId={item._id} selectedTagIds={item.tags ?? []} userDid={did} canEdit={canEdit} />}
             </details>
             <Property label="Due date" icon="calendar">
-              <input type="date" aria-label="Due date" className={control} disabled={!canEdit} value={dateValue(item.dueDate)}
-                onChange={event => change(event.target.value ? { dueDate: new Date(event.target.value + "T00:00:00").getTime() } : { clearDueDate: true })} />
+              <IssueDueDate timestamp={item.dueDate} disabled={!canEdit} className={control} onChange={change} />
             </Property>
             <Property label="Priority" icon="chart">
               <select aria-label="Priority" className={control} value={item.priority ?? ""} disabled={!canEdit}

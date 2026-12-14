@@ -21,6 +21,7 @@ export function useBoardIssue(items: OptimisticItem[]) {
   }, [card, issue, location, navigate]);
 
   function openIssue(id: Id<"items">) {
+    if (params.get("card") === id) return;
     params.delete("itemId");
     params.set("card", id);
     navigate({ search: params.toString(), hash: location.hash }, { state: { fromBoard: true } });

@@ -18,6 +18,7 @@ export function IssueText({ label, value, placeholder, multiline, required, read
   const [draft, setDraft] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [retry, setRetry] = useState<() => Promise<unknown>>();
+  const mounted = useRef(true);
   const pending = useRef<(() => Promise<unknown>) | null>(null);
 
   function commit(save = pending.current) {
@@ -29,15 +30,19 @@ export function IssueText({ label, value, placeholder, multiline, required, read
       setRetry(undefined);
     }).catch(() => {
       setRetry(() => save);
-      showGlobalToast(`Couldn’t save ${label.toLowerCase()}.`, "error");
+      if (!mounted.current) showGlobalToast("Couldn’t save the card edit.", "error");
     }).finally(() => setSaving(false));
   }
 
   // Back can unmount a focused textarea without a blur event.
-  useLayoutEffect(() => () => {
-    const save = pending.current;
-    pending.current = null;
-    if (save) void save().catch(() => showGlobalToast("Couldn’t save the card edit.", "error"));
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      const save = pending.current;
+      pending.current = null;
+      if (save) void save().catch(() => showGlobalToast("Couldn’t save the card edit.", "error"));
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -83,9 +88,10 @@ export function IssueText({ label, value, placeholder, multiline, required, read
         />
       </div>
       {retry && (
-        <button className="text-sm text-[var(--danger-ink)]" onClick={() => commit(retry)} disabled={readOnly || saving}>
-          Couldn’t save. Try again.
-        </button>
+        <div role="alert" className="text-sm text-[var(--danger-ink)]">
+          Couldn’t save.{" "}
+          <button className="underline" onClick={() => commit(retry)} disabled={readOnly || saving}>Try again</button>
+        </div>
       )}
     </div>
   );
