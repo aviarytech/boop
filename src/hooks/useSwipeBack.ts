@@ -38,6 +38,9 @@ export function useSwipeBack() {
     function onTouchStart(e: TouchEvent) {
       const touch = e.touches[0];
       if (touch.clientX <= EDGE_THRESHOLD) {
+        // Let a rightward swipe reveal earlier board columns before navigating away.
+        const board = e.target instanceof Element && e.target.closest("[data-board-scroller]");
+        if (board && board.scrollLeft > 0) return;
         startXRef.current = touch.clientX;
         startYRef.current = touch.clientY;
         trackingRef.current = true;
