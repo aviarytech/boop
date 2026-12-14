@@ -54,7 +54,8 @@ jobs:
       - name: Skip if main has moved on
         id: fresh
         run: |
-          head="$(git ls-remote origin refs/heads/main | cut -f1)"
+          # Exact ref only: ls-remote also matches branches ending in /refs/heads/main.
+          head="$(git ls-remote origin refs/heads/main | awk '$2=="refs/heads/main"{print $1}')"
           if [ -z "$head" ]; then
             echo "::error title=Dev Convex deploy failed::Could not read the head of main, so this run can't tell whether it is current. Re-run it."
             exit 1

@@ -16,6 +16,7 @@ import {
   AuthError,
   unauthorizedResponseWithCors,
 } from "./lib/auth";
+import { extractTokenFromRequest } from "./lib/jwt";
 import { jsonResponse, errorResponse, handlerErrorResponse } from "./lib/httpResponses";
 import {
   generateApiKey,
@@ -81,7 +82,11 @@ export const createApiKey = httpAction(async (ctx, request) => {
     const keyHash = await hashApiKey(rawKey);
     const prefix = formatKeyPrefix(rawKey);
 
+    // requireAuth above already accepted this token; a missing one is still a 401, not a 500.
+    const authToken = extractTokenFromRequest(request);
+    if (!authToken) throw new AuthError("Authentication required", "UNAUTHORIZED");
     const id = await ctx.runMutation(internal.apiKeys.createKey, {
+      authToken,
       ownerDid,
       keyHash,
       prefix,

@@ -19,6 +19,7 @@ import { requireSession } from "./lib/session";
 import { AuthError } from "./lib/auth";
 import { FLOW_TTL_MS, HANDOFF_TTL_MS, constantTimeEqual, oneKeepConfig, sha256b64u } from "./lib/oneKeep";
 import { establishSessionRecord } from "./actorSession";
+import { verifyAuthToken } from "./lib/jwt";
 
 const platformV = v.union(v.literal("web"), v.literal("ios"), v.literal("android"));
 
@@ -207,9 +208,13 @@ export const redeemInternal = internalMutation({
     const mine = await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", found.user._id)).collect();
     if (mine.some(l => l.iss === flow.iss)) return { kind: "error", status: 409, error: "This account already has a 1Keep. Unlink it first." };
     // Links under an earlier issuer are dead; replace them rather than keep both.
-    for (const stale of mine) await removeLink(ctx, stale._id);
+    // Only that link's own 1Keep sessions and their keys end: nobody pressed
+    // Unlink, so the device that made the old link stays signed in.
+    for (const stale of mine) await removeLink(ctx, stale._id, { endLinker: false });
     const linkedAt = Date.now();
-    await ctx.db.insert("oneKeepLinks", { iss: flow.iss, sub: flow.sub, userId: found.user._id, linkedAt });
+    await ctx.db.insert("oneKeepLinks", {
+      iss: flow.iss, sub: flow.sub, userId: found.user._id, linkedAt, linkedBySessionId: found.session.accessSessionId,
+    });
     // Tell the account by email (convex/oneKeepMail.ts). Only for a new link,
     // never when this 1Keep was already linked here.
     await ctx.scheduler.runAfter(0, internal.oneKeepMail.sendLinkNotice, { userId: found.user._id, linkedAt });
@@ -223,22 +228,67 @@ export const linkStatus = query({
   handler: async (ctx, { authToken }) => {
     const session = await requireSession(ctx, authToken);
     const user = await ctx.db.query("users").withIndex("by_turnkey_id", q => q.eq("turnkeySubOrgId", session.turnkeySubOrgId)).first();
-    if (!user) return { enabled: false, linked: false, linkedAt: null };
+    if (!user) return { enabled: false, linked: false, linkedAt: null, unlinkEffects: null };
     const link = await currentLinkForUser(ctx, user._id);
-    return { enabled: currentIssuer() !== null, linked: link !== null, linkedAt: link?.linkedAt ?? null };
+    let unlinkEffects = null;
+    if (link) {
+      const scope = await unlinkScope(ctx, link, { keepSessionId: session.accessSessionId, endLinker: true });
+      // Counts only, for the confirmation in Settings: what Unlink would end now.
+      unlinkEffects = {
+        // Other devices only; this one is `signsOutHere`.
+        oneKeepSessions: scope.oneKeepSessions.length - (scope.signsOutHere ? 1 : 0),
+        signsOutLinker: scope.linker !== null,
+        signsOutHere: scope.signsOutHere,
+        apiKeys: scope.keys.length,
+      };
+    }
+    return { enabled: currentIssuer() !== null, linked: link !== null, linkedAt: link?.linkedAt ?? null, unlinkEffects };
   },
 });
 
 /**
- * Delete a link and revoke every session that signed in through it, so a 1Keep
- * someone else linked stops working everywhere once it is unlinked. Email
- * sign-in sessions are untouched.
+ * What removing a link ends, all still active:
+ *   - every session that signed in through it, and API keys they made;
+ *   - with `endLinker`, the session that made the link, unless that is
+ *     `keepSessionId` (the one doing the unlink, plainly in the owner's
+ *     hands), and API keys that session made since the link. Keys it made
+ *     before linking are left alone: they predate anything the link let in.
+ * Other email sign-in sessions and their keys are untouched.
  */
-async function removeLink(ctx: Pick<MutationCtx, "db">, linkId: Id<"oneKeepLinks">) {
-  const now = Date.now();
-  for (const session of await ctx.db.query("accessSessions").withIndex("by_onekeep_link", q => q.eq("oneKeepLinkId", linkId)).collect()) {
-    if (session.revokedAt === undefined) await ctx.db.patch(session._id, { revokedAt: now });
+async function unlinkScope(
+  ctx: Pick<QueryCtx, "db">,
+  link: Doc<"oneKeepLinks">,
+  opts: { keepSessionId?: Id<"accessSessions">; endLinker: boolean },
+) {
+  const oneKeepSessions = (await ctx.db.query("accessSessions").withIndex("by_onekeep_link", q => q.eq("oneKeepLinkId", link._id)).collect())
+    .filter(s => s.revokedAt === undefined);
+  const keys = await ctx.db.query("agentApiKeys").withIndex("by_onekeep_link", q => q.eq("oneKeepLinkId", link._id)).collect();
+  let linker: Id<"accessSessions"> | null = null;
+  if (opts.endLinker && link.linkedBySessionId !== undefined && link.linkedBySessionId !== opts.keepSessionId) {
+    const session = await ctx.db.get(link.linkedBySessionId);
+    if (session && session.revokedAt === undefined) linker = session._id;
+    const linkerKeys = await ctx.db.query("agentApiKeys").withIndex("by_access_session", q => q.eq("accessSessionId", link.linkedBySessionId)).collect();
+    keys.push(...linkerKeys.filter(k => k.createdAt >= link.linkedAt));
   }
+  // The session doing the unlink may itself have signed in with this 1Keep:
+  // it is signed out too, and Settings says so ("signs you out here").
+  const signsOutHere = opts.keepSessionId !== undefined && oneKeepSessions.some(s => s._id === opts.keepSessionId);
+  return { oneKeepSessions, linker, signsOutHere, keys: keys.filter(k => k.revokedAt === undefined) };
+}
+
+/** Delete a link and end what `unlinkScope` lists for it. */
+async function removeLink(
+  ctx: Pick<MutationCtx, "db">,
+  linkId: Id<"oneKeepLinks">,
+  opts: { keepSessionId?: Id<"accessSessions">; endLinker: boolean },
+) {
+  const link = await ctx.db.get(linkId);
+  if (!link) return;
+  const scope = await unlinkScope(ctx, link, opts);
+  const now = Date.now();
+  for (const session of scope.oneKeepSessions) await ctx.db.patch(session._id, { revokedAt: now });
+  if (scope.linker !== null) await ctx.db.patch(scope.linker, { revokedAt: now });
+  for (const key of scope.keys) await ctx.db.patch(key._id, { revokedAt: now });
   await ctx.db.delete(linkId);
 }
 
@@ -247,24 +297,37 @@ async function removeLink(ctx: Pick<MutationCtx, "db">, linkId: Id<"oneKeepLinks
  * if the link was removed (or now belongs elsewhere) since redeem, so a sign-in
  * racing an unlink can't leave an untagged session behind.
  */
+//
+// Returns { ok: false } (not a throw) when the link is gone, so the HTTP layer
+// can tell "unlinked" from a server error: thrown errors lose their class
+// across runMutation.
 export const establishSessionInternal = internalMutation({
   args: { authToken: v.string(), linkId: v.id("oneKeepLinks") },
-  handler: async (ctx, { authToken, linkId }) => {
+  handler: async (ctx, { authToken, linkId }): Promise<{ ok: true } | { ok: false; reason: "unlinked" | "mismatch" }> => {
     const link = await ctx.db.get(linkId);
     const user = link ? await ctx.db.get(link.userId) : null;
-    if (!link || !user) throw new AuthError("That 1Keep is no longer linked", "UNAUTHORIZED");
-    const session = await establishSessionRecord(ctx, authToken, { oneKeepLinkId: linkId });
-    if (session.turnkeySubOrgId !== user.turnkeySubOrgId) throw new AuthError("Session does not match the linked account", "UNAUTHORIZED");
+    if (!link || !user) return { ok: false, reason: "unlinked" };
+    // A token for another account than the link's: refused before anything is
+    // recorded, as a 401 (retrying can't fix it), not a 503.
+    const claims = await verifyAuthToken(authToken).catch(() => null);
+    if (!claims || claims.turnkeySubOrgId !== user.turnkeySubOrgId) return { ok: false, reason: "mismatch" };
+    await establishSessionRecord(ctx, authToken, { oneKeepLinkId: linkId });
+    return { ok: true };
   },
 });
 
-/** Settings: remove this account's 1Keep, and sign out every session that used it. Email sign-in is unaffected. */
+/**
+ * Settings: remove this account's 1Keep, sign out every session that used it
+ * and the session that linked it (unless that's this one), and revoke API keys
+ * those sessions made since the link (see `unlinkScope`). Other email sign-ins
+ * are unaffected. Settings shows `linkStatus.unlinkEffects` before this runs.
+ */
 export const unlink = mutation({
   args: { authToken: v.optional(v.string()) },
   handler: async (ctx, { authToken }) => {
-    const { user } = await sessionUser(ctx, authToken);
+    const { session, user } = await sessionUser(ctx, authToken);
     for (const link of await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", user._id)).collect()) {
-      await removeLink(ctx, link._id);
+      await removeLink(ctx, link._id, { keepSessionId: session.accessSessionId, endLinker: true });
     }
   },
 });

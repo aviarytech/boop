@@ -229,3 +229,75 @@ test('sign-in is unchanged: an existing 1Keep session, or no auth_time, still re
     assert.match((await callback(ctx, flow, claims)).get('code') ?? '', /^[A-Za-z0-9_-]{43}$/);
   }
 }, { native: true }));
+
+// ---------------------------------------------------------------------------
+// Redeem, after a good code: recording the session can fail two ways. Only an
+// unlink is "no longer linked"; a server error is a 503 the app can retry.
+// ---------------------------------------------------------------------------
+function redeemCtx(establish) {
+  const calls = [];
+  return {
+    calls,
+    ctx: {
+      runMutation: async (ref, args) => {
+        const name = getFunctionName(ref);
+        calls.push(name);
+        if (name === 'oneKeep:redeemInternal') {
+          return { kind: 'signin', userId: alice.user._id, linkId: 'oneKeepLinks:1', turnkeySubOrgId: alice.user.turnkeySubOrgId, email: 'alice@example.test', did: alice.user.did, displayName: 'Alice', platform: 'ios' };
+        }
+        if (name === 'oneKeep:establishSessionInternal') return establish();
+        if (name === 'clientCapabilities:recordInternal') return null;
+        if (name === 'rateLimits:checkAndIncrementInternal') return { allowed: true };
+        throw new Error(`unexpected mutation ${name}`);
+      },
+      runAction: async () => ({ token: 'issued.jwt.token', cookieValue: 'c=1' }),
+    },
+  };
+}
+const redeemRequest = () => new Request(`${SITE}/auth/1keep/redeem`, {
+  method: 'POST', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ code: token(), verifier: token() }),
+});
+
+test('redeem: a 1Keep unlinked mid-sign-in gets 401 "no longer linked" and no token', async () => {
+  const { ctx } = redeemCtx(async () => ({ ok: false, reason: 'unlinked' }));
+  const res = await run(http.oneKeepRedeem, ctx, redeemRequest());
+  assert.equal(res.status, 401);
+  const body = await res.json();
+  assert.match(body.error, /no longer linked/);
+  assert.equal(body.token, undefined);
+});
+
+test('redeem: a token for another account is a 401 that does not claim the 1Keep was unlinked', async () => {
+  const { ctx } = redeemCtx(async () => ({ ok: false, reason: 'mismatch' }));
+  const res = await run(http.oneKeepRedeem, ctx, redeemRequest());
+  assert.equal(res.status, 401);
+  const body = await res.json();
+  assert.doesNotMatch(body.error, /no longer linked/);
+  assert.equal(body.token, undefined);
+});
+
+test('redeem: a server error while recording the session is a 503, not "no longer linked"', async () => {
+  const errors = [];
+  const realError = console.error;
+  console.error = (...a) => errors.push(a.join(' '));
+  try {
+    const { ctx } = redeemCtx(async () => { throw new Error('Transient database error'); });
+    const res = await run(http.oneKeepRedeem, ctx, redeemRequest());
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.doesNotMatch(body.error, /no longer linked|email code/);
+    assert.equal(body.token, undefined);
+    assert.ok(errors.some(e => e.includes('Transient database error')));
+  } finally {
+    console.error = realError;
+  }
+});
+
+test('redeem: a recorded session signs in', async () => {
+  const { ctx, calls } = redeemCtx(async () => ({ ok: true }));
+  const res = await run(http.oneKeepRedeem, ctx, redeemRequest());
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).token, 'issued.jwt.token');
+  assert.ok(calls.includes('oneKeep:establishSessionInternal'));
+});

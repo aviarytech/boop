@@ -117,3 +117,23 @@ export async function redeemOneKeep(code: string, pending: PendingFlow, token?: 
   if (body.status === "signed-in" || body.status === "unlinked" || body.status === "linked") return body;
   throw new Error("Couldn't finish signing in with 1Keep. Try again.");
 }
+
+export type UnlinkOutcome = "unlinked" | "signed-out" | "unlink-failed" | "sign-out-failed";
+
+/**
+ * Unlink, then sign out here when this device signed in with that 1Keep (its
+ * session ends with the unlink). Only a failed unlink is "unlink-failed": a
+ * sign-out that fails afterwards (another sign-in or sign-out in progress)
+ * leaves the unlink done, so the UI must not offer to unlink again.
+ */
+export async function unlinkThenSignOut(opts: {
+  unlink: () => Promise<unknown>;
+  signsOutHere: boolean;
+  logout: () => Promise<void>;
+}): Promise<UnlinkOutcome> {
+  try { await opts.unlink(); }
+  catch { return "unlink-failed"; }
+  if (!opts.signsOutHere) return "unlinked";
+  try { await opts.logout(); return "signed-out"; }
+  catch { return "sign-out-failed"; }
+}

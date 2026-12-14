@@ -64,7 +64,7 @@ test("sends one notice to the account's own address, with an idempotency key per
   assert.equal(sent[0].init.headers['Idempotency-Key'], `onekeep-link/${userId}/${linkedAt}`);
   assert.match(sent[0].body.text, /13 Dec 2026 at 18:30 UTC/);
   assert.match(sent[0].body.text, /Settings → 1Keep/);
-  assert.match(sent[0].body.text, /signs out every device that signed in with that 1Keep/);
+  assert.match(sent[0].body.text, /signs out every device that signed in with that 1Keep, and the sign-in that linked it if you unlink from a different one\. API keys they made since the link stop working/);
   assert.deepEqual(scheduled, []);
 });
 
