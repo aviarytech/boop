@@ -40,6 +40,17 @@ describe("dev Convex deploy guard", () => {
       `dev:${DEV_DEPLOYMENT}|fake\u200bsecret`,
       `\ufeff${devKey}`,
       `dev:basic\u200d-bloodhound-21|${FAKE}`,
+      // Loupe's leftovers: bidi isolates, CGJ, Mongolian vowel separator, Hangul filler, tag characters.
+      `dev:${DEV_DEPLOYMENT}|fake\u2066secret`,
+      `dev:${DEV_DEPLOYMENT}|fake\u2069secret`,
+      `dev:${DEV_DEPLOYMENT}|fake\u034fsecret`,
+      `dev:${DEV_DEPLOYMENT}|fake\u180esecret`,
+      `dev:${DEV_DEPLOYMENT}|fake\u3164secret`,
+      `dev:${DEV_DEPLOYMENT}|fake\u{E0041}secret`,
+      // Look-alikes: Cyrillic "е" in the name, fullwidth colon.
+      `dev:basic-bloodhound-21|${FAKE}`.replace("e", "\u0435"),
+      `dev\uff1a${DEV_DEPLOYMENT}|${FAKE}`,
+      `dev:${DEV_DEPLOYMENT}|fakeé`,
     ]) {
       const r = checkDevDeploy({ key, target });
       assert.equal(r.action, "refuse", JSON.stringify(key));
@@ -204,7 +215,7 @@ describe("dev and production Convex workflows stay apart", () => {
   });
 
   test("a re-run of an older push skips the guard and the deploy", () => {
-    assert.match(dev, /git ls-remote origin refs\/heads\/main/);
+    assert.match(dev, /git ls-remote origin refs\/heads\/main \| awk '\$2=="refs\/heads\/main"\{print \$1\}'/);
     const guardStep = dev.slice(dev.indexOf("- name: Check the deploy key"), dev.indexOf("- name: Install dependencies"));
     assert.match(guardStep, /if: steps\.fresh\.outputs\.current == 'true'/);
     assert.ok(dev.indexOf("id: fresh") < dev.indexOf("id: guard"));
@@ -215,5 +226,23 @@ describe("dev and production Convex workflows stay apart", () => {
   test("the dev workflow does not share a concurrency group with production", () => {
     assert.match(dev, /group: convex-dev-deploy\n/);
     assert.ok(!prod.includes("convex-dev-deploy"));
+  });
+
+  test("production deploys run one at a time, in their own group", () => {
+    assert.match(prod, /\nconcurrency:\n  group: convex-prod-deploy\n  cancel-in-progress: false\n/);
+  });
+
+  test("pull-request builds never get the production deploy key", () => {
+    const mobile = readFileSync(".github/workflows/mobile-build.yml", "utf8");
+    const steps = mobile.split(/\n(?=      - )/);
+    const withKey = steps.filter((s) => s.includes("secrets.CONVEX_DEPLOY_KEY"));
+    assert.ok(withKey.length > 0);
+    for (const step of withKey) {
+      assert.match(step, /\n        if: github\.event_name != 'pull_request'\n/, step.split("\n")[0]);
+    }
+    // No workflow other than the two Convex deploys and mobile-build reads the key.
+    for (const f of ["deploy-convex-dev.yml"]) {
+      assert.ok(!readFileSync(`.github/workflows/${f}`, "utf8").includes("secrets.CONVEX_DEPLOY_KEY"));
+    }
   });
 });

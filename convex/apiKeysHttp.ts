@@ -16,6 +16,7 @@ import {
   AuthError,
   unauthorizedResponseWithCors,
 } from "./lib/auth";
+import { extractTokenFromRequest } from "./lib/jwt";
 import { jsonResponse, errorResponse, handlerErrorResponse } from "./lib/httpResponses";
 import {
   generateApiKey,
@@ -82,6 +83,8 @@ export const createApiKey = httpAction(async (ctx, request) => {
     const prefix = formatKeyPrefix(rawKey);
 
     const id = await ctx.runMutation(internal.apiKeys.createKey, {
+      // requireAuth above already accepted this token.
+      authToken: extractTokenFromRequest(request)!,
       ownerDid,
       keyHash,
       prefix,

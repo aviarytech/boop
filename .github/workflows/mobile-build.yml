@@ -28,7 +28,12 @@ jobs:
         run: npm ci
 
       - name: Generate Convex types
-        # continue-on-error so PRs without CONVEX_DEPLOY_KEY fall back to committed generated types
+        # Never on pull requests: a PR build runs the PR's own code (npm ci, node_modules/convex),
+        # so it must not see the production deploy key. PR builds use the committed generated
+        # types instead (npm run build's own codegen gets no key either). Push and release builds
+        # of main still regenerate them.
+        if: github.event_name != 'pull_request'
+        # continue-on-error so builds without CONVEX_DEPLOY_KEY fall back to committed generated types
         continue-on-error: true
         run: npx convex codegen
         env:

@@ -9,10 +9,21 @@ Off by default. When it's off, the button and the Settings section aren't built 
   already linked to a Boop account. A 1Keep that isn't linked gets: "sign in with your email
   code, then link 1Keep in Settings". No Boop account is ever created through 1Keep.
 - **Link / unlink.** Settings → 1Keep. A link is made only from the Boop account's own
-  signed-in session, and only by the session that started it. Unlinking also signs out every
-  session that signed in with that 1Keep, on every device (each is tagged with its link in
-  `accessSessions.oneKeepLinkId`). Email sign-in sessions stay signed in. Replacing a link made
-  under an earlier issuer does the same for the old link.
+  signed-in session, and only by the session that started it. Unlinking ends everything the
+  link let in:
+  - every session that signed in with that 1Keep, on every device (each is tagged with its
+    link in `accessSessions.oneKeepLinkId`);
+  - the session that made the link (`oneKeepLinks.linkedBySessionId`), unless it's the one
+    doing the unlink, so a borrowed or stolen session that linked a 1Keep is signed out too;
+  - API keys any of those sessions created (`agentApiKeys.oneKeepLinkId` and
+    `accessSessionId`, set when the key is made).
+
+  Other email sign-in sessions and their API keys stay. Replacing a link made under an
+  earlier issuer does the same for the old link. Still missing: a general "sign out other
+  devices", so a stolen session that didn't make the link stays signed in.
+- **Errors.** If the session can't be recorded because of a server error, sign-in answers 503
+  "Couldn't finish signing in. Try again." Only a 1Keep unlinked mid-sign-in gets 401 "no
+  longer linked".
 - **Accounts are keyed on (iss, sub).** Boop never looks up, merges or links accounts by
   email (R7.15). Boop asks 1Keep for `openid` only and never reads an email claim.
 - One 1Keep per Boop account and one Boop account per 1Keep.

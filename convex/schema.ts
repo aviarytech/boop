@@ -131,6 +131,10 @@ export default defineSchema({
     sub: v.string(),
     userId: v.id("users"),
     linkedAt: v.number(),
+    // The signed-in session that made the link. Unlinking from any other
+    // session signs it out, so a borrowed or stolen session that linked a
+    // 1Keep doesn't outlive the unlink.
+    linkedBySessionId: v.optional(v.id("accessSessions")),
   })
     .index("by_iss_sub", ["iss", "sub"])
     .index("by_user", ["userId"]),
@@ -192,9 +196,15 @@ export default defineSchema({
     agentDid: v.optional(v.string()), // Optional acting agent DID (attribution)
     createdAt: v.number(),
     revokedAt: v.optional(v.number()), // Set when revoked; unset means active
+    // The signed-in session that created the key, and its 1Keep link if it
+    // came from Sign in with 1Keep. Unlinking that 1Keep revokes these keys.
+    accessSessionId: v.optional(v.id("accessSessions")),
+    oneKeepLinkId: v.optional(v.id("oneKeepLinks")),
   })
     .index("by_hash", ["keyHash"])
-    .index("by_owner", ["ownerDid"]),
+    .index("by_owner", ["ownerDid"])
+    .index("by_access_session", ["accessSessionId"])
+    .index("by_onekeep_link", ["oneKeepLinkId"]),
 
   // One-time agent enrollment codes (agentEnrollment.ts, plans/002 D14). The
   // owner mints one in Settings and gives it to an agent; P5 will require it in

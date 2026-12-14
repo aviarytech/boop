@@ -12,9 +12,10 @@
 //
 // "Anything else" includes prod: keys, keys with no type prefix (the Convex CLI
 // treats those as prod), preview: and project: keys, and any key or target that
-// mentions the production deployment name, and keys or targets with spaces,
-// newlines or other control characters (nothing is trimmed: what is checked is
-// exactly what the CLI would get). The key itself is never printed.
+// mentions the production deployment name, and keys or targets with anything
+// but printable ASCII: no spaces, newlines, control or invisible Unicode
+// characters (nothing is trimmed or normalised: what is checked is exactly what
+// the CLI would get). The key itself is never printed.
 
 import { appendFileSync, realpathSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,9 +25,9 @@ export const PROD_DEPLOYMENT = "effervescent-jay-955";
 
 const DEPLOYMENT_NAME = /^[a-z]+-[a-z]+-\d+$/;
 const KEY_TYPE = /^[a-z]+$/;
-// Whitespace and control characters (C0, DEL, C1, Unicode spaces), and
-// invisible format characters (zero-width spaces and joiners, bidi marks, BOM).
-const UNSAFE = /[\s\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/;
+// Real deploy keys are printable ASCII (no spaces). Anything else, including
+// every invisible or look-alike Unicode character, is refused.
+const UNSAFE = /[^\x21-\x7e]/;
 
 /**
  * @param {{ key?: string, target?: string }} input
@@ -35,7 +36,7 @@ const UNSAFE = /[\s\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2
 export function checkDevDeploy({ key, target }) {
   const t = target ?? "";
   if (t !== DEV_DEPLOYMENT) {
-    const shown = DEPLOYMENT_NAME.test(t) || t === PROD_DEPLOYMENT ? t : t === "" ? "(empty)" : "(unrecognised name)";
+    const shown = (DEPLOYMENT_NAME.test(t) || t === PROD_DEPLOYMENT) && !UNSAFE.test(t) ? t : t === "" ? "(empty)" : "(unrecognised name)";
     return {
       action: "refuse",
       message: `Refusing: the target deployment must be ${DEV_DEPLOYMENT}, got ${shown}.`,
@@ -56,7 +57,7 @@ export function checkDevDeploy({ key, target }) {
     return {
       action: "refuse",
       message:
-        "Refusing: CONVEX_DEV_DEPLOY_KEY contains spaces, line breaks or other control characters. " +
+        "Refusing: CONVEX_DEV_DEPLOY_KEY contains spaces, line breaks, control characters or other non-ASCII characters. " +
         "Paste the key again with nothing before or after it.",
     };
   }

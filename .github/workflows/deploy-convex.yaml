@@ -8,6 +8,14 @@ on:
       - '.github/workflows/deploy-convex.yaml'
   workflow_dispatch:
 
+# One production deploy at a time: a run waits for the one in progress, and a
+# newer push replaces one still queued, so main's latest code is what lands.
+# Not shared with deploy-convex-dev.yml: GitHub cancels a pending run when
+# another run joins its group, so a shared group could drop a prod deploy.
+concurrency:
+  group: convex-prod-deploy
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest

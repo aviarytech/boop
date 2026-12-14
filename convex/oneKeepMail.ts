@@ -34,7 +34,8 @@ export function linkNoticeEmail(args: { linkedAt: number }): { subject: string; 
       `A 1Keep was linked to your boop account on ${utcTime(args.linkedAt)}. A linked 1Keep could sign in to your account.\n\n` +
       `If you did this, there's nothing to do.\n\n` +
       `If you didn't, sign in to boop with your email code, open Settings → 1Keep and choose Unlink. ` +
-      `Unlinking also signs out every device that signed in with that 1Keep.\n\n` +
+      `Unlinking also signs out every device that signed in with that 1Keep and the sign-in that linked it, ` +
+      `and turns off API keys any of them made.\n\n` +
       `You get this email whenever a 1Keep is linked to your account.`,
   };
 }

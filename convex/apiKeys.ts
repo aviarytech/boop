@@ -10,6 +10,8 @@
 
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
+import { requireSession } from "./lib/session";
+import { AuthError } from "./lib/auth";
 
 /**
  * Look up a key record by its hash. Returns the row (including revokedAt) or null.
@@ -50,9 +52,15 @@ export const listForOwner = internalQuery({
 
 /**
  * Insert a new key record. Only the hash/prefix are stored, never the raw key.
+ *
+ * The caller's session token is checked again here, in the same transaction as
+ * the insert, and the key records that session (and its 1Keep link, if any):
+ * unlinking a 1Keep revokes keys its sessions made, and a session revoked by
+ * an unlink can't slip a key in afterwards.
  */
 export const createKey = internalMutation({
   args: {
+    authToken: v.string(),
     ownerDid: v.string(),
     keyHash: v.string(),
     prefix: v.string(),
@@ -61,7 +69,18 @@ export const createKey = internalMutation({
     agentDid: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const session = await requireSession(ctx, args.authToken);
+    const user = await ctx.db
+      .query("users")
+      .withIndex("by_turnkey_id", (q) => q.eq("turnkeySubOrgId", session.turnkeySubOrgId))
+      .first();
+    if (!user || user.did !== args.ownerDid) {
+      throw new AuthError("Authentication required", "UNAUTHORIZED");
+    }
+    const record = await ctx.db.get(session.accessSessionId);
     return await ctx.db.insert("agentApiKeys", {
+      accessSessionId: session.accessSessionId,
+      oneKeepLinkId: record?.oneKeepLinkId,
       ownerDid: args.ownerDid,
       keyHash: args.keyHash,
       prefix: args.prefix,
