@@ -435,9 +435,9 @@ test('waiting cards show the request, elapsed time and lower bounds', async ({ b
       { name: 'Legacy', groceryAisle, updatedAt: now - 9 * day },
     ],
   });
-  await expect(screen.getByRole('button', /^New\..*Needs Brian to: Pick a date/)).toBeVisible();
+  await expect(screen.getByRole('button', /^New\..*Needs you to: Pick a date/)).toBeVisible();
   expect(await browser.evaluate(() => Array.from(document.querySelectorAll('[data-column-age]'),
     el => [el.getAttribute('data-column-age'), el.textContent]))).toEqual([
-    ['neutral', '1h in Waiting on me'], ['amber', '3d in Waiting on me'], ['red', 'since at least 9d in Waiting on me'],
+    ['neutral', '1h in Waiting on me'], ['amber', '3d in Waiting on me'], ['red', 'at least 9d in Waiting on me'],
   ]);
 });

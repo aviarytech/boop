@@ -221,3 +221,22 @@ test('an already-open editor details panel becomes read-only when the accepted r
   assert.equal(view.queryByRole('button', { name: 'Delete comment' }), null);
   assert.deepEqual(state.calls, []);
 });
+
+for (const [actor, label, unnamed] of [
+  ['owner', 'Needs you to:'],
+  ['viewer', 'Waiting on Alex Rivera:'],
+  ['editor', 'Waiting on Alex Rivera:'],
+  ['viewer', 'Waiting on the list owner:', true],
+]) {
+  test(`waiting cards show “${label}” to the ${actor} visually and to screen readers`, async () => {
+    const state = await setup({ actor });
+    if (unnamed) delete state.ctx.rows.users.find(u => u._id === 'U-owner').displayNameChosenAt;
+    const column = { id: 'waiting-on-me', name: 'Waiting on me', order: 0, emoji: '👋' };
+    Object.assign(state.ctx.rows.lists[0], { itemViewMode: 'board', itemCategories: [column] });
+    Object.assign(state.ctx.rows.items[0], { groceryAisle: column.id, needsBrianTo: 'Pick a date.' });
+    await state.hydrate();
+    const view = mount('/list/L');
+    assert.ok(await view.findByText(label));
+    assert.ok(view.getByRole('button', { name: name => name.includes(label + ' Pick a date.') }));
+  });
+}

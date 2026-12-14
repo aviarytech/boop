@@ -326,9 +326,12 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     }
     if (typeof args.dueDate === "number" && !isValidDueDate(args.dueDate)) throw new Error("dueDate is out of range");
     const tagNames = args.tagNames === undefined ? undefined : requireTagNames(args.tagNames);
-    // A precondition answers "is the name X?", which is a read.
+    // Preconditions and request validation against the current column are reads.
     const canRead = hasScope(ctx.actor.scopes, "items:read");
-    if (args.expectedName !== undefined || args.expectedColumn !== undefined || (args.needsBrianTo && args.column === undefined)) requireScope(ctx.actor, "items:read");
+    const usesCurrentColumn = args.needsBrianTo !== undefined && args.column === undefined;
+    if (args.expectedName !== undefined || args.expectedColumn !== undefined || usesCurrentColumn) {
+      requireScope(ctx.actor, "items:read");
+    }
 
     const itemId = ctx.db.normalizeId("items", args.itemId);
     const item = itemId ? await ctx.db.get(itemId) : null;

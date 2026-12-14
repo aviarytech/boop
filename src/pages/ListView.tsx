@@ -1292,6 +1292,7 @@ export function ListView() {
             key={listId}
             listId={listId}
             itemCategories={listItemCategories}
+            needsLabel={userIsOwner ? "Needs you to:" : `Waiting on ${access?.ownerName ?? "the list owner"}:`}
             items={items}
             did={did}
             legacyDid={legacyDid ?? undefined}
