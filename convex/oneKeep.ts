@@ -12,7 +12,8 @@
  * session that started the link flow must redeem it.
  */
 import { v } from "convex/values";
-import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
+import { internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireSession } from "./lib/session";
 import { AuthError } from "./lib/auth";
@@ -28,6 +29,22 @@ async function flowBy<K extends "by_flow_id" | "by_state" | "by_handoff">(ctx: P
 
 async function linkFor(ctx: Pick<MutationCtx, "db">, iss: string, sub: string) {
   return ctx.db.query("oneKeepLinks").withIndex("by_iss_sub", q => q.eq("iss", iss).eq("sub", sub)).first();
+}
+
+/** The configured issuer, or null while 1Keep sign-in is off here. */
+function currentIssuer(): string | null {
+  return oneKeepConfig(process.env, () => {})?.issuer ?? null;
+}
+
+/**
+ * This account's 1Keep under the configured issuer. A link made under an earlier
+ * issuer can't sign anyone in (redeem checks the issuer), so it doesn't count.
+ */
+async function currentLinkForUser(ctx: Pick<QueryCtx, "db">, userId: Id<"users">) {
+  const issuer = currentIssuer();
+  if (!issuer) return null;
+  const links = await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", userId)).collect();
+  return links.find(l => l.iss === issuer) ?? null;
 }
 
 async function sessionUser(ctx: MutationCtx, authToken: string | undefined) {
@@ -62,7 +79,7 @@ export const createFlowInternal = internalMutation({
       let found;
       try { found = await sessionUser(ctx, args.authToken); }
       catch { return { ok: false, status: 401, error: "Sign in to boop first." }; }
-      const existing = await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", found.user._id)).first();
+      const existing = await currentLinkForUser(ctx, found.user._id);
       if (existing) return { ok: false, status: 409, error: "This account already has a 1Keep. Unlink it first." };
       linkSubject = found.session.turnkeySubOrgId;
       linkAccessSessionId = found.session.accessSessionId;
@@ -82,11 +99,11 @@ export const createFlowInternal = internalMutation({
 /** /go: bind a web flow to this browser's cookie. Works once. */
 export const startFlowInternal = internalMutation({
   args: { flowId: v.string(), bindingHash: v.string() },
-  handler: async (ctx, { flowId, bindingHash }): Promise<{ state: string; nonce: string; codeVerifier: string } | null> => {
+  handler: async (ctx, { flowId, bindingHash }): Promise<{ state: string; nonce: string; codeVerifier: string; intent: "signin" | "link" } | null> => {
     const flow = await flowBy(ctx, "by_flow_id", flowId);
     if (!flow || flow.status !== "created" || flow.platform !== "web" || flow.expiresAt <= Date.now()) return null;
     await ctx.db.patch(flow._id, { status: "started", bindingHash });
-    return { state: flow.state, nonce: flow.nonce, codeVerifier: flow.codeVerifier };
+    return { state: flow.state, nonce: flow.nonce, codeVerifier: flow.codeVerifier, intent: flow.intent };
   },
 });
 
@@ -97,7 +114,7 @@ export const startFlowInternal = internalMutation({
 export const claimCallbackInternal = internalMutation({
   args: { state: v.string(), bindingHash: v.optional(v.string()) },
   handler: async (ctx, { state, bindingHash }): Promise<
-    | { ok: true; flowId: string; nonce: string; codeVerifier: string; returnTo: string }
+    | { ok: true; flowId: string; nonce: string; codeVerifier: string; returnTo: string; intent: "signin" | "link"; startedAt: number }
     | { ok: false; reason: "unknown" | "used" | "expired" | "browser"; returnTo?: string }
   > => {
     const flow = await flowBy(ctx, "by_state", state);
@@ -109,7 +126,10 @@ export const claimCallbackInternal = internalMutation({
       if (!flow.bindingHash || !bindingHash || !constantTimeEqual(flow.bindingHash, bindingHash)) return { ok: false, reason: "browser" };
     }
     await ctx.db.patch(flow._id, { status: "exchanging" });
-    return { ok: true, flowId: flow.flowId, nonce: flow.nonce, codeVerifier: flow.codeVerifier, returnTo: flow.returnTo };
+    return {
+      ok: true, flowId: flow.flowId, nonce: flow.nonce, codeVerifier: flow.codeVerifier, returnTo: flow.returnTo,
+      intent: flow.intent, startedAt: flow.createdAt,
+    };
   },
 });
 
@@ -132,7 +152,7 @@ export const failFlowInternal = internalMutation({
 });
 
 export type RedeemResult =
-  | { kind: "signin"; userId: Id<"users">; turnkeySubOrgId: string; email: string; did: string | null; displayName: string; platform: "web" | "ios" | "android" }
+  | { kind: "signin"; userId: Id<"users">; turnkeySubOrgId: string; email: string; did: string; displayName: string; platform: "web" | "ios" | "android" }
   | { kind: "unlinked" }
   | { kind: "linked" }
   | { kind: "error"; status: number; error: string };
@@ -163,10 +183,12 @@ export const redeemInternal = internalMutation({
       if (!user || user.deletionRequestedAt !== undefined || !user.turnkeySubOrgId || !user.email) {
         return { kind: "error", status: 400, error: "That boop account can't be signed in to." };
       }
+      // An account that never finished setup (no DID) gets no session from 1Keep.
+      if (!user.did) return { kind: "error", status: 400, error: "Finish setting up this boop account with your email code first." };
       await ctx.db.patch(user._id, { lastLoginAt: Date.now() });
       return {
         kind: "signin", userId: user._id, turnkeySubOrgId: user.turnkeySubOrgId, email: user.email,
-        did: user.did ?? null, displayName: user.displayName, platform: flow.platform,
+        did: user.did, displayName: user.displayName, platform: flow.platform,
       };
     }
 
@@ -181,8 +203,10 @@ export const redeemInternal = internalMutation({
       if (link.userId === found.user._id) return { kind: "linked" };
       return { kind: "error", status: 409, error: "That 1Keep is already linked to another boop account." };
     }
-    const mine = await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", found.user._id)).first();
-    if (mine) return { kind: "error", status: 409, error: "This account already has a 1Keep. Unlink it first." };
+    const mine = await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", found.user._id)).collect();
+    if (mine.some(l => l.iss === flow.iss)) return { kind: "error", status: 409, error: "This account already has a 1Keep. Unlink it first." };
+    // Links under an earlier issuer are dead; replace them rather than keep both.
+    for (const stale of mine) await ctx.db.delete(stale._id);
     await ctx.db.insert("oneKeepLinks", { iss: flow.iss, sub: flow.sub, userId: found.user._id, linkedAt: Date.now() });
     return { kind: "linked" };
   },
@@ -195,8 +219,8 @@ export const linkStatus = query({
     const session = await requireSession(ctx, authToken);
     const user = await ctx.db.query("users").withIndex("by_turnkey_id", q => q.eq("turnkeySubOrgId", session.turnkeySubOrgId)).first();
     if (!user) return { enabled: false, linked: false, linkedAt: null };
-    const link = await ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", user._id)).first();
-    return { enabled: oneKeepConfig(process.env, () => {}) !== null, linked: link !== null, linkedAt: link?.linkedAt ?? null };
+    const link = await currentLinkForUser(ctx, user._id);
+    return { enabled: currentIssuer() !== null, linked: link !== null, linkedAt: link?.linkedAt ?? null };
   },
 });
 
@@ -211,11 +235,15 @@ export const unlink = mutation({
   },
 });
 
+export const CLEANUP_BATCH = 200;
+
+/** Hourly (convex/crons.ts). A full batch means more are waiting: run again straight away. */
 export const cleanupExpiredFlows = internalMutation({
   args: {},
   handler: async (ctx) => {
-    const expired = await ctx.db.query("oneKeepFlows").withIndex("by_expires_at", q => q.lt("expiresAt", Date.now())).take(200);
+    const expired = await ctx.db.query("oneKeepFlows").withIndex("by_expires_at", q => q.lt("expiresAt", Date.now())).take(CLEANUP_BATCH);
     for (const flow of expired) await ctx.db.delete(flow._id);
+    if (expired.length === CLEANUP_BATCH) await ctx.scheduler.runAfter(0, internal.oneKeep.cleanupExpiredFlows, {});
     return expired.length;
   },
 });

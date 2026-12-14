@@ -13,6 +13,7 @@
  */
 
 import posthog from 'posthog-js';
+import { scrubDeep } from './scrubUrls';
 
 const POSTHOG_KEY = import.meta.env.VITE_POSTHOG_KEY as string | undefined;
 const POSTHOG_HOST = (import.meta.env.VITE_POSTHOG_HOST as string | undefined) ?? 'https://eu.i.posthog.com';
@@ -22,18 +23,16 @@ let initialized = false;
 type EventBags = { properties?: Record<string, unknown>; $set?: Record<string, unknown>; $set_once?: Record<string, unknown> };
 
 /**
- * Drop the `#…` part of every URL-like string an event carries. PostHog copies the page
- * URL into several places (`$current_url`, `$session_entry_url`, `$set_once` initial-URL
- * props, …), and the 1Keep return puts a one-time code in the fragment.
+ * Scrub sign-in codes from everything an event carries (src/lib/scrubUrls.ts). PostHog
+ * copies the page URL into several places (`$current_url`, `$session_entry_url`,
+ * `$set_once` initial-URL props, …), and the 1Keep return puts a one-time code in the
+ * fragment.
  */
 export function stripUrlFragments<T extends EventBags | null>(event: T): T {
   if (!event) return event;
-  for (const bag of [event.properties, event.$set, event.$set_once]) {
-    if (!bag) continue;
-    for (const [key, value] of Object.entries(bag)) {
-      if (typeof value === 'string' && /^https?:\/\/[^#]*#/.test(value)) bag[key] = value.slice(0, value.indexOf('#'));
-    }
-  }
+  if (event.properties) scrubDeep(event.properties);
+  if (event.$set) scrubDeep(event.$set);
+  if (event.$set_once) scrubDeep(event.$set_once);
   return event;
 }
 

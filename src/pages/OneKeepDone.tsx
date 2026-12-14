@@ -10,6 +10,7 @@ import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { parseOneKeepReturn, redeemOneKeep, takePendingFlow } from "../lib/oneKeep";
 import { ONEKEEP_SIGNIN_ENABLED } from "../lib/featureFlags";
+import { clearHeldOneKeepReturn, oneKeepReturnHash } from "../lib/oneKeepBoot";
 
 type View =
   | { kind: "working" }
@@ -28,11 +29,13 @@ export function OneKeepDone() {
   const navigate = useNavigate();
   const [view, setView] = useState<View>({ kind: "working" });
   // The fragment is read once, before anything else can change the URL.
-  const returned = useRef(parseOneKeepReturn(window.location.hash));
+  // On the web it was taken off the address bar at startup (src/lib/oneKeepBoot.ts).
+  const returned = useRef(parseOneKeepReturn(oneKeepReturnHash()));
   const ran = useRef(false);
 
   useEffect(() => {
-    // The code must not stay in the address bar or in history.
+    // The code must not stay in the address bar, in history, or held in memory.
+    clearHeldOneKeepReturn();
     if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
   }, []);
 
@@ -106,7 +109,14 @@ export function OneKeepDone() {
  * the app's verifier, so drop it from the address bar and say where to finish.
  */
 export function OneKeepOpenInApp() {
+  // With the switch off this page doesn't exist, the same as /auth/1keep/done.
+  if (!ONEKEEP_SIGNIN_ENABLED) return <Navigate to="/login" replace />;
+  return <OpenInAppNotice />;
+}
+
+function OpenInAppNotice() {
   useEffect(() => {
+    clearHeldOneKeepReturn();
     if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
   }, []);
   return (

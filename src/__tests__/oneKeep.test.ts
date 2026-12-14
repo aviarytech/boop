@@ -9,11 +9,13 @@ import * as jose from "jose";
 import {
   authorizationUrl, callbackIssuerOk, constantTimeEqual, discover, exchangeCode, flowCookie, oneKeepConfig,
   parseOrigin, readCookie, resetOneKeepCaches, returnUrl, returnWith, sha256b64u, verifyIdToken,
-  NATIVE_RETURN, type OneKeepConfig, type ProviderMetadata,
+  AUTH_TIME_SKEW_S, NATIVE_RETURN, type OneKeepConfig, type ProviderMetadata,
 } from "../../convex/lib/oneKeep";
 import { appPathFor } from "../lib/deeplinks";
 import { parseOneKeepReturn } from "../lib/oneKeep";
 import { stripUrlFragments } from "../lib/analytics";
+import { scrubDeep, scrubUrlText } from "../lib/scrubUrls";
+import { clearHeldOneKeepReturn, holdOneKeepReturn, oneKeepReturnHash } from "../lib/oneKeepBoot";
 
 const issuer = "https://1keep.test";
 let jwks: ReturnType<typeof jose.createLocalJWKSet>;
@@ -57,7 +59,7 @@ beforeEach(() => { resetOneKeepCaches(); discoveryOverride = null; lastTokenRequ
 
 const cfg = (): OneKeepConfig => ({
   issuer, clientId: "boop", clientSecret: "s3cret value+/=", redirectUri: "https://site.example/auth/1keep/callback",
-  webOrigins: ["https://boop.ad"],
+  webOrigins: ["https://boop.ad"], native: false,
 });
 
 async function idToken(claims: Record<string, unknown> = {}, opts: { signWith?: CryptoKey; kid?: string; iat?: number } = {}) {
@@ -72,8 +74,8 @@ async function idToken(claims: Record<string, unknown> = {}, opts: { signWith?: 
     .sign(opts.signWith ?? key);
 }
 
-const check = (token: string, nonce = "the-nonce") =>
-  verifyIdToken(token, { issuer, clientId: "boop", nonce, jwksUri: `${issuer}/jwks`, keys: jwks });
+const check = (token: string, nonce = "the-nonce", authAfter?: number) =>
+  verifyIdToken(token, { issuer, clientId: "boop", nonce, jwksUri: `${issuer}/jwks`, keys: jwks, authAfter });
 
 describe("ID token checks", () => {
   test("a good token gives (iss, sub) and nothing else", async () => {
@@ -124,6 +126,48 @@ describe("ID token checks", () => {
   });
 });
 
+describe("a link needs a fresh 1Keep sign-in (shared computers)", () => {
+  const nowS = () => Math.floor(Date.now() / 1000);
+
+  test("a link refuses a token with no auth_time", async () => {
+    await expect(check(await idToken(), "the-nonce", Date.now())).rejects.toThrow("auth_time");
+  });
+
+  test("a link refuses a sign-in made before the flow started, beyond the allowance", async () => {
+    const flowStart = Date.now();
+    const stale = await idToken({ auth_time: nowS() - 3600 });
+    await expect(check(stale, "the-nonce", flowStart)).rejects.toThrow("older");
+    const justOutside = await idToken({ auth_time: Math.floor(flowStart / 1000) - AUTH_TIME_SKEW_S - 1 });
+    await expect(check(justOutside, "the-nonce", flowStart)).rejects.toThrow("older");
+  });
+
+  test("a link accepts a sign-in made during the flow, or within the clock allowance", async () => {
+    const flowStart = Date.now();
+    expect((await check(await idToken({ auth_time: nowS() }), "the-nonce", flowStart)).sub).toBe("pairwise-sub-1");
+    const skewed = await idToken({ auth_time: Math.floor(flowStart / 1000) - AUTH_TIME_SKEW_S });
+    expect((await check(skewed, "the-nonce", flowStart)).sub).toBe("pairwise-sub-1");
+  });
+
+  test("a link refuses a non-numeric auth_time", async () => {
+    await expect(check(await idToken({ auth_time: String(nowS()) }), "the-nonce", Date.now())).rejects.toThrow("auth_time");
+  });
+
+  test("sign-in is unchanged: an old 1Keep session or no auth_time is fine", async () => {
+    expect((await check(await idToken({ auth_time: nowS() - 86_400 }))).sub).toBe("pairwise-sub-1");
+    expect((await check(await idToken())).sub).toBe("pairwise-sub-1");
+  });
+
+  test("only a link asks 1Keep for a fresh sign-in (prompt=login, max_age=0)", async () => {
+    const meta = await discover(issuer, fakeFetch);
+    const link = new URL(authorizationUrl(cfg(), meta, { state: "st", nonce: "no", codeChallenge: "ch", intent: "link" }));
+    expect(link.searchParams.get("prompt")).toBe("login");
+    expect(link.searchParams.get("max_age")).toBe("0");
+    const signin = new URL(authorizationUrl(cfg(), meta, { state: "st", nonce: "no", codeChallenge: "ch", intent: "signin" }));
+    expect(signin.searchParams.has("prompt")).toBe(false);
+    expect(signin.searchParams.has("max_age")).toBe(false);
+  });
+});
+
 describe("discovery", () => {
   test("reads the endpoints", async () => {
     const meta = await discover(issuer, fakeFetch);
@@ -150,7 +194,7 @@ describe("discovery", () => {
 describe("authorization request and token exchange", () => {
   test("the authorize URL asks for code + PKCE S256 with state and nonce", async () => {
     const meta = await discover(issuer, fakeFetch);
-    const url = new URL(authorizationUrl(cfg(), meta, { state: "st", nonce: "no", codeChallenge: "ch" }));
+    const url = new URL(authorizationUrl(cfg(), meta, { state: "st", nonce: "no", codeChallenge: "ch", intent: "signin" }));
     expect(url.origin + url.pathname).toBe(`${issuer}/authorize`);
     expect(Object.fromEntries(url.searchParams)).toEqual({
       response_type: "code", client_id: "boop", redirect_uri: "https://site.example/auth/1keep/callback",
@@ -187,6 +231,12 @@ describe("settings and return addresses", () => {
     expect(oneKeepConfig({ ...env, ONEKEEP_SIGNIN: undefined }, () => {})).toBeNull();
     expect(oneKeepConfig({ ...env, ONEKEEP_SIGNIN: "1" }, () => {})).toBeNull();
     expect(oneKeepConfig(env, () => {})?.redirectUri).toBe("https://site.example/auth/1keep/callback");
+  });
+
+  test("the apps are off unless ONEKEEP_NATIVE is exactly true", () => {
+    expect(oneKeepConfig(env, () => {})?.native).toBe(false);
+    expect(oneKeepConfig({ ...env, ONEKEEP_NATIVE: "1" }, () => {})?.native).toBe(false);
+    expect(oneKeepConfig({ ...env, ONEKEEP_NATIVE: "true" }, () => {})?.native).toBe(true);
   });
 
   test("a missing setting keeps it off and is named, never its value", () => {
@@ -272,5 +322,51 @@ describe("analytics never sends the handoff code", () => {
     expect(event.properties?.$session_entry_url).toBe("https://boop.ad/auth/1keep/done");
     expect(event.properties?.note).toBe("see #3");
     expect(stripUrlFragments(null)).toBeNull();
+  });
+
+  const CODE = "B".repeat(43);
+  test("PostHog: any scheme, upper case, relative paths, nested values and the query", () => {
+    const event = stripUrlFragments({
+      properties: {
+        app: `capacitor://localhost/auth/1keep/done#code=${CODE}`,
+        upper: `HTTPS://BOOP.AD/auth/1keep/done#code=${CODE}`,
+        relative: `/auth/1keep/done#code=${CODE}`,
+        nested: { deeper: [{ url: `https://boop.ad/auth/1keep/app#code=${CODE}` }] },
+        query: `https://boop.ad/callback?STATE=${CODE}&Code=${CODE}&keep=1`,
+      },
+    });
+    expect(JSON.stringify(event)).not.toContain(CODE);
+    expect(event.properties?.app).toBe("capacitor://localhost/auth/1keep/done");
+    expect(event.properties?.relative).toBe("/auth/1keep/done");
+    expect(event.properties?.query).toBe("https://boop.ad/callback?STATE=[Filtered]&Code=[Filtered]&keep=1");
+  });
+
+  test("Sentry: code/state scrubbed in urls, descriptions, breadcrumbs and query pairs", () => {
+    const event = scrubDeep({
+      request: { url: `https://boop.ad/auth/1keep/done#code=${CODE}`, query_string: [["code", CODE], ["state", CODE], ["page", "2"]] },
+      spans: [{ description: `GET /auth/1keep/done#code=${CODE}`, data: { url: `/auth/1keep/app#code=${CODE}` } }],
+      breadcrumbs: [{ category: "navigation", data: { from: "/login", to: `/auth/1keep/done#code=${CODE}` } }],
+      transaction: `/auth/1keep/done?code=${CODE}&state=${CODE}`,
+      urls: [`https://boop.ad/auth/1keep/done#error=failed&code=${CODE}`],
+      exception: { values: [{ value: "Exit code=1 is fine" }] },
+    });
+    expect(JSON.stringify(event)).not.toContain(CODE);
+    expect(event.request.query_string[2]).toEqual(["page", "2"]);
+    expect(event.spans[0].description).toBe("GET /auth/1keep/done#code=[Filtered]");
+    expect(event.exception.values[0].value).toBe("Exit code=1 is fine");
+    expect(scrubUrlText("#code=abc&state=def")).toBe("#code=[Filtered]&state=[Filtered]");
+    expect(scrubUrlText("code=abc")).toBe("code=[Filtered]");
+  });
+
+  test("the return code leaves the address bar before Sentry or PostHog start", () => {
+    const calls: string[] = [];
+    const hist = { state: null, replaceState: (_s: unknown, _t: string, url?: string | URL | null) => { calls.push(String(url)); } };
+    holdOneKeepReturn({ pathname: "/lists", search: "", hash: "#section" }, hist);
+    expect(calls).toEqual([]);
+    holdOneKeepReturn({ pathname: "/auth/1keep/done", search: "", hash: `#code=${CODE}` }, hist);
+    expect(calls).toEqual(["/auth/1keep/done"]);
+    expect(oneKeepReturnHash({ hash: "" })).toBe(`#code=${CODE}`);
+    clearHeldOneKeepReturn();
+    expect(oneKeepReturnHash({ hash: "#from-deep-link" })).toBe("#from-deep-link");
   });
 });

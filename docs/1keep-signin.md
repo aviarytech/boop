@@ -31,14 +31,21 @@ client secret never reaches the app.
      `Path=/auth/1keep`, `SameSite=Lax` cookie binding the flow to this browser, then sends
      the browser on to 1Keep. It works once.
    - **iOS/Android:** the app gets the 1Keep authorize URL. Capacitor opens hosts that
-     aren't in `allowNavigation` in the system browser.
+     aren't in `allowNavigation` in the system browser. The server refuses these unless
+     `ONEKEEP_NATIVE=true` (see Native below).
+   - **Link only:** the authorize URL also carries `prompt=login` and `max_age=0`, so 1Keep
+     asks for a fresh sign-in. On a shared computer, a 1Keep session someone else left
+     open must not get linked to the boop account that's signed in now. Sign-in doesn't
+     send these: it may use an existing 1Keep session.
 3. 1Keep sends the browser to `GET /auth/1keep/callback`. The server:
    - looks up the flow by `state`, once only;
    - for web, checks the binding cookie;
    - checks `iss` (RFC 9207);
    - exchanges the code with PKCE (`client_secret_basic`);
    - checks the ID token's signature against 1Keep's JWKS, plus `iss`, `aud`/`azp`, `nonce`
-     and expiry. Only RS256 is accepted.
+     and expiry. Only RS256 is accepted;
+   - for a link, also checks `auth_time`: it must be present and no earlier than the moment
+     the link flow started, less 10 seconds for clock differences (as Print does).
 
    It then sends the browser back to the app with a one-time handoff `code` in the URL
    *fragment*: a 302 for web, or for the apps a page with a "Open boop" button linking to
@@ -52,7 +59,7 @@ client secret never reaches the app.
    - `link` must come from the same Boop session that started it.
 
 If 1Keep's issuer changes between start and redeem, the flow is refused. Flows expire after
-10 minutes and are cleaned up hourly.
+10 minutes and are cleaned up hourly, 200 at a time; a full batch runs again straight away.
 
 ## Switch and settings
 
@@ -65,6 +72,7 @@ Convex (server):
 | `ONEKEEP_CLIENT_ID` | `boop` |
 | `ONEKEEP_CLIENT_SECRET` | The secret 1Keep's `new-client.ts` printed. Keep it in the secret store, never in git |
 | `ONEKEEP_WEB_ORIGINS` | Comma-separated Boop web origins allowed to start a flow and be returned to, e.g. `https://boop.ad` |
+| `ONEKEEP_NATIVE` | `true` to let the iOS and Android apps use it. Off by default: `begin` refuses `ios`/`android` even with `ONEKEEP_SIGNIN` on. Turn it on only once the app links below are live |
 
 The redirect URI is always `<CONVEX_SITE_URL>/auth/1keep/callback`. `CONVEX_SITE_URL` is set
 by Convex itself. If any server setting is missing or invalid, the feature stays off and the
@@ -80,8 +88,10 @@ the code (Vigie's review of #337). An https link is claimed only by the real app
   the app already has the `applinks:boop.ad` entitlement.
 - Android: a verified App Link (`autoVerify`) in the manifest. This only works once
   `public/.well-known/assetlinks.json` has the real release signing certificate's SHA-256
-  fingerprint; today it holds a placeholder, so until then Android opens the link in the
-  browser.
+  fingerprint; today it holds a placeholder. Until then, Android 12 and later open the link
+  in the browser. Android 7–11 (boop's minSdk is 24) show a chooser instead, and any app that
+  declares the link can appear in it. That is why `ONEKEEP_NATIVE` stays off until the
+  fingerprint is in and both files are served from boop.ad.
 
 Opened in a browser instead, `/auth/1keep/app` shows "Finish in the boop app" and drops the
 code (it is useless without the app's verifier). In the app, `src/lib/deeplinks.ts` sends it
@@ -102,11 +112,25 @@ bun scripts/new-client.ts boop "Boop" <CONVEX_SITE_URL>/auth/1keep/callback --se
 - Set `--sector` explicitly. Without it the sector defaults to the Convex host, so moving
   Boop's Convex deployment would change every user's `sub` and break every link.
 
+## Analytics and error reports
+
+The return code must never be recorded. At startup, before Sentry or PostHog read the page
+address, `src/lib/oneKeepBoot.ts` takes the fragment off `/auth/1keep/*` URLs and holds it for
+the return page. PostHog's `before_send` and Sentry's `beforeSend`, `beforeSendTransaction`,
+`beforeBreadcrumb`, replay frames and event processors also scrub every string
+(`src/lib/scrubUrls.ts`). They replace `code=` and `state=` values in any query or fragment,
+in any case, at any depth, and drop the `#…` from any `scheme://` URL or `/path`.
+
 ## Limits
 
-- After a 1Keep sign-in there is no Turnkey session on that device. Anything that needs a
-  Turnkey signature asks the person to sign in with their email code on that device.
-- Accounts without a DID can't use 1Keep sign-in yet. They are refused with a clear message.
+- After a 1Keep sign-in there is no Turnkey session on that device, so the person's actions
+  (adding and checking items, creating and renaming lists) are recorded **unsigned**, the
+  same as when signing fails. Nothing tells them or asks for the email code today. Signing
+  in with the email code on that device brings signing back. Prompting for it is a follow-up.
+- Accounts without a DID (setup never finished) get no session from 1Keep. They are told to
+  finish setting up with their email code first.
+- A link made under an earlier `ONEKEEP_ISSUER` can't sign anyone in, and Settings doesn't
+  show it as linked. Linking again replaces it.
 
 ## Tests
 
@@ -116,7 +140,12 @@ bun scripts/new-client.ts boop "Boop" <CONVEX_SITE_URL>/auth/1keep/callback --se
 - `scripts/onekeep-flows.test.mjs` runs the real Convex handlers over an in-memory database.
   It covers unlinked, link then sign in, link without a session, link by another account or
   session, verifier and single use, browser binding, the one-to-one rule, issuer change,
-  expiry, a deleted account, and cleanup.
+  expiry, a deleted account, an account with no DID, a link under an earlier issuer, and
+  cleanup past one batch.
+- `scripts/onekeep-http.test.mjs` runs the HTTP handlers against a small in-process 1Keep:
+  `prompt=login`/`max_age=0` on links only, a link refused when `auth_time` is missing or
+  older than the flow, sign-in unchanged, and `ONEKEEP_NATIVE`.
+- `src/__tests__/oneKeepPages.test.tsx`: `/auth/1keep/app` goes to /login while the switch is off.
 - `scripts/onekeep-live-check.ts` is an end-to-end check against a **real** 1Keep service on
   a random loopback port, with a **local** Convex backend. To run it:
   1. Check out aviarytech/1keep and run `bun install` in its `service/` folder.

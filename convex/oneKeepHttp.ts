@@ -119,7 +119,7 @@ function backToApp(cfg: OneKeepConfig, returnTo: string, params: Record<string, 
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<title>boop</title>` +
     `<body style="font:16px system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;text-align:center;color:#1c1b22">` +
-    `<p>Done with 1Keep. Go back to the boop app to finish.</p><p><a href="${attr}" style="display:inline-block;padding:.75rem 1.25rem;border-radius:.75rem;background:#1c1b22;color:#fff;text-decoration:none">Open boop</a></p></body>`,
+    `<p>Done with 1Keep. Tap Open boop to finish signing in.</p><p><a href="${attr}" style="display:inline-block;padding:.75rem 1.25rem;border-radius:.75rem;background:#1c1b22;color:#fff;text-decoration:none">Open boop</a></p></body>`,
     { status: 200, headers: securityHeaders({ "content-type": "text/html; charset=utf-8", "set-cookie": clearFlowCookie(cfg) }) },
   );
 }
@@ -146,6 +146,9 @@ export const oneKeepBegin = httpAction(async (ctx, request) => {
     || typeof handoffChallenge !== "string" || !S256_VALUE.test(handoffChallenge)) {
     return json(request, cfg, { error: "Bad request" }, 400);
   }
+  // The apps have their own switch: until ONEKEEP_NATIVE is on (assetlinks and the
+  // AASA are live), no caller can start an iOS or Android flow.
+  if (platform !== "web" && !cfg.native) return json(request, cfg, { error: "1Keep sign-in isn't available in the app yet." }, 403);
   const returnTo = returnUrl(cfg, platform, typeof body?.webOrigin === "string" ? body.webOrigin : undefined);
   if (!returnTo) return json(request, cfg, { error: "This site can't use 1Keep sign-in." }, 400);
 
@@ -172,7 +175,7 @@ export const oneKeepBegin = httpAction(async (ctx, request) => {
   if (!created.ok) return json(request, cfg, { error: created.error }, created.status);
 
   const url = native
-    ? authorizationUrl(cfg, meta, { state, nonce, codeChallenge: await sha256b64u(codeVerifier) })
+    ? authorizationUrl(cfg, meta, { state, nonce, intent, codeChallenge: await sha256b64u(codeVerifier) })
     : `${new URL(cfg.redirectUri).origin}/auth/1keep/go?flow=${encodeURIComponent(flowId)}`;
   return json(request, cfg, { url });
 });
@@ -193,7 +196,7 @@ export const oneKeepGo = httpAction(async (ctx, request) => {
   const started = await ctx.runMutation(internal.oneKeep.startFlowInternal, { flowId, bindingHash: await sha256b64u(cookieValue) });
   if (!started) return problemPage("That sign-in link has been used or has expired.");
 
-  const location = authorizationUrl(cfg, meta, { state: started.state, nonce: started.nonce, codeChallenge: await sha256b64u(started.codeVerifier) });
+  const location = authorizationUrl(cfg, meta, { state: started.state, nonce: started.nonce, intent: started.intent, codeChallenge: await sha256b64u(started.codeVerifier) });
   return new Response(null, { status: 302, headers: securityHeaders({ location, "set-cookie": flowCookie(cookieValue, secureCookies(cfg)) }) });
 });
 
@@ -232,7 +235,11 @@ export const oneKeepCallback = httpAction(async (ctx, request) => {
       return fail("failed");
     }
     const idToken = await exchangeCode(cfg, meta, code, claim.codeVerifier);
-    const identity = await verifyIdToken(idToken, { issuer: cfg.issuer, clientId: cfg.clientId, nonce: claim.nonce, jwksUri: meta.jwks_uri });
+    const identity = await verifyIdToken(idToken, {
+      issuer: cfg.issuer, clientId: cfg.clientId, nonce: claim.nonce, jwksUri: meta.jwks_uri,
+      // A link needs a 1Keep sign-in made during this flow, not a session left in the browser.
+      authAfter: claim.intent === "link" ? claim.startedAt : undefined,
+    });
     const handoff = randomToken();
     await ctx.runMutation(internal.oneKeep.finishCallbackInternal, {
       flowId: claim.flowId, iss: identity.iss, sub: identity.sub, handoffHash: await sha256b64u(handoff),

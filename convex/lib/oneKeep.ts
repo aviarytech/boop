@@ -39,6 +39,8 @@ export interface OneKeepConfig {
   redirectUri: string;
   /** Exact origins the web app may be sent back to. */
   webOrigins: string[];
+  /** ONEKEEP_NATIVE: the iOS and Android apps may start a flow too. Off by default. */
+  native: boolean;
 }
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -77,7 +79,7 @@ export function oneKeepConfig(env: Record<string, string | undefined> = process.
     log(`[1keep] ONEKEEP_SIGNIN is on but these settings are missing or invalid, so 1Keep sign-in stays off: ${problems.join(", ")}`);
     return null;
   }
-  return { issuer: issuer!, clientId, clientSecret, redirectUri: `${site}/auth/1keep/callback`, webOrigins: parsedOrigins as string[] };
+  return { issuer: issuer!, clientId, clientSecret, redirectUri: `${site}/auth/1keep/callback`, webOrigins: parsedOrigins as string[], native: env.ONEKEEP_NATIVE === "true" };
 }
 
 // ---------------------------------------------------------------------------
@@ -162,9 +164,23 @@ export async function discover(issuer: string, fetchFn: Fetch = fetch, now = Dat
   return result;
 }
 
-export function authorizationUrl(cfg: OneKeepConfig, meta: ProviderMetadata, p: { state: string; nonce: string; codeChallenge: string }): string {
+/**
+ * Allowance, in seconds, between 1Keep's clock and ours when checking a link's
+ * auth_time (the same 10 s Print uses).
+ */
+export const AUTH_TIME_SKEW_S = 10;
+
+/**
+ * A link asks 1Keep for a fresh sign-in (prompt=login, max_age=0): a 1Keep
+ * session someone else left in a shared browser must not be linked to the
+ * signed-in boop account. Sign-in may still use an existing 1Keep session.
+ */
+export function authorizationUrl(
+  cfg: OneKeepConfig, meta: ProviderMetadata,
+  p: { state: string; nonce: string; codeChallenge: string; intent: "signin" | "link" },
+): string {
   const url = new URL(meta.authorization_endpoint);
-  url.search = new URLSearchParams({
+  const params = new URLSearchParams({
     response_type: "code",
     client_id: cfg.clientId,
     redirect_uri: cfg.redirectUri,
@@ -173,7 +189,12 @@ export function authorizationUrl(cfg: OneKeepConfig, meta: ProviderMetadata, p: 
     nonce: p.nonce,
     code_challenge: p.codeChallenge,
     code_challenge_method: "S256",
-  }).toString();
+  });
+  if (p.intent === "link") {
+    params.set("prompt", "login");
+    params.set("max_age", "0");
+  }
+  url.search = params.toString();
   return url.toString();
 }
 
@@ -210,10 +231,14 @@ export interface OneKeepIdentity { iss: string; sub: string }
  * Check an ID token: RS256 signature against 1Keep's JWKS, issuer, audience,
  * azp, expiry, issued-at and the nonce this flow sent. Returns (iss, sub) only:
  * nothing else in the token is used to find or make an account.
+ *
+ * `authAfter` (ms, link flows only): the person must have signed in to 1Keep
+ * after this moment, give or take AUTH_TIME_SKEW_S. A token without auth_time
+ * is refused.
  */
 export async function verifyIdToken(
   idToken: string,
-  p: { issuer: string; clientId: string; nonce: string; jwksUri: string; keys?: jose.JWTVerifyGetKey; currentDate?: Date },
+  p: { issuer: string; clientId: string; nonce: string; jwksUri: string; keys?: jose.JWTVerifyGetKey; currentDate?: Date; authAfter?: number },
 ): Promise<OneKeepIdentity> {
   const { payload } = await jose.jwtVerify(idToken, p.keys ?? jwksFor(p.jwksUri), {
     algorithms: ["RS256"],
@@ -229,6 +254,11 @@ export async function verifyIdToken(
   if (aud.length > 1 && payload.azp !== p.clientId) throw new Error("ID token has several audiences and no azp for Boop");
   if (typeof payload.nonce !== "string" || !constantTimeEqual(payload.nonce, p.nonce)) throw new Error("ID token nonce does not match");
   if (typeof payload.sub !== "string" || payload.sub.length === 0 || payload.sub.length > 255) throw new Error("ID token sub is invalid");
+  if (p.authAfter !== undefined) {
+    const authTime = payload.auth_time;
+    if (typeof authTime !== "number" || !Number.isFinite(authTime)) throw new Error("ID token has no auth_time for a link");
+    if (authTime < Math.floor(p.authAfter / 1000) - AUTH_TIME_SKEW_S) throw new Error("1Keep sign-in is older than this link");
+  }
   return { iss: p.issuer, sub: payload.sub };
 }
 

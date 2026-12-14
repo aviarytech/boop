@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 import { pathToFileURL } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 import { SignJWT } from 'jose';
+import { getFunctionName } from 'convex/server';
 import { createAuthFixture } from './helpers/auth-fixture.mjs';
 
 const ISSUER = 'https://1keep.test';
@@ -231,4 +232,49 @@ test('expired flows are cleaned up', async () => {
   tables.oneKeepFlows[0].expiresAt = Date.now() - 1;
   assert.equal(await call(oneKeep.cleanupExpiredFlows, ctx, {}), 1);
   assert.equal(tables.oneKeepFlows.length, 0);
+});
+
+test('a full cleanup batch schedules another run straight away', async () => {
+  const { ctx, tables } = fixture();
+  const scheduled = [];
+  ctx.scheduler = { runAfter: async (ms, ref, args) => { scheduled.push([ms, getFunctionName(ref), args]); } };
+  const old = Date.now() - 1;
+  for (let i = 0; i < oneKeep.CLEANUP_BATCH + 5; i++) tables.oneKeepFlows.push({ _id: `oneKeepFlows:old-${i}`, expiresAt: old });
+  assert.equal(await call(oneKeep.cleanupExpiredFlows, ctx, {}), oneKeep.CLEANUP_BATCH);
+  assert.deepEqual(scheduled, [[0, 'oneKeep:cleanupExpiredFlows', {}]]);
+  assert.equal(await call(oneKeep.cleanupExpiredFlows, ctx, {}), 5);
+  assert.equal(scheduled.length, 1, 'a partial batch is the last');
+  assert.equal(tables.oneKeepFlows.length, 0);
+});
+
+test('an account without a DID gets no session from 1Keep', async () => {
+  const { ctx, tables } = fixture();
+  await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken);
+  delete tables.users.find(u => u._id === alice.user._id).did;
+  const result = await redeem(ctx, await returnedFlow(ctx));
+  assert.equal(result.kind, 'error');
+  assert.match(result.error, /Finish setting up/);
+});
+
+test('a link made under an earlier issuer is not shown as linked, and linking again replaces it', async () => {
+  const { ctx, tables } = fixture();
+  tables.oneKeepLinks.push({ _id: 'oneKeepLinks:old', iss: 'https://old-1keep.test', sub: 'old-sub', userId: alice.user._id, linkedAt: 1 });
+  const status = await call(oneKeep.linkStatus, ctx, { authToken: alice.authToken });
+  assert.equal(status.linked, false);
+  assert.equal(status.linkedAt, null);
+  // Not blocked as "already has a 1Keep".
+  const link = await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken });
+  assert.equal(link.created.ok, true);
+  assert.deepEqual(await redeem(ctx, link, alice.authToken), { kind: 'linked' });
+  assert.deepEqual(tables.oneKeepLinks.map(l => [l.iss, l.sub]), [[ISSUER, 'pairwise-1']]);
+  assert.equal((await call(oneKeep.linkStatus, ctx, { authToken: alice.authToken })).linked, true);
+});
+
+test('a flow claimed at the callback reports its intent and start, for the link auth_time check', async () => {
+  const { ctx, tables } = fixture();
+  const flow = { flowId: token(), state: token(), nonce: token(), codeVerifier: token() };
+  await call(oneKeep.createFlowInternal, ctx, { ...flow, handoffChallenge: s256(token()), intent: 'link', platform: 'ios', returnTo: 'https://boop.ad/auth/1keep/app', authToken: alice.authToken, started: true });
+  const claim = await call(oneKeep.claimCallbackInternal, ctx, { state: flow.state });
+  assert.equal(claim.intent, 'link');
+  assert.equal(claim.startedAt, tables.oneKeepFlows[0].createdAt);
 });

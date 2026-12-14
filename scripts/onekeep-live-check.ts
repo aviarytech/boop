@@ -77,6 +77,7 @@ try {
   setEnv("ONEKEEP_CLIENT_ID", "boop");
   setEnv("ONEKEEP_CLIENT_SECRET", s.boop.secret);
   setEnv("ONEKEEP_WEB_ORIGINS", WEB);
+  setEnv("ONEKEEP_NATIVE", "false");
   setEnv("ONEKEEP_SIGNIN", "true");
 
   // Two boop accounts. Bob has the same email as Alice's would-be 1Keep: it must never matter.
@@ -96,6 +97,10 @@ try {
   // ---- foreign origins and return addresses are refused -------------------
   check("begin from a foreign Origin is 403", (await begin({ intent: "signin", platform: "web", webOrigin: WEB, handoffChallenge: s256(tok()) }, { origin: "https://evil.example" })).status === 403);
   check("begin with a return origin not on the list is 400", (await begin({ intent: "signin", platform: "web", webOrigin: "https://evil.example", handoffChallenge: s256(tok()) })).status === 400);
+  for (const platform of ["ios", "android"]) {
+    const r = await begin({ intent: "signin", platform, handoffChallenge: s256(tok()) });
+    check(`ONEKEEP_NATIVE off: ${platform} begin is refused while web works`, r.status === 403, String(r.status));
+  }
   check("link without a session is 401", (await begin({ intent: "link", platform: "web", webOrigin: WEB, handoffChallenge: s256(tok()) })).status === 401);
 
   // ---- web: link 1Keep from Alice's signed-in session ----------------------
@@ -113,6 +118,7 @@ try {
   const link = await webFlow("link", aliceToken);
   check("web: /go sets an HttpOnly, path-scoped, Lax binding cookie", /HttpOnly/.test(link.go.headers.get("set-cookie") ?? "") && /Path=\/auth\/1keep/.test(link.go.headers.get("set-cookie") ?? "") && /SameSite=Lax/.test(link.go.headers.get("set-cookie") ?? ""));
   check("web: /go sends to 1Keep with code + S256 + state + nonce", link.authorize.origin === s.issuer && link.authorize.searchParams.get("code_challenge_method") === "S256" && !!link.authorize.searchParams.get("state") && !!link.authorize.searchParams.get("nonce") && link.authorize.searchParams.get("response_type") === "code");
+  check("web: a link asks 1Keep for a fresh sign-in (prompt=login, max_age=0)", link.authorize.searchParams.get("prompt") === "login" && link.authorize.searchParams.get("max_age") === "0");
   check("web: /go works once", (await fetch(link.url, { redirect: "manual" })).status === 400);
   const linkApproval = await approve(s, await txnFor(s, link.authorize), key);
   check("1Keep approved the link sign-in", linkApproval.status === 200, JSON.stringify(linkApproval.body));
@@ -137,10 +143,12 @@ try {
   check("Bob's account shows nothing linked", (await query("oneKeep:linkStatus", { authToken: bobToken })).value?.linked === false);
 
   // ---- native (iOS): sign in with that 1Keep -------------------------------
+  setEnv("ONEKEEP_NATIVE", "true");
   const verifier = tok();
   const nb = await begin({ intent: "signin", platform: "ios", handoffChallenge: s256(verifier) }, { origin: "" });
   const { url: nativeUrl } = await nb.json() as { url: string };
   check("native: begin hands back the 1Keep authorize URL directly", new URL(nativeUrl).origin === s.issuer);
+  check("sign-in doesn't force a fresh 1Keep sign-in", !new URL(nativeUrl).searchParams.has("prompt") && !new URL(nativeUrl).searchParams.has("max_age"));
   const nativeCb = await fetch((await approve(s, await txnFor(s, new URL(nativeUrl)), key)).body.redirect, { redirect: "manual" });
   const html = await nativeCb.text();
   const appUrl = /href="([^"]+)"/.exec(html)?.[1]?.replace(/&#38;/g, "&") ?? "";
@@ -169,6 +177,24 @@ try {
   await createAccount(s, stranger);
   const unlinked = await (await nativeSignIn(stranger)).json() as Loose;
   check("an unlinked 1Keep is told to sign in with email and link (no account found or made)", unlinked.status === "unlinked", JSON.stringify(unlinked));
+
+  // ---- an account that never finished setup (no DID) gets no session --------
+  const carol = { org: `it-carol-${runId}`, email: `carol-${runId}@example.test` };
+  convex("run", "auth:upsertUserInternal", JSON.stringify({ turnkeySubOrgId: carol.org, email: carol.email }));
+  const carolToken = sessionJwt(carol.org, carol.email);
+  await mutation("actorSession:establish", { authToken: carolToken });
+  const carolKey = await newKey();
+  await createAccount(s, carolKey);
+  const cv = tok();
+  const cl = await (await begin({ intent: "link", platform: "android", handoffChallenge: s256(cv) }, { authorization: `Bearer ${carolToken}` })).json() as { url: string };
+  check("native: a link asks 1Keep for a fresh sign-in too", new URL(cl.url).searchParams.get("prompt") === "login");
+  const clPage = await (await fetch((await approve(s, await txnFor(s, new URL(cl.url)), carolKey)).body.redirect, { redirect: "manual" })).text();
+  const clTarget = /href="([^"]+)"/.exec(clPage)![1]!.replace(/&#38;/g, "&");
+  const clBody = await (await redeem({ code: fragment(clTarget).get("code"), verifier: cv }, { authorization: `Bearer ${carolToken}` }, false)).json() as Loose;
+  check("a fresh 1Keep sign-in during the link passes the auth_time check (real 1Keep)", clBody.status === "linked", JSON.stringify(clBody));
+  const carolSignIn = await nativeSignIn(carolKey);
+  const carolBody = await carolSignIn.json() as Loose;
+  check("an account with no DID gets no session from 1Keep", carolSignIn.status === 400 && !carolBody.token && /Finish setting up/.test(carolBody.error ?? ""), JSON.stringify(carolBody));
 
   // ---- web sign-in, cancel, tampered iss ------------------------------------
   const ws = await webFlow("signin");
@@ -206,7 +232,7 @@ try {
   check("run completed", false, error instanceof Error ? error.message : String(error));
 } finally {
   s.stop();
-  try { setEnv("ONEKEEP_SIGNIN", "false"); } catch { /* backend going away */ }
+  try { setEnv("ONEKEEP_SIGNIN", "false"); setEnv("ONEKEEP_NATIVE", "false"); } catch { /* backend going away */ }
 }
 
 const failed = results.filter(r => !r[1]);
