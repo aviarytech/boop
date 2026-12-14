@@ -28,11 +28,17 @@ if ! listing="$(keytool -list -v -keystore "$BOOP_ANDROID_KEYSTORE_PATH" \
     *"password was incorrect"*|*"Integrity check failed"*|*"BadPaddingException"*)
       fail "keytool could not open the keystore: ANDROID_KEYSTORE_PASSWORD is wrong for this keystore" ;;
     *"does not exist"*)
-      fail "keytool found no key under ANDROID_KEY_ALIAS in this keystore (check the alias, it is case-sensitive)" ;;
+      fail "keytool found no key under ANDROID_KEY_ALIAS in this keystore" ;;
     *)
       fail "keytool could not read the key alias from the keystore: ${reason:-no keytool error message}" ;;
   esac
 fi
+
+# A trusted-certificate entry has a fingerprint but no private key, so Gradle could not sign
+# with it; catch that here too.
+# Here-string, not a pipe: grep -q stops at the first match and pipefail would flag the writer.
+grep -q '^Entry type: PrivateKeyEntry' <<<"$listing" \
+  || fail "the key alias in ANDROID_KEY_ALIAS holds only a certificate, not a private key; use the upload key's alias"
 
 digests="$(printf '%s\n' "$listing" | grep -oiE 'SHA256: ([0-9A-F]{2}:){31}[0-9A-F]{2}' \
   | awk '{print $NF}' | tr -d ':' | tr 'A-F' 'a-f' | sort -u || true)"

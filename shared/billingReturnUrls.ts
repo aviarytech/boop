@@ -97,3 +97,22 @@ export function allowedBillingReturnUrl(value: unknown, env: BillingReturnEnv): 
 export function billingReturnOrigin(isNative: boolean, pageOrigin: string): string {
   return isNative ? CANONICAL_APP_ORIGIN : pageOrigin;
 }
+
+/**
+ * In the native apps, a URL the server hands back that is on Boop's own public origin (the
+ * in-place plan change returns successUrl directly) must be opened as an in-app route: setting
+ * window.location to https://boop.ad would hand it to the system browser and leave the app.
+ * Returns the path + query + fragment to navigate to, or null to navigate normally (the web,
+ * Stripe's own pages, anything unparsable).
+ */
+export function inAppPathForBillingUrl(url: string, isNative: boolean): string | null {
+  if (!isNative) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (!DEFAULT_ORIGINS.includes(parsed.origin) || parsed.username || parsed.password) return null;
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+}

@@ -12,7 +12,7 @@ import { PublicHeader, publicNavLink } from "../components/PublicHeader";
 import { Icon } from "../components/ui/Icon";
 import { Capacitor } from "@capacitor/core";
 import { getConvexHttpUrl } from "../lib/convexUrls";
-import { billingReturnOrigin } from "../../shared/billingReturnUrls";
+import { billingReturnOrigin, inAppPathForBillingUrl } from "../../shared/billingReturnUrls";
 
 // Native builds have no server to inject VITE_CONVEX_HTTP_URL, so fall back to the
 // .convex.cloud -> .convex.site rule every other HTTP call uses.
@@ -45,6 +45,16 @@ export function Pricing() {
     return () => document.body.classList.remove("scrollable-page");
   }, []);
 
+  /**
+   * Stripe pages open normally. A Boop URL (an in-place plan change returns successUrl
+   * directly) stays inside the native app as a route instead of opening the browser.
+   */
+  function followBillingUrl(url: string) {
+    const inApp = inAppPathForBillingUrl(url, Capacitor.isNativePlatform());
+    if (inApp) navigate(inApp);
+    else window.location.href = url;
+  }
+
   async function startCheckout(priceId: string, planName: string) {
     if (!isAuthenticated) {
       navigate("/login");
@@ -73,7 +83,7 @@ export function Pricing() {
       });
       const data = await res.json();
       if (!res.ok || !data.url) throw new Error(data.error ?? "Failed to create checkout session");
-      window.location.href = data.url;
+      followBillingUrl(data.url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
     } finally {
@@ -96,7 +106,7 @@ export function Pricing() {
       });
       const data = await res.json();
       if (!res.ok || !data.url) throw new Error(data.error ?? "Failed to open portal");
-      window.location.href = data.url;
+      followBillingUrl(data.url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
     } finally {

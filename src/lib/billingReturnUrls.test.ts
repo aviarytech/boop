@@ -9,6 +9,7 @@ import {
   allowedBillingReturnOrigins,
   allowedBillingReturnUrl,
   billingReturnOrigin,
+  inAppPathForBillingUrl,
   normalizeOrigin,
 } from "../../shared/billingReturnUrls";
 import { createCheckout, createPortal } from "../../convex/billingHttp";
@@ -94,6 +95,23 @@ describe("billingReturnOrigin", () => {
 
   test("the web keeps its own origin", () => {
     expect(billingReturnOrigin(false, "https://www.boop.ad")).toBe("https://www.boop.ad");
+  });
+});
+
+describe("inAppPathForBillingUrl (in-place plan change in the native app)", () => {
+  test("a Boop URL becomes an in-app route in the native app", () => {
+    expect(inAppPathForBillingUrl("https://boop.ad/d?billing=success", true)).toBe("/d?billing=success");
+    expect(inAppPathForBillingUrl("https://www.boop.ad/pricing#plans", true)).toBe("/pricing#plans");
+  });
+
+  test("Stripe pages, other hosts and the web navigate normally", () => {
+    expect(inAppPathForBillingUrl("https://checkout.stripe.com/c/pay/cs_test_x", true)).toBeNull();
+    expect(inAppPathForBillingUrl("https://billing.stripe.com/p/session/test_x", true)).toBeNull();
+    expect(inAppPathForBillingUrl("https://boop.ad.evil.example/d", true)).toBeNull();
+    expect(inAppPathForBillingUrl("https://u@boop.ad/d", true)).toBeNull();
+    expect(inAppPathForBillingUrl("http://boop.ad/d", true)).toBeNull();
+    expect(inAppPathForBillingUrl("not a url", true)).toBeNull();
+    expect(inAppPathForBillingUrl("https://boop.ad/d?billing=success", false)).toBeNull();
   });
 });
 

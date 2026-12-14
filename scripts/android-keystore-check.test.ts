@@ -51,6 +51,17 @@ describe.skipIf(!hasKeytool)("android-keystore-check.sh", () => {
     expect(stderr).not.toContain("wrong-password");
   });
 
+  test("an alias holding only a certificate (no private key) fails with an ::error::", () => {
+    const cert = join(dir, "cert.pem");
+    const env = { ...process.env, KS_PASS: password };
+    expect(Bun.spawnSync(["keytool", "-exportcert", "-rfc", "-keystore", keystore, "-alias", "boop-test", "-storepass:env", "KS_PASS", "-file", cert], { env, stdout: "ignore", stderr: "ignore" }).exitCode).toBe(0);
+    expect(Bun.spawnSync(["keytool", "-importcert", "-noprompt", "-keystore", keystore, "-alias", "cert-only", "-storepass:env", "KS_PASS", "-file", cert], { env, stdout: "ignore", stderr: "ignore" }).exitCode).toBe(0);
+    const { code, stdout, stderr } = run({ ...base(), BOOP_ANDROID_KEY_ALIAS: "cert-only" });
+    expect(code).not.toBe(0);
+    expect(stdout).toBe("");
+    expect(stderr).toMatch(/^::error::.*only a certificate/m);
+  });
+
   test("a file that is not a keystore, or no file, fails with an ::error::", () => {
     const junk = join(dir, "junk.jks");
     writeFileSync(junk, "not a keystore");
