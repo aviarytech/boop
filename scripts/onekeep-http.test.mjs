@@ -260,11 +260,20 @@ const redeemRequest = () => new Request(`${SITE}/auth/1keep/redeem`, {
 });
 
 test('redeem: a 1Keep unlinked mid-sign-in gets 401 "no longer linked" and no token', async () => {
-  const { ctx } = redeemCtx(async () => ({ ok: false }));
+  const { ctx } = redeemCtx(async () => ({ ok: false, reason: 'unlinked' }));
   const res = await run(http.oneKeepRedeem, ctx, redeemRequest());
   assert.equal(res.status, 401);
   const body = await res.json();
   assert.match(body.error, /no longer linked/);
+  assert.equal(body.token, undefined);
+});
+
+test('redeem: a token for another account is a 401 that does not claim the 1Keep was unlinked', async () => {
+  const { ctx } = redeemCtx(async () => ({ ok: false, reason: 'mismatch' }));
+  const res = await run(http.oneKeepRedeem, ctx, redeemRequest());
+  assert.equal(res.status, 401);
+  const body = await res.json();
+  assert.doesNotMatch(body.error, /no longer linked/);
   assert.equal(body.token, undefined);
 });
 

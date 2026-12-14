@@ -20,8 +20,9 @@ Off by default. When it's off, the button and the Settings section aren't built 
     `createdAt` at or after `linkedAt`). Keys it made before linking stay.
 
   Unlink asks first. Settings shows what it will end, from `linkStatus.unlinkEffects`: how
-  many 1Keep devices get signed out, whether the device that linked does, and how many API
-  keys stop working. Other email sign-in sessions and their API keys stay.
+  many other 1Keep devices get signed out, whether the device that linked does, whether this
+  device does (it signed in with that 1Keep; Settings then signs it out and goes to sign-in),
+  and how many API keys stop working. Other email sign-in sessions and their API keys stay.
 
   Replacing a link made under an earlier issuer ends only that link's own 1Keep sessions and
   their keys. Nobody pressed Unlink, so the device that made the old link stays signed in.
@@ -34,8 +35,9 @@ Off by default. When it's off, the button and the Settings section aren't built 
     Nothing redeems them yet and `AGENT_ENROLLMENT_CODES` is off; this has to be covered
     before codes can be redeemed.
 - **Errors.** If the session can't be recorded because of a server error, sign-in answers 503
-  "Couldn't finish signing in. Try again." A 1Keep unlinked mid-sign-in, or a token for
-  another account than the link's, gets 401: retrying can't help.
+  "Couldn't finish signing in. Try again." A 1Keep unlinked mid-sign-in gets 401 "no longer
+  linked"; a token for another account than the link's gets 401 "Couldn't sign you in with
+  that 1Keep". Retrying can't help either.
 - **Accounts are keyed on (iss, sub).** Boop never looks up, merges or links accounts by
   email (R7.15). Boop asks 1Keep for `openid` only and never reads an email claim.
 - One 1Keep per Boop account and one Boop account per 1Keep.

@@ -279,7 +279,7 @@ export const oneKeepRedeem = httpAction(async (ctx, request) => {
     subOrgId: result.turnkeySubOrgId, email: result.email, persistentMobile: native,
   });
   // Tagged with the link, so unlinking this 1Keep signs this session out.
-  let established: { ok: boolean };
+  let established: { ok: true } | { ok: false; reason?: "unlinked" | "mismatch" };
   try {
     established = await ctx.runMutation(internal.oneKeep.establishSessionInternal, { authToken: auth.token, linkId: result.linkId });
   } catch (error) {
@@ -288,8 +288,12 @@ export const oneKeepRedeem = httpAction(async (ctx, request) => {
     return json(request, cfg, { error: "Couldn't finish signing in. Try again." }, 503);
   }
   if (!established.ok) {
-    // Unlinked between redeem and here: no session.
-    return json(request, cfg, { error: "That 1Keep is no longer linked. Sign in with your email code." }, 401);
+    // No session either way, and retrying can't help: 401.
+    const error = established.reason === "mismatch"
+      ? "Couldn't sign you in with that 1Keep. Sign in with your email code."
+      // Unlinked between redeem and here.
+      : "That 1Keep is no longer linked. Sign in with your email code.";
+    return json(request, cfg, { error }, 401);
   }
   try {
     await ctx.runMutation(internal.clientCapabilities.recordInternal, {

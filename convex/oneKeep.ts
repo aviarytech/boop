@@ -234,7 +234,13 @@ export const linkStatus = query({
     if (link) {
       const scope = await unlinkScope(ctx, link, { keepSessionId: session.accessSessionId, endLinker: true });
       // Counts only, for the confirmation in Settings: what Unlink would end now.
-      unlinkEffects = { oneKeepSessions: scope.oneKeepSessions.length, signsOutLinker: scope.linker !== null, apiKeys: scope.keys.length };
+      unlinkEffects = {
+        // Other devices only; this one is `signsOutHere`.
+        oneKeepSessions: scope.oneKeepSessions.length - (scope.signsOutHere ? 1 : 0),
+        signsOutLinker: scope.linker !== null,
+        signsOutHere: scope.signsOutHere,
+        apiKeys: scope.keys.length,
+      };
     }
     return { enabled: currentIssuer() !== null, linked: link !== null, linkedAt: link?.linkedAt ?? null, unlinkEffects };
   },
@@ -264,7 +270,10 @@ async function unlinkScope(
     const linkerKeys = await ctx.db.query("agentApiKeys").withIndex("by_access_session", q => q.eq("accessSessionId", link.linkedBySessionId)).collect();
     keys.push(...linkerKeys.filter(k => k.createdAt >= link.linkedAt));
   }
-  return { oneKeepSessions, linker, keys: keys.filter(k => k.revokedAt === undefined) };
+  // The session doing the unlink may itself have signed in with this 1Keep:
+  // it is signed out too, and Settings says so ("signs you out here").
+  const signsOutHere = opts.keepSessionId !== undefined && oneKeepSessions.some(s => s._id === opts.keepSessionId);
+  return { oneKeepSessions, linker, signsOutHere, keys: keys.filter(k => k.revokedAt === undefined) };
 }
 
 /** Delete a link and end what `unlinkScope` lists for it. */
@@ -294,14 +303,14 @@ async function removeLink(
 // across runMutation.
 export const establishSessionInternal = internalMutation({
   args: { authToken: v.string(), linkId: v.id("oneKeepLinks") },
-  handler: async (ctx, { authToken, linkId }): Promise<{ ok: boolean }> => {
+  handler: async (ctx, { authToken, linkId }): Promise<{ ok: true } | { ok: false; reason: "unlinked" | "mismatch" }> => {
     const link = await ctx.db.get(linkId);
     const user = link ? await ctx.db.get(link.userId) : null;
-    if (!link || !user) return { ok: false };
+    if (!link || !user) return { ok: false, reason: "unlinked" };
     // A token for another account than the link's: refused before anything is
     // recorded, as a 401 (retrying can't fix it), not a 503.
     const claims = await verifyAuthToken(authToken).catch(() => null);
-    if (!claims || claims.turnkeySubOrgId !== user.turnkeySubOrgId) return { ok: false };
+    if (!claims || claims.turnkeySubOrgId !== user.turnkeySubOrgId) return { ok: false, reason: "mismatch" };
     await establishSessionRecord(ctx, authToken, { oneKeepLinkId: linkId });
     return { ok: true };
   },
