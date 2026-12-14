@@ -290,7 +290,12 @@ key for the old DID.
 
 Nothing in a record says when a key stopped being valid, and a holder of a
 compromised key can backdate `signedAt`. boop's `occurredAt` in the attested
-context narrows that only for someone who trusts boop.
+context narrows that only for someone who trusts boop. boop's records don't
+close this gap. The Originals spec closes it for Originals entries: an editor
+entry is checked against the grants in its parent's state (P5.17), so a write
+under a revoked grant can only fork from before the revocation. That fork shows
+as a conflict (P6.6) until the author supersedes it (P6.9) or anchoring settles
+it (P9.16).
 
 ## What a signature proves
 
