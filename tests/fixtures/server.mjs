@@ -156,6 +156,7 @@ function query(account, path, args) {
     case 'users:getMyPublicDisplayName': return { displayName: null };
     case 'billing:getUserPlan': return 'free';
     case 'billing:getUserSubscription': return null;
+    case 'publication:getPublicList': return null; // No published DID in the visitor fixture.
     case 'publication:getPublicationStatus': return account.published ? {
       status: 'active', webvhDid: `${user.did}/resources/list-${args.listId}`,
       publishedAt: 1, publishedByDid: user.did,

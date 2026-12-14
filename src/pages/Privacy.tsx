@@ -1,7 +1,9 @@
+import { usePageTitle } from '../hooks/usePageTitle';
 import { useEffect } from 'react';
 import { PublicHeader, publicNavLink } from '../components/PublicHeader';
 
 export function Privacy() {
+  usePageTitle('Privacy Policy');
   useEffect(() => {
     document.body.classList.add('scrollable-page');
     return () => document.body.classList.remove('scrollable-page');

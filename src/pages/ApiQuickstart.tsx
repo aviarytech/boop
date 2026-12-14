@@ -6,6 +6,7 @@
  * in sync with those handlers.
  */
 
+import { usePageTitle } from '../hooks/usePageTitle';
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
@@ -28,6 +29,7 @@ function Code({ children }: { children: string }) {
 }
 
 export function ApiQuickstart() {
+  usePageTitle('API quickstart');
   const { isAuthenticated } = useAuth();
   const appHref = isAuthenticated ? '/' : '/login';
 

@@ -8,6 +8,7 @@
  * On successful verification, resume the intended page or selected runbook.
  */
 
+import { usePageTitle } from "../hooks/usePageTitle";
 import { useState, type FormEvent } from "react";
 import { Navigate, useLocation, Link } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
@@ -36,6 +37,7 @@ function getGreeting(): string {
 }
 
 export function Login({ embedded = false }: LoginProps) {
+  usePageTitle(embedded ? undefined : "Sign in");
   const { startOtp, verifyOtp, isLoading, isAuthenticated } = useAuth();
   const location = useLocation();
 

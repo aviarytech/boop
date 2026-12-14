@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useEffect } from 'react'
 import { Routes, Route, Link, NavLink, Navigate, Outlet, useLocation, useSearchParams } from 'react-router-dom'
+import { NotFound } from './pages/NotFound'
 import { useAuth } from './hooks/useAuth'
 import { useSettings } from './hooks/useSettings'
 import { AuthGuard } from './components/auth/AuthGuard'
@@ -210,7 +211,7 @@ function PageLoadingFallback() {
 }
 
 function App() {
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, isLoading } = useAuth()
   const location = useLocation()
 
   // Enable swipe-right from left edge to go back (mobile PWA)
@@ -316,8 +317,9 @@ function App() {
             <Route path="/n/:id" element={<ProtectedRoute><NoteView /></ProtectedRoute>} />
             <Route path="/note/:itemId" element={<ProtectedRoute><NoteEditor /></ProtectedRoute>} />
 
-            {/* Fallback - redirect to app (AuthGuard will handle login redirect if needed) */}
-            <Route path="*" element={<ProtectedRoute><Navigate to="/d" replace /></ProtectedRoute>} />
+            <Route path="*" element={
+              isLoading ? <PageLoadingFallback /> : isAuthenticated ? <Navigate to="/d" replace /> : <NotFound />
+            } />
           </Route>
         </Routes>
       </Suspense>
