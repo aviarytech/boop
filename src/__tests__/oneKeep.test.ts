@@ -13,6 +13,7 @@ import {
 } from "../../convex/lib/oneKeep";
 import { appPathFor } from "../lib/deeplinks";
 import { parseOneKeepReturn } from "../lib/oneKeep";
+import { stripUrlFragments } from "../lib/analytics";
 
 const issuer = "https://1keep.test";
 let jwks: ReturnType<typeof jose.createLocalJWKSet>;
@@ -256,5 +257,20 @@ describe("app: return URL parsing", () => {
     expect(parseOneKeepReturn("#error=cancelled")).toEqual({ error: "cancelled" });
     expect(parseOneKeepReturn("#error=<script>")).toEqual({ error: "failed" });
     expect(parseOneKeepReturn("")).toBeNull();
+  });
+});
+
+describe("analytics never sends the handoff code", () => {
+  test("fragments are dropped from every URL in properties, $set and $set_once", () => {
+    const url = `https://boop.ad/auth/1keep/done#code=${"A".repeat(43)}`;
+    const event = stripUrlFragments({
+      properties: { $current_url: url, $session_entry_url: url, $pathname: "/auth/1keep/done", note: "see #3" },
+      $set: { $current_url: url },
+      $set_once: { $initial_current_url: url },
+    });
+    expect(JSON.stringify(event)).not.toContain("code=");
+    expect(event.properties?.$session_entry_url).toBe("https://boop.ad/auth/1keep/done");
+    expect(event.properties?.note).toBe("see #3");
+    expect(stripUrlFragments(null)).toBeNull();
   });
 });
