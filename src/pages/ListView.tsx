@@ -90,7 +90,9 @@ export function ListView() {
   // Keyboard navigation state
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   // Store only ID to avoid stale snapshots - we'll look up live item from the reactive items array
-  const [editingItemId, setEditingItemId] = useState<Id<"items"> | null>(null);
+  const [editingItemId, setEditingItemId] = useState<Id<"items"> | null>(
+    () => new URLSearchParams(location.search).get("itemId") as Id<"items"> | null
+  );
   const addItemInputRef = useRef<HTMLInputElement>(null);
 
   const listId = id as Id<"lists">;

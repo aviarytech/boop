@@ -1,4 +1,5 @@
 "use node";
+import { SignJWT, importPKCS8 } from "jose";
 import { actorAction } from "./lib/authenticated";
 /**
  * Push notification actions (Node.js) — APNs + Web Push.
@@ -28,9 +29,11 @@ export const { public: sendPushNotification, internal: sendPushNotificationAuthe
       tokens.map((tok: { token: string; platform: string; webPushKeys?: { p256dh: string; auth: string } }) => {
         if (tok.platform === "ios") {
           return sendAPNs(args.title, args.body, args.data, tok.token);
-        } else {
-          return sendWebPush(args.title, args.body, args.data, tok.token, tok.webPushKeys!);
         }
+        if (tok.platform === "android" && !tok.webPushKeys) {
+          return sendAndroid(args.title, args.body, args.data, tok.token);
+        }
+        return sendWebPush(args.title, args.body, args.data, tok.token, tok.webPushKeys!);
       })
     );
 
@@ -52,6 +55,7 @@ export const sendPushNotificationInternal = internalAction({
   args: {
     userDid: v.string(),
     listId: v.optional(v.id("lists")),
+    ownerCard: v.optional(v.id("items")),
     title: v.string(),
     body: v.string(),
     data: v.optional(v.any()),
@@ -60,15 +64,18 @@ export const sendPushNotificationInternal = internalAction({
     const tokens: Array<{ token: string; platform: string; webPushKeys?: { p256dh: string; auth: string } }> = await ctx.runQuery(internal.notifications.getTokensForUser, {
       userDid: args.userDid,
       listId: args.listId,
+      ownerCard: args.ownerCard,
     });
 
     await Promise.allSettled(
       tokens.map((tok) => {
         if (tok.platform === "ios") {
           return sendAPNs(args.title, args.body, args.data, tok.token);
-        } else {
-          return sendWebPush(args.title, args.body, args.data, tok.token, tok.webPushKeys!);
         }
+        if (tok.platform === "android" && !tok.webPushKeys) {
+          return sendAndroid(args.title, args.body, args.data, tok.token);
+        }
+        return sendWebPush(args.title, args.body, args.data, tok.token, tok.webPushKeys!);
       })
     );
   },
@@ -96,9 +103,11 @@ export const sendListNotificationInternal = internalAction({
       filtered.map((tok) => {
         if (tok.platform === "ios") {
           return sendAPNs(args.title, args.body, args.data, tok.token);
-        } else {
-          return sendWebPush(args.title, args.body, args.data, tok.token, tok.webPushKeys!);
         }
+        if (tok.platform === "android" && !tok.webPushKeys) {
+          return sendAndroid(args.title, args.body, args.data, tok.token);
+        }
+        return sendWebPush(args.title, args.body, args.data, tok.token, tok.webPushKeys!);
       })
     );
   },
@@ -222,4 +231,31 @@ async function sendWebPush(
     },
     payload
   );
+}
+
+
+// Native Android registration returns an FCM device token. Legacy Android
+// browser subscriptions with encryption keys continue to use Web Push.
+async function sendAndroid(title: string, body: string, data: unknown, token: string) {
+  const credentials = process.env.FCM_SERVICE_ACCOUNT_JSON;
+  if (!credentials) throw new Error("Android push is not configured");
+  const { client_email, private_key, project_id } = JSON.parse(credentials);
+  const endpoint = "https://oauth2.googleapis.com/token";
+  const assertion = await new SignJWT({ scope: "https://www.googleapis.com/auth/firebase.messaging" })
+    .setProtectedHeader({ alg: "RS256" }).setIssuer(client_email).setAudience(endpoint)
+    .setIssuedAt().setExpirationTime("5m").sign(await importPKCS8(private_key, "RS256"));
+  const auth = await fetch(endpoint, {
+    method: "POST",
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion }),
+  });
+  if (!auth.ok) throw new Error("Android push authentication failed");
+  const { access_token } = await auth.json();
+  const fields = Object.fromEntries(Object.entries(data && typeof data === "object" ? data : {})
+    .filter(([, value]) => typeof value === "string"));
+  const result = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(project_id)}/messages:send`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${access_token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ message: { token, notification: { title, body }, data: fields } }),
+  });
+  if (!result.ok) throw new Error(`Android push failed (${result.status})`);
 }

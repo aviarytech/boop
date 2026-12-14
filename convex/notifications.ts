@@ -92,8 +92,28 @@ export const { public: getUserSubscriptions, internal: getUserSubscriptionsInter
 });
 
 export const getTokensForUser = internalQuery({
-  args: { userDid: v.string(), listId: v.optional(v.id("lists")) },
+  args: { userDid: v.string(), listId: v.optional(v.id("lists")), ownerCard: v.optional(v.id("items")) },
   handler: async (ctx, args) => {
+    if (args.ownerCard) {
+      if (!args.listId) return [];
+      const list = await ctx.db.get(args.listId);
+      const item = await ctx.db.get(args.ownerCard);
+      if (!list || list.ownerDid !== args.userDid || item?.listId !== list._id || item.checked || !item.needsBrianTo) return [];
+      const user = await ctx.db.query("users").withIndex("by_did", q => q.eq("did", list.ownerDid)).first()
+        ?? await ctx.db.query("users").withIndex("by_legacy_did", q => q.eq("legacyDid", list.ownerDid)).first();
+      if (!user?.did || user.deletionRequestedAt !== undefined) return [];
+      const devices = new Map<string, { token: string; platform: string; webPushKeys?: { auth: string; p256dh: string } }>();
+      for (const did of new Set([user.did, user.legacyDid])) {
+        if (!did) continue;
+        const tokens = await ctx.db.query("pushTokens").withIndex("by_user", q => q.eq("userDid", did)).collect();
+        for (const { token, platform, webPushKeys } of tokens) devices.set(token, { token, platform, webPushKeys });
+        const subscriptions = await ctx.db.query("pushSubscriptions").withIndex("by_user", q => q.eq("userDid", did)).collect();
+        for (const { endpoint, keys } of subscriptions) {
+          devices.set(endpoint, { token: endpoint, platform: "web", webPushKeys: keys });
+        }
+      }
+      return [...devices.values()];
+    }
     if (args.listId && !await canUserViewList(ctx, args.listId, args.userDid)) return [];
     return await ctx.db
       .query("pushTokens")

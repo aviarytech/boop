@@ -1,8 +1,8 @@
 /**
- * NativePushRegistrar — registers the native APNs push token with Convex once
+ * NativePushRegistrar — registers the native push token with Convex once
  * after auth is established and the token is available.
  *
- * initPushNotifications() stores the APNs token in window.__boopAPNsToken
+ * initPushNotifications() stores the native token in window.__boopAPNsToken
  * but has no access to the Convex client or userDid. This component bridges
  * that gap by polling briefly for the token after auth.
  *
@@ -25,7 +25,7 @@ export function NativePushRegistrar() {
     if (!did) return;
     if (!Capacitor.isNativePlatform()) return;
 
-    // The APNs token may arrive slightly after auth — poll briefly.
+    // The native token may arrive slightly after auth — poll briefly.
     let attempts = 0;
     const interval = setInterval(async () => {
       const token = window.__boopAPNsToken;
@@ -33,7 +33,7 @@ export function NativePushRegistrar() {
         clearInterval(interval);
         registered.current = true;
         try {
-          await registerPushToken({  token, platform: "ios" });
+          await registerPushToken({  token, platform: Capacitor.getPlatform() === "android" ? "android" : "ios" });
         } catch (err) {
           console.error("[NativePushRegistrar] Failed to register token:", err);
         }

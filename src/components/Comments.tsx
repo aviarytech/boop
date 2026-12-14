@@ -115,7 +115,12 @@ export function Comments({ itemId, canEdit }: CommentsProps) {
                       className="font-medium truncate"
                       title={comment.userDid}
                     >
-                      {truncateDid(comment.userDid)}
+                      {comment.agentName ? (
+                        <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-[var(--boop-accent-soft)] px-1.5 py-0.5 text-[var(--boop-accent-ink)]">
+                          <span className="truncate">{comment.agentName}</span>
+                          <span className="text-[10px] font-semibold uppercase tracking-wide">bot</span>
+                        </span>
+                      ) : truncateDid(comment.userDid)}
                     </span>
                     <span>•</span>
                     <span>{formatRelativeTime(comment.createdAt)}</span>
@@ -175,11 +180,13 @@ export function Comments({ itemId, canEdit }: CommentsProps) {
           type="text"
           value={newComment}
           onChange={(e) => setNewComment(e.target.value)}
+          aria-label="Add a comment"
           placeholder="Add a comment..."
           className="flex-1 px-3 py-2 bg-[var(--boop-panel)] border border-[var(--boop-line)] rounded-lg text-sm text-[var(--boop-ink)] placeholder:text-[var(--boop-dim)] focus:outline-none focus:ring-2 focus:ring-amber-500"
         />
         <button
           type="submit"
+          aria-label="Send comment"
           disabled={!newComment.trim() || isSubmitting}
           className="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >

@@ -8,6 +8,7 @@ export interface ScenarioOptions {
   lists?: number;
   /** Each item's tags, by name from `tags`. */
   items?: { name: string; checked?: boolean; groceryAisle?: string; order?: number; tags?: string[]; updatedAt?: number; columnEnteredAt?: number; needsBrianTo?: string }[];
+  comments?: { itemId: string; text: string; agentName?: string }[];
   /** Extra localStorage entries seeded before the app loads. */
   storage?: Record<string, string>;
   /** The first list's tags. */

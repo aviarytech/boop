@@ -531,6 +531,7 @@ export function ItemDetailsModal({
                 type: "comment",
                 at: comment.createdAt,
                 did: comment.userDid,
+                agentName: comment.agentName,
                 text: `Commented: ${comment.text.slice(0, 60)}`,
               }))),
             ]
@@ -538,7 +539,8 @@ export function ItemDetailsModal({
               .map((entry, index) => (
                 <div key={`${entry.type}-${entry.at}-${index}`} className="text-xs text-[var(--boop-muted)]">
                   <span className="font-medium text-[var(--boop-ink)]">
-                    {participantProfiles?.[entry.did]?.displayName ?? `${entry.did.slice(0, 8)}…`}
+                    {"agentName" in entry && entry.agentName ? `${entry.agentName} (bot)`
+                      : participantProfiles?.[entry.did]?.displayName ?? `${entry.did.slice(0, 8)}…`}
                   </span>{" "}
                   {entry.text}
                   <span className="text-[var(--boop-dim)]"> · {new Date(entry.at).toLocaleString()}</span>
