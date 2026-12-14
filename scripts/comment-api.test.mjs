@@ -18,13 +18,17 @@ await build({
     b.onResolve({ filter: /^node:(https|dns\/promises)$/ }, args => ({ path: args.path, namespace: "fake" }));
     b.onLoad({ filter: /.*/, namespace: "fake" }, ({ path }) => ({ contents: path === "node:https"
       ? 'export function request(...args){return globalThis.mockCommentRequest(...args)}'
-      : 'export async function lookup(){return [{address:"1.1.1.1"}]}' }));
+      : 'export async function lookup(){return globalThis.mockCommentDNS ?? [{address:"1.1.1.1"}]}' }));
   } }],
 });
 const modules = Object.fromEntries(await Promise.all(names.map(async n => [n,
   await import(pathToFileURL(process.cwd() + "/" + outdir + "/" + n + ".mjs"))])));
 function board() {
   const ctx = fixture(modules);
+  ctx.action.runAction = (ref, args) => {
+    assert.equal(getFunctionName(ref), "commentDelivery:isPublicHost");
+    return modules.commentDelivery.isPublicHost._handler(ctx.action, args);
+  };
   ctx.rows.lists[0].itemCategories = ["waiting-on-me", "planned", "other"].map((id, order) => ({ id, name: id, emoji: "", order }));
   ctx.rows.items[0].groceryAisle = "planned";
   return ctx;
@@ -46,6 +50,15 @@ test("only the signed-in owner can set, rotate or disable a webhook, even with a
   const ctx = board();
   assert.equal((await post(ctx, "webhook", hook)).status, 403);
   ctx.rows.agentApiKeys[0].scopes = ["*"];
+  assert.equal((await post(ctx, "webhook", hook)).status, 403);
+  assert.equal((await post(ctx, "webhook", hook, "editor")).status, 403);
+  const mixed = await modules.commentsHttp.setCommentWebhookHttp._handler(ctx.action, new Request(
+    "https://fixture.invalid/api/comments/webhook", {
+      method: "POST", headers: { "X-API-Key": "key-owner", Authorization: "Bearer " + credentials("owner").authToken },
+      body: JSON.stringify(hook),
+    }));
+  assert.equal(mixed.status, 403);
+  assert.ok(!(await mixed.text()).includes(hook.secret));
   await assert.rejects(modules.comments.setWebhookInternal._handler(ctx, { ...hook, apiKey: "key-owner" }));
   await assert.rejects(configure(ctx, "editor"));
   assert.equal(ctx.rows.commentWebhooks, undefined);
@@ -53,9 +66,20 @@ test("only the signed-in owner can set, rotate or disable a webhook, even with a
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { enabled: true });
   assert.equal(ctx.rows.commentWebhooks.length, 1);
-  for (const url of ["http://example.test", "https://127.0.0.1", "https://user@example.test", "https://[::1]"]) {
+  assert.equal((await post(ctx, "webhook", { listId: "L", url: null })).status, 403);
+  for (const url of ["http://example.test", "https://127.0.0.1", "https://user@example.test", "https://[::1]",
+    "https://localhost", "https://a.localhost", "https://10.0.0.1", "https://169.254.169.254",
+    "https://metadata.google.internal", "https://[::ffff:127.0.0.1]", "https://example.test:8080"]) {
     assert.equal((await post(ctx, "webhook", { ...hook, url }, "owner")).status, 400);
   }
+  const originalId = ctx.rows.commentWebhooks[0]._id;
+  try {
+    globalThis.mockCommentDNS = [{ address: "1.1.1.1" }, { address: "169.254.169.254" }];
+    const blocked = await post(ctx, "webhook", hook, "owner");
+    assert.equal(blocked.status, 400);
+    assert.ok(!(await blocked.text()).includes(hook.secret));
+    assert.equal(ctx.rows.commentWebhooks[0]._id, originalId);
+  } finally { delete globalThis.mockCommentDNS; }
   const result = await modules.lists.getListWithItemsForViewer._handler(ctx, { listId: "L", apiKey: "key-editor" });
   assert.ok(!JSON.stringify(result).includes(hook.secret));
   await configure(ctx, "owner", { listId: "L", url: null });
@@ -128,11 +152,13 @@ test("human reply snapshots the latest agent and signs exact bytes, retries and 
     author: { did: "did:owner", isListOwner: true }, agentName: "Loupe",
   });
   await post(ctx, "add", bot);
+  const originalNow = Date.now;
+  let now = 1797228050123;
   let statusCode = 503;
   const sends = [], retries = [];
   globalThis.mockCommentRequest = (url, options, respond) => ({
     on() {}, end(body) {
-      sends.push({ url: url.href, signature: options.headers["X-Boop-Signature"], body });
+      sends.push({ url: url.href, headers: options.headers, body });
       respond({ statusCode, destroy() {} });
     },
   });
@@ -140,27 +166,75 @@ test("human reply snapshots the latest agent and signs exact bytes, retries and 
     ...ctx.action, scheduler: { runAfter: (delay, _ref, args) => retries.push({ delay, args }) },
   }, args);
   try {
+    Date.now = () => now;
     await deliver(job.args);
     assert.equal(sends.length, 1);
     assert.equal(sends[0].url, hook.url);
-    assert.equal(sends[0].signature, "sha256=" + createHmac("sha256", hook.secret).update(sends[0].body).digest("hex"));
+    const checkAttempt = ({ headers, body }, timestamp) => {
+      assert.equal(headers["X-Boop-Timestamp"], timestamp);
+      assert.equal(headers["X-Boop-Delivery"], id);
+      assert.ok(Buffer.isBuffer(body) && body.equals(Buffer.from(job.args.body, "utf8")));
+      const expected = createHmac("sha256", hook.secret).update(timestamp + "." + job.args.body, "utf8").digest("hex");
+      assert.equal(headers["X-Boop-Signature"], "sha256=" + expected);
+    };
+    checkAttempt(sends[0], "1797228050");
     assert.equal(retries[0].delay, 10000);
+    now += 10_000;
     await deliver(retries[0].args);
+    checkAttempt(sends[1], "1797228060");
     assert.equal(retries[1].delay, 60000);
+    now += 600_000;
     statusCode = 204;
     await deliver(retries[1].args);
     assert.equal(retries.length, 2);
-    assert.equal(sends[2].body, job.args.body);
+    checkAttempt(sends[2], "1797228660");
     await configure(ctx);
     await deliver(job.args);
     assert.equal(sends.length, 3);
-  } finally { delete globalThis.mockCommentRequest; }
-  await reply(ctx, "editor");
-  assert.equal(JSON.parse(ctx.scheduled.at(-1).args.body).author.isListOwner, false);
+  } finally {
+    Date.now = originalNow;
+    delete globalThis.mockCommentRequest;
+  }
+  const editor = await post(ctx, "add", { itemId: "I", text: "Another reply",
+    author: { did: "did:owner", isListOwner: true }, userDid: "did:owner", isListOwner: true }, "editor");
+  assert.equal(editor.status, 200);
+  const second = ctx.scheduled.at(-1).args;
+  assert.notEqual(second.commentId, job.args.commentId);
+  assert.deepEqual(JSON.parse(second.body).author, { did: "did:editor", isListOwner: false });
 });
 
 test("delivery rejects nonpublic addresses", () => {
   for (const address of ["127.0.0.1", "10.1.2.3", "100.64.0.1", "169.254.169.254", "172.17.1.1", "192.168.1.1", "::1"]) {
     assert.equal(modules.commentDelivery.publicAddress(address), false);
+  }
+});
+
+
+test("delivery pins the checked address, ignores redirects and rechecks DNS on retries", async () => {
+  const ctx = board();
+  await configure(ctx);
+  await reply(ctx);
+  const requests = [], retries = [];
+  const deliver = args => modules.commentDelivery.deliver._handler({
+    ...ctx.action, scheduler: { runAfter: (_delay, _ref, next) => retries.push(next) },
+  }, args);
+  globalThis.mockCommentRequest = (url, options, respond) => ({
+    on() {}, end() {
+      options.lookup(url.hostname, {}, (_error, address) => requests.push([url.href, address]));
+      respond({ statusCode: 307, headers: { location: "https://different.test/" }, destroy() {} });
+    },
+  });
+  try {
+    await deliver(ctx.scheduled[0].args);
+    assert.deepEqual(requests, [[hook.url, "1.1.1.1"]]);
+    assert.equal(retries.length, 1);
+    for (const address of ["127.0.0.1", "10.0.0.1", "169.254.169.254", "168.63.129.16"]) {
+      globalThis.mockCommentDNS = [{ address }];
+      await deliver(retries.at(-1));
+      assert.equal(requests.length, 1);
+    }
+  } finally {
+    delete globalThis.mockCommentDNS;
+    delete globalThis.mockCommentRequest;
   }
 });

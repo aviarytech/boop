@@ -57,11 +57,23 @@ export const addCommentHttp = httpAction(async (ctx, request) => {
 
 export const setCommentWebhookHttp = httpAction(async (ctx, request) => {
   try {
+    // Reject mixed credentials as well as key-only calls, including wildcard keys.
+    if (request.headers.has("X-API-Key")) throw resourceUnavailable();
     const { credentials, body } = await parse(ctx, request, "*");
     const { listId, url, secret } = body;
     if (typeof listId !== "string" || !listId) return errorResponse(request, "listId required");
     if (url !== null && (!validWebhookUrl(url) || typeof secret !== "string" || secret.length < 32 || secret.length > 512)) {
       return errorResponse(request, "Provide an HTTPS URL and a 32–512 character secret, or url null to disable");
+    }
+    if (url !== null) {
+      // Authorize before DNS, then recheck ownership inside the write transaction.
+      await ctx.runQuery(internal.actorSession.authorize, {
+        ...credentials, scope: "*", authority: "owner", resources: { lists: [listId as Id<"lists">] },
+      });
+      const hostname = new URL(url).hostname;
+      if (!await ctx.runAction(internal.commentDelivery.isPublicHost, { hostname })) {
+        return errorResponse(request, "Webhook must resolve to public IPv4 addresses");
+      }
     }
     const result = await ctx.runMutation(internal.comments.setWebhookInternal, {
       ...credentials, listId: listId as Id<"lists">, url,

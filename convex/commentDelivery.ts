@@ -14,7 +14,7 @@ const backoff = [10_000, 60_000, 300_000, 1_800_000];
 // Only use public IPv4 answers. Pin the checked address for this request,
 // keep the original TLS hostname, and never follow a redirect with card data.
 export function publicAddress(address: string) {
-  if (!isIPv4(address)) return false;
+  if (!isIPv4(address) || address === "168.63.129.16") return false;
   const [a, b, c] = address.split(".").map(Number);
   return a > 0 && a < 224 && a !== 10 && a !== 127
     && !(a === 100 && b >= 64 && b <= 127)
@@ -24,28 +24,53 @@ export function publicAddress(address: string) {
     && !(a === 203 && b === 0 && c === 113);
 }
 
-export function signature(body: string, secret: string) {
-  return "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
+async function resolvePublicAddress(hostname: string) {
+  const addresses = await lookup(hostname, { family: 4, all: true });
+  if (!addresses.length || addresses.some(a => !publicAddress(a.address))) return null;
+  return addresses[0].address;
 }
 
-async function post(url: string, secret: string, body: string) {
+// Check at setup for immediate feedback. Resolve and pin again on every send.
+export const isPublicHost = internalAction({
+  args: { hostname: v.string() },
+  handler: async (_ctx, { hostname }): Promise<boolean> => {
+    try {
+      return !!await resolvePublicAddress(hostname);
+    } catch {
+      return false;
+    }
+  },
+});
+
+async function post(url: string, secret: string, body: string, commentId: string) {
   if (!validWebhookUrl(url)) return false;
   const target = new URL(url);
-  const addresses = await lookup(target.hostname, { family: 4, all: true });
-  if (!addresses.length || addresses.some(a => !publicAddress(a.address))) return false;
+  const address = await resolvePublicAddress(target.hostname);
+  if (!address) return false;
+
+  // One event per comment. The receiver can bind the delivery ID to the
+  // signed comment.id, even when an attempt occurs outside the first window.
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const bytes = Buffer.from(body, "utf8");
+  const mac = createHmac("sha256", secret).update(timestamp + ".").update(bytes).digest("hex");
   return new Promise<boolean>((resolve, reject) => {
     const req = request(target, {
       method: "POST", agent: false, family: 4,
-      lookup: (_host, _options, done) => done(null, addresses[0].address, 4),
+      lookup: (_host, _options, done) => done(null, address, 4),
       signal: AbortSignal.timeout(10_000),
-      headers: { "Content-Type": "application/json", "X-Boop-Signature": signature(body, secret) },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Boop-Timestamp": timestamp,
+        "X-Boop-Delivery": commentId,
+        "X-Boop-Signature": "sha256=" + mac,
+      },
     }, response => {
       const status = response.statusCode ?? 0;
       response.destroy();
       resolve(status >= 200 && status < 300);
     });
     req.on("error", reject);
-    req.end(body);
+    req.end(bytes);
   });
 }
 
@@ -56,7 +81,7 @@ export const deliver = internalAction({
       const target = await ctx.runQuery(internal.comments.deliveryTarget, {
         hookId: args.hookId, commentId: args.commentId,
       });
-      if (!target || await post(target.url, target.secret, args.body)) return;
+      if (!target || await post(target.url, target.secret, args.body, args.commentId)) return;
     } catch {
       // Never log the request, URL, credentials, response or network exception.
     }

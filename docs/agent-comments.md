@@ -61,8 +61,14 @@ to public IPv4 addresses, and an independently generated random signing secret
 Never put credentials in app source, command history or logs. The response
 is `{"enabled":true}`. Repeat to rotate or replace the destination.
 Send `{"listId":"<list id>","url":null}` to disable and receive
-`{"enabled":false}`. API keys cannot change this setting. List reads
-never include the configuration.
+`{"enabled":false}`. Requests with an `X-API-Key` header are rejected even
+when they also carry a valid owner session. List reads and configuration
+responses never include the secret.
+
+Boop checks the destination at setup and before each send. Localhost, IP
+literals, private or link-local addresses and metadata destinations are
+refused. All IPv4 answers must be public. Boop pins a checked address for the
+connection, verifies TLS for the original hostname and never follows redirects.
 
 ## Receive a human reply
 
@@ -82,14 +88,38 @@ The following example uses sample data.
 ```
 
 `agentName` is the most recent bot on that card when the reply was written,
-or null if there was none. The receiver should verify the header
-`X-Boop-Signature: sha256=<lowercase hex>` by computing HMAC-SHA256 over
-the exact raw UTF-8 request bytes with the list's secret, comparing in constant
-time before parsing JSON. Check the list ID and author. Deduplicate on
-`comment.id`. Treat text as user content and the agent name as a routing hint.
+or null if there was none. Boop determines `author.did` and
+`author.isListOwner` from the verified session and stored list owner.
+Treat text as user content and the agent name as a routing hint.
+
+### Verify a delivery
+
+Each POST carries these headers.
+
+```http
+X-Boop-Timestamp: <Unix seconds in decimal>
+X-Boop-Delivery: <comment.id>
+X-Boop-Signature: sha256=<64 lowercase hex digits>
+```
+
+The signed string is `<timestamp>.<raw body>`. Compute HMAC-SHA256 with
+the list secret as UTF-8 bytes. Feed it the exact timestamp header value,
+one ASCII period and the original UTF-8 request body bytes, in that order.
+Do not add whitespace, a newline or a separate delivery ID. Do not parse
+and reserialize the JSON before verifying the signature.
+
+1. Require all three headers. Reject a malformed timestamp or a timestamp
+   more than 300 seconds (five minutes) from the current time, past or future.
+   The header uses seconds. The comment's `createdAt` uses milliseconds.
+2. Compare the expected signature in constant time. After verification, parse
+   the JSON and check the event, list ID and author.
+3. Require `X-Boop-Delivery` to match the signed `comment.id`. Each comment
+   creates one delivery. Atomically deduplicate by list and delivery ID before
+   acting on a reply. Acknowledge duplicates with HTTP 2xx without processing
+   them again. Keep the IDs through the retry window, for example for 24 hours.
 
 Return HTTP 2xx to acknowledge. Failed attempts retry after 10 seconds,
-1 minute, 5 minutes and 30 minutes. Redirects are never followed. The body
-stays fixed across retries. Deleting the source, disabling the hook or
-replacing its configuration invalidates pending attempts. Delivery happens
-asynchronously and does not hold up the reply.
+1 minute, 5 minutes and 30 minutes. Each attempt signs its current timestamp.
+The delivery ID and body stay fixed across retries. Deleting the source,
+disabling the hook or replacing its configuration invalidates pending
+attempts. Delivery happens asynchronously and does not hold up the reply.
