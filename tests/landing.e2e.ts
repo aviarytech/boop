@@ -78,3 +78,14 @@ test.describe("Landing page", () => {
     await expect(screen.getByRole("heading", { name: /loved by/i })).not.toBeVisible();
   });
 });
+
+test('only open demo rows offer a stamp and visitors can undo their own', async ({ browser, screen, scenario }) => {
+  await scenario.open('/', { authenticated: false });
+  await expect(screen.getByRole('heading', 'What’s in a stamp?')).toBeVisible();
+  expect(await browser.evaluate(() => Array.from(document.querySelectorAll('.rows .box'),
+    box => getComputedStyle(box).cursor))).toEqual(['default', 'default', 'default', 'pointer', 'pointer']);
+  await screen.getByRole('button', /Stamp "Email the beta testers"/).click();
+  await expect(screen.getByText('4 of 5 done')).toBeVisible();
+  await screen.getByRole('button', /Unstamp "Email the beta testers"/).click();
+  await expect(screen.getByText('3 of 5 done')).toBeVisible();
+});

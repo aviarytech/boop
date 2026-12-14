@@ -61,7 +61,7 @@ function Seal({ move, sealRef }: { move: SealMove | null; sealRef: React.RefObje
       <svg className="seal-face" viewBox="0 0 142 142">
         <defs><path id="seal-arc" d="M71 71 m-54 0 a54 54 0 1 1 108 0 a54 54 0 1 1 -108 0" /></defs>
         <circle cx="71" cy="71" r="67" />
-        <text><textPath href="#seal-arc" textLength="336" lengthAdjust="spacing">your stamp · press a box · your stamp · press a box ·</textPath></text>
+        <text><textPath href="#seal-arc" textLength="336" lengthAdjust="spacing">your stamp · try it here · your stamp · try it here ·</textPath></text>
       </svg>
       <span className="seal-glyph">you</span>
     </div>
@@ -141,7 +141,7 @@ function HeroList() {
         </ul>
       </div>
       <Seal move={move} sealRef={sealRef} />
-      <p className="sheet-hint">Press a box. Your stamp goes on it.</p>
+      <p className="sheet-hint">Press an empty box to add your stamp.</p>
     </div>
   );
 }
@@ -273,7 +273,7 @@ export function Landing() {
           <div className="record-inner">
             <div className="record-seal" aria-hidden="true" data-wd-float><Stamp kind="agent" name="release-bot" time="14:02" size={220} /></div>
             <div className="record-copy">
-              <h2>Tap any stamp to read its record.</h2>
+              <h2>What’s in a stamp?</h2>
               <dl>
                 <div><dt>Item</dt><dd>Write the release notes</dd></div>
                 <div><dt>Checked</dt><dd className="tnum">Tue 14 Oct, 14:02:31</dd></div>
