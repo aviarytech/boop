@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -46,7 +47,7 @@ test("files a failure with the run link, job and project tag through Boop", asyn
   assert.equal(card.listId, "L");
   assert.equal(card.name, "CI failed: Unit tests (Linux) (fix/a)");
   assert.equal(card.url, "https://github.com/aviarytech/boop/actions/runs/123");
-  assert.equal(card.description, `GitHub Actions: aviarytech/boop on fix/a\nFailing job: Unit tests (Linux)\n${card.url}`);
+  assert.equal(card.description, `GitHub Actions: aviarytech/boop\n\n    Branch: fix/a\n    Failing job: Unit tests (Linux)\n\n${card.url}`);
   assert.equal(card.priority, "high");
   assert.deepEqual(card.tags.map(id => rows.tags.find(t => t._id === id).name), ["boop"]);
 });
@@ -76,6 +77,39 @@ test("long repo names share no identity even when their 40-character tags match"
   assert.equal(rows.tags.at(-1).name, prefix);
 });
 
+test("a full tag list still receives one card, without a project tag", async () => {
+  const { rows, run, calls } = setup();
+  for (let i = rows.tags.length; i < 50; i++) {
+    rows.tags.push({ ...rows.tags[0], _id: `tag-${i}`, name: `tag-${i}` });
+  }
+  const before = rows.items.length;
+  assert.equal(await run(), "created without project tag");
+  assert.equal(await run(), "duplicate");
+  assert.equal(calls.filter(c => c.startsWith("POST")).length, 2);
+  assert.equal(rows.items.length, before + 1);
+  assert.equal(rows.items.at(-1).tags?.length ?? 0, 0);
+  assert.equal(rows.tags.length, 50);
+});
+
+test("timeouts and startup failures can be reported without a job", async () => {
+  for (const [CI_CONCLUSION, label] of [["timed_out", "Workflow timeout"], ["startup_failure", "Workflow startup"]]) {
+    const { run, rows } = setup();
+    assert.equal(await run({ CI_CONCLUSION, CI_JOB: "" }), "created");
+    assert.ok(rows.items.at(-1).description.includes(label));
+  }
+});
+
+test("keep untrusted text literal and fit long Unicode jobs without losing the link", async () => {
+  const { run, rows } = setup();
+  const CI_JOB = "test\0\n[link](https://example.org) " + "🐦".repeat(1200);
+  assert.equal(await run({ CI_JOB, CI_BRANCH: "www.example.org" }), "created");
+  const { name, description, url } = rows.items.at(-1);
+  assert.ok(name.length <= 500 && description.length <= 2000);
+  assert.doesNotMatch(name + description, /[\uD800-\uDFFF]|\0/u);
+  assert.ok(description.includes("\n\n    Branch: www.example.org\n    Failing job: test [link]"));
+  assert.ok(description.endsWith(url));
+});
+
 test("skip non-failures and reject missing or invalid inputs before sending credentials", async () => {
   const { calls, run } = setup();
   for (const CI_CONCLUSION of ["cancelled", "success", "skipped"]) {
@@ -95,9 +129,29 @@ test("fail closed on read errors and report write errors without retrying", asyn
       return response;
     }), /Boop (read|list)/);
   }
-  const { run, calls } = setup();
-  await assert.rejects(run({ BOOP_API_KEY: "key-viewer" }), /write failed \(HTTP 403\)/);
-  assert.equal(calls.length, 2);
+  for (const [status, code] of [[400, "column"], [403, "missing_scope"], [502, "tag"]]) {
+    let writes = 0;
+    await assert.rejects(reportFailure(env, async (_, init) => {
+      if (init.method === "GET") return Response.json({ items: [] });
+      writes++;
+      return Response.json({ code }, { status });
+    }), /write failed/);
+    assert.equal(writes, 1);
+  }
+});
+
+test("Node runs the CLI through a symlinked directory", () => {
+  const dir = mkdtempSync(`${outdir}/cli-`);
+  try {
+    symlinkSync(`${process.cwd()}/scripts`, `${dir}/scripts`, "dir");
+    const result = spawnSync("node", [`${dir}/scripts/report-ci-failure.mjs`], {
+      env: { PATH: process.env.PATH, CI_CONCLUSION: "success" }, encoding: "utf8",
+    });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout.trim(), "Boop CI report: skipped");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("CLI does not log a network error containing the key", () => {
