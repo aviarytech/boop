@@ -18,3 +18,11 @@ test('an unknown link still takes a signed-in user to their dashboard', async ({
   await scenario.open('/unknown-path');
   await expect(browser).toHaveURL('/d');
 });
+
+test('missing lists and comparisons have distinct titles', async ({ app, browser, screen }) => {
+  for (const [path, heading] of [['/public/missing', 'List not found'], ['/compare/missing', 'Comparison not found']]) {
+    await app.open(path);
+    await expect(screen.getByRole('heading', heading)).toBeVisible();
+    await expect.poll(() => browser.evaluate(() => document.title)).toBe(heading + ' | boop');
+  }
+});
