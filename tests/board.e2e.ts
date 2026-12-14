@@ -208,6 +208,39 @@ test.describe('Board view', () => {
     await expect(screen.getByRole('textbox', 'Column 6 name')).toHaveCount(0);
   });
 
+  test('a wheel over cards scrolls the column vertically and the board sideways', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 800, height: 860 });
+    await openList(scenario, screen, {
+      ...BOARD,
+      items: Array.from({ length: 24 }, (_, order) => ({ name: `Task ${order}`, groceryAisle: 'planned', order })),
+    });
+    await expect(screen.getByRole('region', 'Planned')).toBeVisible();
+    const card = await centreOf(browser, await cardSelector(browser, 'Task 0'));
+    await browser.mouse.move(card.x, card.y);
+    await browser.mouse.wheel(0, 160);
+    await expect.poll(() => browser.evaluate(() => document.querySelector('[data-board-cards]')!.scrollTop)).toBeGreaterThan(0);
+    const boardLeft = () => browser.evaluate(() => document.querySelector('[data-board-scroller]')!.scrollLeft);
+    await browser.mouse.wheel(260, 0);
+    await expect.poll(boardLeft).toBeGreaterThan(100);
+
+    // Emulate a platform that reports Shift+wheel on Y instead of X.
+    const prevented = await browser.evaluate(() => {
+      const wheel = new WheelEvent('wheel', { shiftKey: true, deltaY: -260, bubbles: true, cancelable: true });
+      document.querySelector('[data-board-cards]')!.dispatchEvent(wheel);
+      return wheel.defaultPrevented;
+    });
+    expect(prevented).toBe(true);
+    await expect.poll(boardLeft).toBe(0);
+
+    // Phone columns grow to fit their cards, so vertical scrolling belongs to main.
+    await browser.setViewport({ width: 390, height: 844 });
+    await expect(screen.getByRole('tablist', 'Columns')).toBeVisible();
+    const phoneCard = await centreOf(browser, await cardSelector(browser, 'Task 0'));
+    await browser.mouse.move(phoneCard.x, phoneCard.y);
+    await browser.mouse.wheel(0, 160);
+    await expect.poll(() => browser.evaluate(() => document.querySelector('main')!.scrollTop)).toBeGreaterThan(0);
+  });
+
   test('moves a card to another column by dragging it', async ({ screen, scenario, browser }) => {
     await openBoard(scenario, screen, browser);
 

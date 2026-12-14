@@ -130,7 +130,7 @@ export function BoardView({
   const items = rawItems as Item[];
   const phone = useMediaQuery("(max-width: 639px)");
   const boardRef = useRef<HTMLDivElement>(null);
-  const pagerRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const [mountedAt] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -657,18 +657,35 @@ export function BoardView({
     });
   }, [announce]);
 
+  // Some platforms send Shift+wheel as a vertical delta. Leave native horizontal
+  // gestures alone. React's wheel listener is passive, so bind to the row itself.
+  useEffect(() => {
+    const row = scrollerRef.current;
+    if (!row) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.shiftKey || event.ctrlKey || event.metaKey || event.deltaX || !event.deltaY) return;
+      if (!event.cancelable || row.scrollWidth <= row.clientWidth) return;
+      event.preventDefault();
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? row.clientWidth
+        : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+      row.scrollBy({ left: event.deltaY * unit });
+    };
+    row.addEventListener("wheel", onWheel, { passive: false });
+    return () => row.removeEventListener("wheel", onWheel);
+  }, [phone, showSetup]);
+
   // ── Phone pager ──────────────────────────────────────────────────────────
   const pageIds = useMemo(() => [...columns.map((c) => c.category.id), "done"], [columns]);
   const [page, setPage] = useState<string>(() => pageIds[0]);
   const currentPage = pageIds.includes(page) ? page : pageIds[0];
   const scrollToPage = useCallback((id: string) => {
     setPage(id);
-    const pager = pagerRef.current;
+    const pager = scrollerRef.current;
     const el = pager?.querySelector<HTMLElement>(`[data-page="${CSS.escape(id)}"]`);
     if (pager && el) pager.scrollTo({ left: el.offsetLeft - pager.offsetLeft - 16, behavior: "smooth" });
   }, []);
   const onPagerScroll = useCallback(() => {
-    const pager = pagerRef.current;
+    const pager = scrollerRef.current;
     if (!pager) return;
     const pages = [...pager.querySelectorAll<HTMLElement>("[data-page]")];
     const left = pager.scrollLeft;
@@ -941,7 +958,7 @@ export function BoardView({
             onSelect={scrollToPage}
           />
           <div
-            ref={pagerRef}
+            ref={scrollerRef}
             data-board-scroller
             data-board-pager
             onScroll={onPagerScroll}
@@ -1003,6 +1020,7 @@ export function BoardView({
         </>
       ) : (
         <div
+          ref={scrollerRef}
           data-board-scroller
           className="board-row -mx-4 flex items-stretch gap-3 overflow-x-auto px-4 pb-4"
         >

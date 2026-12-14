@@ -88,7 +88,7 @@ export function BoardDoneRail({ done, names, expanded, page, isOver, renderCard,
           </button>
         )}
       </header>
-      <ul data-board-cards aria-labelledby="board-col-done" className={`board-cards flex min-h-0 flex-col ${page ? "gap-2" : "flex-1 gap-1.5 overflow-y-auto overscroll-contain"} -mx-1 px-1 pt-0.5 pb-1`}>
+      <ul data-board-cards aria-labelledby="board-col-done" className={`board-cards flex min-h-0 flex-col ${page ? "gap-2" : "flex-1 gap-1.5 overflow-y-auto overscroll-y-contain"} -mx-1 px-1 pt-0.5 pb-1`}>
         {shown.map((item) => renderCard(item, "Done"))}
         {count === 0 && (
           <li className="flex min-h-[76px] items-center justify-center rounded-xl border border-dashed border-[var(--boop-line)] px-4 text-center text-[13px] text-[var(--boop-muted)]">
