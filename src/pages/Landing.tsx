@@ -9,6 +9,7 @@
  * work, how do agents connect, can I trust it, what does it cost, what else.
  */
 
+import { usePageTitle } from '../hooks/usePageTitle';
 import { useEffect, useRef, useState } from 'react';
 import type React from 'react';
 import { Link } from 'react-router-dom';
@@ -162,6 +163,7 @@ function Cell({ value }: { value: string }) {
 }
 
 export function Landing() {
+  usePageTitle('Shared lists for people and AI agents');
   const { isAuthenticated, isLoading } = useAuth();
   const appHref = isAuthenticated ? '/' : '/login';
   const viewTracked = useRef(false);

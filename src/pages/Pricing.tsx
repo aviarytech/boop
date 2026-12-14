@@ -2,6 +2,7 @@
  * Pricing page — Free vs Pro vs Team comparison with upgrade flow.
  */
 
+import { usePageTitle } from "../hooks/usePageTitle";
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useCurrentUser } from "../hooks/useCurrentUser";
@@ -38,6 +39,8 @@ export function Pricing() {
   const [interval, setInterval] = useState<BillingInterval>("yearly");
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  usePageTitle("Pricing");
 
   useEffect(() => {
     document.body.classList.add("scrollable-page");

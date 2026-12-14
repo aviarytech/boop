@@ -146,8 +146,8 @@ export function Compare() {
   }, []);
 
   useEffect(() => {
-    if (!data) return
-    document.title = data.metaTitle
+    document.title = data?.metaTitle ?? 'Comparison not found | boop'
+    if (!data) return () => { document.title = 'boop' }
 
     const setMeta = (selector: string, content: string, attr = 'name') => {
       let el = document.querySelector(`meta[${attr}="${selector}"]`) as HTMLMetaElement | null

@@ -5,6 +5,7 @@
  * Shows items with attribution and verification status.
  */
 
+import { usePageTitle } from "../hooks/usePageTitle";
 import { useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery } from "../lib/authenticatedConvex";
@@ -27,6 +28,8 @@ export function PublicList() {
     api.publication.getPublicList,
     webvhDid ? { webvhDid } : "skip"
   );
+
+  usePageTitle(publicList === undefined ? "Public list" : publicList?.list.name ?? "List not found");
 
   // Loading state
   if (publicList === undefined) {
