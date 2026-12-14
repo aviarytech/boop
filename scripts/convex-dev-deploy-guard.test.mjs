@@ -233,8 +233,13 @@ describe("dev and production Convex workflows stay apart", () => {
   });
 
   test("only the production deploy reads the production key, and never on a pull request", () => {
+    // Any way a workflow can reach the key: by name (expressions ignore case),
+    // by index (secrets[...]), every secret at once (toJSON(secrets)), or all of
+    // them handed to a reusable workflow (secrets: inherit). The dev workflow's
+    // `CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEV_DEPLOY_KEY }}` doesn't match.
+    const reaches = /secrets\s*\.\s*CONVEX_DEPLOY_KEY\b|secrets\s*\[|toJSON\s*\(\s*secrets\s*\)|secrets\s*:\s*inherit/i;
     const readers = readdirSync(".github/workflows")
-      .filter((f) => readFileSync(`.github/workflows/${f}`, "utf8").includes("secrets.CONVEX_DEPLOY_KEY"));
+      .filter((f) => reaches.test(readFileSync(`.github/workflows/${f}`, "utf8")));
     assert.deepEqual(readers, ["deploy-convex.yaml"]);
     const on = prod.slice(prod.indexOf("\non:\n"), prod.indexOf("\njobs:\n"));
     assert.ok(!/pull_request/.test(on), "deploy-convex.yaml must not run on pull requests");
