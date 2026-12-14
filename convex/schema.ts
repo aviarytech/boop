@@ -370,6 +370,9 @@ export default defineSchema({
     tags: v.optional(v.array(v.id("tags"))),
     // Grocery aisle override — user-assigned aisle that takes priority over keyword auto-classification
     groceryAisle: v.optional(v.string()),
+    columnEnteredAt: v.optional(v.number()),
+    columnEnteredAtEstimated: v.optional(v.boolean()),
+    needsBrianTo: v.optional(v.string()),
     // Parent item ID for sub-items
     parentId: v.optional(v.id("items")),
     // Optional assignee DID for Mission Control workflows

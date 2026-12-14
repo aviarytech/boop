@@ -1,3 +1,4 @@
+import { columnTiming, isWaitingColumn, type ColumnTiming } from "../../../shared/boardCard";
 /**
  * Pure Board rules: which column a card is in, card order, the order value a
  * move should write, and how chips read. No React, no Convex, so it is tested
@@ -11,12 +12,12 @@ import {
   resolveCategories,
 } from "../../lib/categories";
 
-export interface BoardItem {
+export interface BoardItem extends ColumnTiming {
   _id: string;
   name: string;
   checked: boolean;
   checkedAt?: number;
-  createdAt: number;
+  needsBrianTo?: string;
   order?: number;
   groceryAisle?: string;
   parentId?: string;
@@ -219,6 +220,20 @@ export function dueChip(dueDate: number | undefined, now: number = Date.now()): 
   if (due === today) return { tone: "today", label: "Today", spoken: "Due today" };
   if (due < today) return { tone: "overdue", label: `Overdue · ${date}`, spoken: `Overdue since ${date}` };
   return { tone: "plain", label: date, spoken: `Due ${date}` };
+}
+
+export function cardStatus(item: BoardItem, columnName: string, now: number) {
+  if (item.checked || item.parentId) return null;
+  const { columnEnteredAt, columnEnteredAtEstimated } = columnTiming(item);
+  const seconds = Math.max(0, Math.floor((now - columnEnteredAt) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const days = Math.floor(minutes / 1440);
+  const age = days ? `${days}d` : minutes >= 60 ? `${Math.floor(minutes / 60)}h` : minutes ? `${minutes}m` : `${seconds}s`;
+  return {
+    tone: days >= 7 ? "red" : days >= 2 ? "amber" : "neutral",
+    label: `${columnEnteredAtEstimated ? "since at least " : ""}${age} ${/^in\s/i.test(columnName) ? "·" : "in"} ${columnName}`,
+    needs: isWaitingColumn(item.groceryAisle) && columnName !== NO_COLUMN_LABEL ? item.needsBrianTo : undefined,
+  };
 }
 
 /** "<title>. In review. Assigned to Loupe. Due today. 3 of 4 sub-items." */

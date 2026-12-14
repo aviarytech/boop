@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { boardCategories } from "../../../convex/lib/itemCategories";
-import { cardLabel, doneItems, dueChip, groupBoard, linkChip, orderAt, placeAt, subItemProgress, tagCounts, type BoardItem } from "./boardModel";
+import { cardStatus, cardLabel, doneItems, dueChip, groupBoard, linkChip, orderAt, placeAt, subItemProgress, tagCounts, type BoardItem } from "./boardModel";
 
 const cols = boardCategories([
   { name: "Waiting on me", emoji: "👋" },
@@ -154,4 +154,23 @@ describe("boardCategories", () => {
     expect(() => boardCategories([{ name: "A", emoji: "" }, { name: "a", emoji: "" }])).toThrow();
     expect(() => boardCategories([{ name: "Other", emoji: "" }])).toThrow();
   });
+});
+
+test("column badges use elapsed days and flag estimates without changing their tone", () => {
+  const day = 86400000;
+  const card = item("A", { groceryAisle: "waiting-on-me", columnEnteredAt: 0, needsBrianTo: "Choose." });
+  const status = (now: number) => cardStatus(card, "Waiting on me", now);
+  expect(status(-1)?.label).toBe("0s in Waiting on me");
+  expect(status(1_000)?.label).toBe("1s in Waiting on me");
+  expect(status(59_999)?.label).toBe("59s in Waiting on me");
+  expect(status(60_000)?.label).toBe("1m in Waiting on me");
+  expect(status(3_599_999)?.label).toBe("59m in Waiting on me");
+  expect(status(3_600_000)?.label).toBe("1h in Waiting on me");
+  expect(status(2 * day - 1)?.tone).toBe("neutral");
+  expect(status(2 * day)).toMatchObject({ tone: "amber", label: "2d in Waiting on me", needs: "Choose." });
+  expect(status(7 * day - 1)?.tone).toBe("amber");
+  expect(status(7 * day)?.tone).toBe("red");
+  expect(cardStatus(item("A", { updatedAt: day }), "Planned", 4 * day)?.label).toBe("since at least 3d in Planned");
+  expect(cardStatus(item("A"), "Planned", day + 1)?.label).toBe("since at least 1d in Planned");
+  expect(cardStatus({ ...card, checked: true }, "Done", day)).toBeNull();
 });

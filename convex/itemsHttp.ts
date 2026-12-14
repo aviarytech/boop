@@ -13,7 +13,7 @@ const PRIORITIES = ["high", "medium", "low"] as const;
 type Priority = (typeof PRIORITIES)[number];
 
 /** Parsed optional detail fields, or the reason the request is malformed. */
-type Details = { description?: string | null; priority?: Priority | null; url?: string | null; dueDate?: number | null };
+type Details = { needsBrianTo?: string | null; description?: string | null; priority?: Priority | null; url?: string | null; dueDate?: number | null };
 
 /**
  * Validate the optional detail fields shared by add and update. On update
@@ -34,6 +34,11 @@ function parseDetails(body: Record<string, unknown>, editing: boolean): Details 
     if (value.length > max) return `${field} cannot exceed ${max} characters`;
     if (field === "url" && !isWebUrl(value)) return "url must be an http or https link";
     details[field] = value;
+  }
+  if (body.needsBrianTo !== undefined) {
+    if (nullable("needsBrianTo")) details.needsBrianTo = null;
+    else if (typeof body.needsBrianTo !== "string") return `needsBrianTo must be a string${orNull}`;
+    else details.needsBrianTo = body.needsBrianTo;
   }
   if (body.priority !== undefined) {
     if (nullable("priority")) details.priority = null;
@@ -118,7 +123,7 @@ export const addItem = httpAction(async (ctx, request) => {
       listId: listId as Id<"lists">,
       name,
       createdAt: Date.now(),
-      ...(details as { description?: string; priority?: Priority; url?: string; dueDate?: number }),
+      ...(details as { needsBrianTo?: string; description?: string; priority?: Priority; url?: string; dueDate?: number }),
       ...(typeof column === "string" ? { column } : {}),
       ...(tagNames ? { tagNames } : {}),
     });
@@ -174,7 +179,7 @@ export const updateItem = httpAction(async (ctx, request) => {
     const tagNames = parseTagNames(body.tags, true);
     if (tagNames && !Array.isArray(tagNames)) return tagErrorResponse(request, tagNames.error);
     if (name === undefined && column === undefined && tagNames === undefined && Object.keys(details).length === 0) {
-      return errorResponse(request, "Provide at least one of name, description, priority, url, dueDate, column, tags");
+      return errorResponse(request, "Provide at least one of name, description, priority, url, dueDate, column, needsBrianTo, tags");
     }
 
     const result = await ctx.runMutation(internal.items.editItemInternal, {

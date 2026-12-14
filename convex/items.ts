@@ -1,3 +1,5 @@
+import { enterColumn, preserveColumnTime } from "../shared/boardCard";
+import type { MutationCtx } from "./_generated/server";
 import { changeAssignments, deleteAssignments, inheritedAssignmentFields, insertInheritedAssignments, withAssignments, withAssignmentsBatch } from "./lib/assignments";
 
 import { hasScope } from "./lib/apiKeyHelpers";
@@ -8,16 +10,25 @@ import { actorMutation, actorQuery } from "./lib/authenticated";
 import { requireScope } from "./lib/actor";
 import { CONFLICT, EDIT_DESCRIPTION_MAX, NAME_MAX, URL_MAX, isValidDueDate, isWebUrl } from "./lib/itemFields";
 import { ConvexError, v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 
 import { internal } from "./_generated/api";
 import { withMutationObservability } from "./lib/observability";
 import { canUserEditList, canUserViewList } from "./lib/permissions";
 import { MAX_NOTE_LENGTH, isNote } from "./lib/noteBody";
-import { CategoryError, MAX_CATEGORY_ID_LENGTH, boardColumnOf, materialiseCategories, requireColumn } from "./lib/itemCategories";
+import { CategoryError, MAX_CATEGORY_ID_LENGTH, boardColumnOf, materialiseCategories, requireColumn, validateNeedsBrianTo } from "./lib/itemCategories";
 import { actionSignatureEnvelope, deleteActionRecords, itemCompleted, itemCreated, itemReopened, itemUpdated, recordActions, type ListRef } from "./lib/actionRecords";
 import type { ItemDetailChanges } from "../shared/actionRecord";
 import { MAX_TAGS_PER_ITEM, TagError, itemTagCapMessage, requireTagNames, resolveTagNames, tagNameKey, tagNamesOf } from "./lib/itemTags";
+
+// Compare effective columns, including a deleted aisle resolving to No column.
+async function aisleUpdate(ctx: MutationCtx, item: Doc<"items">, groceryAisle: string | undefined, now: number) {
+  const list = await ctx.db.get(item.listId);
+  if (!list) throw resourceUnavailable();
+  const categories = materialiseCategories(list.itemCategories, list.customAisles);
+  const moved = !item.parentId && boardColumnOf(item.groceryAisle, categories) !== boardColumnOf(groceryAisle, categories);
+  return { groceryAisle, ...(moved ? enterColumn(now) : preserveColumnTime(item)) };
+}
 
 /** The Board shows top-level cards only, so a sub-item takes no column. */
 const SUB_ITEM_COLUMN = "Sub-items have no column: the board shows top-level items only. Set column on the parent item.";
@@ -55,6 +66,7 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
     // The API's column (POST /api/items/add): like groceryAisle, but it must be
     // a column the list has, or the add is refused (400). Wins over groceryAisle.
     column: v.optional(v.string()),
+    needsBrianTo: v.optional(v.string()),
     // The API's tags, by name (lib/itemTags.ts): a name the list lacks becomes a new tag on it.
     tagNames: v.optional(v.array(v.string())),
     // The app's tags, by id: the Board files a new card under its active tag filter.
@@ -96,6 +108,9 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
     const column = args.column === undefined
       ? undefined
       : requireColumn(args.column, materialiseCategories(list.itemCategories, list.customAisles));
+
+    const needsBrianTo = args.needsBrianTo === undefined ? undefined
+      : validateNeedsBrianTo(args.needsBrianTo, column ?? "");
 
     // If it's a sub-item, verify parent exists and belongs to same list
     if (args.parentId) {
@@ -154,6 +169,8 @@ export const { public: addItem, internal: addItemInternal, replay: addItemReplay
       assignmentsVersion: 1,
       parentId: args.parentId,
       groceryAisle: column ?? args.groceryAisle,
+      columnEnteredAt: args.parentId ? undefined : now,
+      needsBrianTo,
       ...(tagIds.length > 0 ? { tags: tagIds } : {}),
     });
 
@@ -229,8 +246,12 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
         (item.description ?? "") !== args.expectedDescription) {
       throw noteConflict();
     }
+    const now = Date.now();
     const updates: Record<string, unknown> = {
-      updatedAt: Date.now(),
+      updatedAt: now,
+      ...(args.clearGroceryAisle || args.groceryAisle !== undefined
+        ? await aisleUpdate(ctx, item, args.clearGroceryAisle ? undefined : args.groceryAisle, now)
+        : preserveColumnTime(item)),
     };
 
     if (args.name !== undefined) updates.name = args.name;
@@ -239,7 +260,6 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
     if (args.url !== undefined) updates.url = args.url;
     if (args.recurrence !== undefined) updates.recurrence = args.recurrence;
     if (args.priority !== undefined) updates.priority = args.priority;
-    if (args.groceryAisle !== undefined) updates.groceryAisle = args.groceryAisle;
     if (args.order !== undefined) updates.order = args.order;
 
     // Clear fields if requested
@@ -247,7 +267,6 @@ export const { public: updateItem, internal: updateItemInternal, replay: updateI
     if (args.clearRecurrence) updates.recurrence = undefined;
     if (args.clearUrl) updates.url = undefined;
     if (args.clearPriority) updates.priority = undefined;
-    if (args.clearGroceryAisle) updates.groceryAisle = undefined;
 
     if (args.assigneeDids !== undefined) {
       await changeAssignments(ctx, item, ctx.actor.did, { replace: args.assigneeDids });
@@ -285,6 +304,7 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     dueDate: v.optional(v.union(v.number(), v.null())),
     /** Board column id to move the card to; null (or "other") is "No column". 400 if the list has no such column. */
     column: v.optional(v.union(v.string(), v.null())),
+    needsBrianTo: v.optional(v.union(v.string(), v.null())),
     /** Apply the edit only if the item's name is still this (409 otherwise). Needs items:read. */
     expectedName: v.optional(v.string()),
     /** Apply the edit only if the card is still in this column ("other" for none; 409 otherwise). Needs items:read. */
@@ -308,7 +328,7 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     const tagNames = args.tagNames === undefined ? undefined : requireTagNames(args.tagNames);
     // A precondition answers "is the name X?", which is a read.
     const canRead = hasScope(ctx.actor.scopes, "items:read");
-    if (args.expectedName !== undefined || args.expectedColumn !== undefined) requireScope(ctx.actor, "items:read");
+    if (args.expectedName !== undefined || args.expectedColumn !== undefined || (args.needsBrianTo && args.column === undefined)) requireScope(ctx.actor, "items:read");
 
     const itemId = ctx.db.normalizeId("items", args.itemId);
     const item = itemId ? await ctx.db.get(itemId) : null;
@@ -317,7 +337,7 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
     const list = await ctx.db.get(item.listId);
     if (!list) throw resourceUnavailable();
     // The read gives a sub-item column null: it has none to expect or set.
-    if (item.parentId && (args.column !== undefined || args.expectedColumn !== undefined)) throw new CategoryError(SUB_ITEM_COLUMN);
+    if (item.parentId && (args.column !== undefined || args.expectedColumn !== undefined || args.needsBrianTo !== undefined)) throw new CategoryError(SUB_ITEM_COLUMN);
     if (args.expectedName !== undefined && args.expectedName !== item.name) throw new ConvexError(CONFLICT);
     const categories = materialiseCategories(list.itemCategories, list.customAisles);
     if (args.expectedColumn !== undefined && args.expectedColumn !== boardColumnOf(item.groceryAisle, categories)) {
@@ -343,6 +363,11 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
       columnBefore = boardColumnOf(item.groceryAisle, categories);
       if (target !== columnBefore) after.column = target;
     }
+    if (args.needsBrianTo !== undefined || after.column !== undefined) {
+      const needs = args.needsBrianTo == null ? null
+        : validateNeedsBrianTo(args.needsBrianTo, after.column ?? boardColumnOf(item.groceryAisle, categories));
+      if (needs !== (item.needsBrianTo ?? null)) after.needsBrianTo = needs;
+    }
     // Tags are a set: compared ignoring order and case (tagNameKey), recorded as the stored
     // names. Tags are only created once the set is known to change.
     let tagsBefore: string[] | undefined;
@@ -361,7 +386,12 @@ export const { public: editItem, internal: editItemInternal } = actorMutation({
 
     const changed = Object.keys(after) as (keyof ItemDetailChanges)[];
     if (changed.length > 0) {
-      const patch: Record<string, unknown> = { updatedAt: Date.now() };
+      const now = Date.now();
+      const patch: Record<string, unknown> = {
+        updatedAt: now, ...(after.column ? enterColumn(now) : preserveColumnTime(item)),
+      };
+      // A move with a new request can keep the same text.
+      if (after.column && args.needsBrianTo) patch.needsBrianTo = args.needsBrianTo.trim();
       for (const field of changed) {
         if (field === "column") patch.groceryAisle = after.column;
         else if (field === "tags") patch.tags = tagIds;
@@ -438,6 +468,7 @@ export const { public: checkItem, internal: checkItemInternal, replay: checkItem
     // Historical vcProofs stay as they are; new actions go to actionRecords.
     await ctx.db.patch(args.itemId, {
       checked: true,
+      ...(item.checked ? preserveColumnTime(item) : { needsBrianTo: undefined }),
       checkedByDid: ctx.actor.did,
       checkedAt: args.checkedAt,
       updatedAt: now,
@@ -485,6 +516,7 @@ export const { public: checkItem, internal: checkItemInternal, replay: checkItem
           checked: false,
           createdByDid: ctx.actor.did,
           createdAt: now,
+          columnEnteredAt: item.parentId ? undefined : now,
           order: minOrder - 1,
           updatedAt: now,
           description: item.description,
@@ -536,6 +568,7 @@ export const { public: uncheckItem, internal: uncheckItemInternal, replay: unche
 
     await ctx.db.patch(args.itemId, {
       checked: false,
+      ...(item.checked && !item.parentId ? enterColumn(Date.now()) : preserveColumnTime(item)),
       checkedByDid: undefined,
       checkedAt: undefined,
       updatedAt: Date.now(),
@@ -625,7 +658,7 @@ export const { public: reorderItems, internal: reorderItemsInternal, replay: reo
 
       // Verify item belongs to this list
       if (item && item.listId === args.listId) {
-        await ctx.db.patch(itemId, { order: i, updatedAt: Date.now() });
+        await ctx.db.patch(itemId, { ...preserveColumnTime(item), order: i, updatedAt: Date.now() });
       }
     }
   },
@@ -656,7 +689,7 @@ export const { public: setAisleOverride, internal: setAisleOverrideInternal } = 
     if (!canEdit) throw resourceUnavailable();
 
     await ctx.db.patch(args.itemId, {
-      groceryAisle: args.aisleId ?? undefined,
+      ...await aisleUpdate(ctx, item, args.aisleId, Date.now()),
       updatedAt: Date.now(),
     });
   },
@@ -756,6 +789,7 @@ export const { public: batchCheckItems, internal: batchCheckItemsInternal, repla
 
       await ctx.db.patch(itemId, {
         checked: true,
+        ...(item.checked ? preserveColumnTime(item) : { needsBrianTo: undefined }),
         checkedByDid: ctx.actor.did,
         checkedAt,
         updatedAt: checkedAt,
@@ -795,6 +829,7 @@ export const { public: batchCheckItems, internal: batchCheckItemsInternal, repla
             checked: false,
             createdByDid: ctx.actor.did,
             createdAt: checkedAt,
+            columnEnteredAt: item.parentId ? undefined : checkedAt,
             order: minOrder - 1,
             updatedAt: checkedAt,
             description: item.description,
@@ -849,6 +884,7 @@ export const { public: batchUncheckItems, internal: batchUncheckItemsInternal, r
 
       await ctx.db.patch(itemId, {
         checked: false,
+        ...(item.checked && !item.parentId ? enterColumn(Date.now()) : preserveColumnTime(item)),
         checkedByDid: undefined,
         checkedAt: undefined,
         updatedAt: now,
@@ -1044,6 +1080,7 @@ export const { public: promoteItem, internal: promoteItemInternal } = actorMutat
     // Remove parent to make it top-level
     await ctx.db.patch(args.itemId, {
       parentId: undefined,
+      ...(item.parentId ? enterColumn(Date.now()) : preserveColumnTime(item)),
       updatedAt: Date.now(),
     });
   },
@@ -1099,6 +1136,7 @@ export const { public: demoteItem, internal: demoteItemInternal } = actorMutatio
     // Set the new parent
     await ctx.db.patch(args.itemId, {
       parentId: args.newParentId,
+      columnEnteredAt: undefined, columnEnteredAtEstimated: undefined, needsBrianTo: undefined,
       updatedAt: Date.now(),
     });
   },

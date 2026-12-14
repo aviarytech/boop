@@ -15,6 +15,7 @@ H=(-H "X-API-Key: $BOOP_API_KEY" -H 'Content-Type: application/json')
 | Request | Scope | Response |
 |---|---|---|
 | `GET /api/v1/lists` | `lists:read` | `{ "lists": [list] }`, lists you own or that are shared with you |
+| `GET /api/v1/items?itemId=<id>` | `items:read` | `{ "item": item }`, 404 if missing or private |
 | `GET /api/v1/lists/items?listId=<id>` | `items:read` | `{ "list": list, "columns": [column], "hasOwnColumns": bool, "isBoard": bool, "tags": [{ "name", "color" }], "items": [item] }`; `404` if missing or not visible to you |
 | `GET /api/v1/action-records?itemId=<id>` | `items:read` | `{ "records": [...] }`, newest first, at most 50 |
 | `GET /api/v1/action-records?listId=<id>` | `lists:read` | the list's own records (created, renamed) |
@@ -61,6 +62,9 @@ An item has:
 | `description` | string | optional, up to 2000 characters |
 | `url` | string | optional, up to 2000 characters |
 | `dueDate` | number | optional, Unix time in milliseconds |
+| `columnEnteredAt` | number or null | Unix ms when this card entered the column, null for sub-items |
+| `columnEnteredAtEstimated` | boolean | true for a legacy lower bound based on updatedAt or createdAt |
+| `needsBrianTo` | string or null | what Brian needs to do on a waiting card |
 | `column` | string \| null | the column id the card sits in; `"other"` when it has none (or its column was deleted); `null` on a sub-item (the board shows top-level items only) |
 | `tags` | string[] | the item's tag **names** (`["1Keep"]`); `[]` when none |
 | `createdAt`, `checkedAt`, `updatedAt` | number | Unix ms |
@@ -74,8 +78,8 @@ All writes need `items:write`.
 
 | Request | Body | Response |
 |---|---|---|
-| `POST /api/items/add` | `{ listId, name, description?, priority?, url?, dueDate?, column?, tags? }` | `{ "itemId" }` |
-| `POST /api/items/update` | `{ itemId, name?, description?, priority?, url?, dueDate?, column?, tags?, expectedName?, expectedColumn? }` | `{ "success": true, "changed": [field] }` |
+| `POST /api/items/add` | `{ listId, name, description?, priority?, url?, dueDate?, column?, needsBrianTo?, tags? }` | `{ "itemId" }` |
+| `POST /api/items/update` | `{ itemId, name?, description?, priority?, url?, dueDate?, column?, needsBrianTo?, tags?, expectedName?, expectedColumn? }` | `{ "success": true, "changed": [field] }` |
 | `POST /api/items/check` | `{ itemId }` | `{ "success": true }` |
 | `POST /api/items/uncheck` | `{ itemId }` | `{ "success": true }` |
 | `POST /api/items/reorder` | `{ listId, itemIds }` | `{ "success": true }` |
@@ -97,6 +101,10 @@ All writes need `items:write`.
   changed; if it's empty, nothing was written. A key without `items:read` gets
   `{ "success": true }` with no `changed`. Check and uncheck have their own
   endpoints.
+- **`needsBrianTo`** (add or update) takes one line up to 240 characters.
+  Send the action without its label alongside `column` set to `waiting-on-me`
+  or `waiting-on-brian`. Clear with null on update. Moving out clears it.
+  Sending the text alone needs read and write access.
 - **`column`** (add and update): a column **id** from the read's `columns`,
   not its name: ids don't change when someone renames a column. On update,
   `null` (or `"other"`) moves the card to No column. A column the list doesn't

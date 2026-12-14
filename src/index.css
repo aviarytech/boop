@@ -52,6 +52,8 @@
   --board-lane: color-mix(in oklch, var(--boop-panel) 70%, var(--boop-bg));
   --board-card-shadow: 0 0 0 1px var(--boop-line), 0 1px 2px oklch(21% .02 200 / .06);
   --board-lift-shadow: 0 0 0 1px var(--boop-line), 0 12px 28px -6px oklch(21% .02 200 / .22), 0 4px 10px -4px oklch(21% .02 200 / .12);
+  --board-amber-soft: #fef3c7;
+  --board-amber-ink: #78350f;
   --danger-soft: oklch(93.6% .032 17.7);  /* red-100 */
   --danger-ink: oklch(50.5% .213 27.5);   /* red-700: red-600 is only 3.9:1 on red-100 */
   --boop-ease: cubic-bezier(.2,.8,.2,1);
@@ -112,6 +114,8 @@
   --board-lane: color-mix(in oklch, var(--boop-bg) 55%, var(--boop-card));
   --board-card-shadow: inset 0 1px 0 oklch(100% 0 0 / .04), 0 0 0 1px var(--boop-line);
   --board-lift-shadow: 0 0 0 1px var(--boop-line), 0 14px 32px -6px oklch(0% 0 0 / .55);
+  --board-amber-soft: #492807;
+  --board-amber-ink: #fde68a;
   --danger-soft: oklch(39.6% .141 25.7 / .3); /* red-900/30 */
   --danger-ink: oklch(70.4% .191 22.2);       /* red-400 */
 }

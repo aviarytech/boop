@@ -1,3 +1,4 @@
+import { isWaitingColumn } from "../../shared/boardCard";
 /**
  * Per-list item categories.
  *
@@ -338,4 +339,13 @@ export function requireColumn(column: string | null, categories: Category[]): st
     throw new CategoryError(`Unknown column "${column}". Use a column id from GET /api/v1/lists/items (columns[].id), or null for no column.`);
   }
   return id;
+}
+
+/** The starter board and the original team board have different stable ids. */
+export function validateNeedsBrianTo(value: string, column: string) {
+  if (!isWaitingColumn(column)) throw new CategoryError("needsBrianTo requires a waiting-on-me or waiting-on-brian card");
+  if (!value.trim() || value.length > 240 || /[\r\n\u2028\u2029]/.test(value)) {
+    throw new CategoryError("needsBrianTo must be one non-empty line of at most 240 characters");
+  }
+  return value.trim();
 }

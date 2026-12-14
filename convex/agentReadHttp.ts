@@ -99,3 +99,17 @@ export const getActionRecords = httpAction(async (ctx, request) => {
     );
   }
 });
+
+/** GET /api/v1/items?itemId=<id> returns the same card as the list read. */
+export const getItem = httpAction(async (ctx, request) => {
+  try {
+    const itemId = new URL(request.url).searchParams.get("itemId");
+    if (!itemId) return errorResponse(request, "itemId query parameter is required");
+    const item = await ctx.runQuery(internal.lists.getItemForViewer, {
+      itemId, ...await authenticatedRequest(ctx, request),
+    });
+    return item ? jsonResponse(request, { item }) : errorResponse(request, "Item not found", 404);
+  } catch (error) {
+    return handlerErrorResponse(request, error, "Failed to get item");
+  }
+});
