@@ -57,9 +57,12 @@ export default defineSchema({
     subject: v.string(),
     expiresAt: v.optional(v.number()), // Absent for persistent mobile sessions
     revokedAt: v.optional(v.number()),
+    // Set when the session came from Sign in with 1Keep: unlinking that 1Keep revokes it.
+    oneKeepLinkId: v.optional(v.id("oneKeepLinks")),
   })
     .index("by_hash", ["tokenHash"])
-    .index("by_expires_at", ["expiresAt"]),
+    .index("by_expires_at", ["expiresAt"])
+    .index("by_onekeep_link", ["oneKeepLinkId"]),
   // What each account's builds last said they support (plans/002 D13, #286 P2b).
   // Report-only: read by clientCapabilities.adoption, never by an access check.
   clientCapabilityReports: defineTable({
