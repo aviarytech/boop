@@ -160,6 +160,12 @@ test("column badges use elapsed days and flag estimates without changing their t
   const day = 86400000;
   const card = item("A", { groceryAisle: "waiting-on-me", columnEnteredAt: 0, needsBrianTo: "Choose." });
   const status = (now: number) => cardStatus(card, "Waiting on me", now);
+  expect(status(-1)?.label).toBe("0s in Waiting on me");
+  expect(status(1_000)?.label).toBe("1s in Waiting on me");
+  expect(status(59_999)?.label).toBe("59s in Waiting on me");
+  expect(status(60_000)?.label).toBe("1m in Waiting on me");
+  expect(status(3_599_999)?.label).toBe("59m in Waiting on me");
+  expect(status(3_600_000)?.label).toBe("1h in Waiting on me");
   expect(status(2 * day - 1)?.tone).toBe("neutral");
   expect(status(2 * day)).toMatchObject({ tone: "amber", label: "2d in Waiting on me", needs: "Choose." });
   expect(status(7 * day - 1)?.tone).toBe("amber");

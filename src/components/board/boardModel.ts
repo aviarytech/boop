@@ -225,9 +225,10 @@ export function dueChip(dueDate: number | undefined, now: number = Date.now()): 
 export function cardStatus(item: BoardItem, columnName: string, now: number) {
   if (item.checked || item.parentId) return null;
   const { columnEnteredAt, columnEnteredAtEstimated } = columnTiming(item);
-  const minutes = Math.max(0, Math.floor((now - columnEnteredAt) / 60000));
+  const seconds = Math.max(0, Math.floor((now - columnEnteredAt) / 1000));
+  const minutes = Math.floor(seconds / 60);
   const days = Math.floor(minutes / 1440);
-  const age = days ? `${days}d` : minutes >= 60 ? `${Math.floor(minutes / 60)}h` : minutes ? `${minutes}m` : "<1m";
+  const age = days ? `${days}d` : minutes >= 60 ? `${Math.floor(minutes / 60)}h` : minutes ? `${minutes}m` : `${seconds}s`;
   return {
     tone: days >= 7 ? "red" : days >= 2 ? "amber" : "neutral",
     label: `${columnEnteredAtEstimated ? "since at least " : ""}${age} ${/^in\s/i.test(columnName) ? "·" : "in"} ${columnName}`,

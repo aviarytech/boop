@@ -6,7 +6,8 @@
  * tabIndex -1: the board has one roving tab stop (§7.3), and X / M reach them.
  */
 
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
+import { columnTiming } from "../../../shared/boardCard";
 import { Icon } from "../ui/Icon";
 import { Stamp } from "../Stamp";
 import { cardStatus, cardLabel, dueChip, linkChip, assigneesOf, type BoardItem } from "./boardModel";
@@ -119,7 +120,19 @@ export const BoardCard = memo(function BoardCard({
   const assigneeNames = assignees.map((did) => names[did] ?? "someone");
   const tagList = tags ?? [];
   const label = cardLabel(item, columnName, assigneeNames, progress && progress.total > 0 ? progress : undefined, now, tagList.map((t) => t.name));
-  const status = cardStatus(item, columnName, now);
+  // Only recent cards need a faster clock than the board's minute refresh.
+  const [tick, setTick] = useState(() => Date.now());
+  const entered = columnTiming(item).columnEnteredAt;
+  useEffect(() => {
+    if (item.checked) return;
+    const current = Date.now();
+    const elapsed = Math.max(0, current - entered);
+    if (elapsed >= 3_600_000) return;
+    const unit = elapsed < 60_000 ? 1000 : 60_000;
+    const timer = window.setTimeout(() => setTick(Date.now()), unit - elapsed % unit);
+    return () => window.clearTimeout(timer);
+  }, [entered, item.checked, tick]);
+  const status = cardStatus(item, columnName, Math.max(now, tick));
   const link = linkChip(item.url);
   const due = dueChip(item.dueDate, now);
   const high = item.priority === "high";
