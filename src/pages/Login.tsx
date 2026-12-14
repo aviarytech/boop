@@ -14,6 +14,7 @@ import { useAuth } from "../hooks/useAuth";
 import { OtpInput } from "../components/auth/OtpInput";
 import { trackSignupStarted, trackSignupCompleted } from "../lib/analytics";
 
+import { REFERRAL_CODE_KEY } from "./InviteLanding";
 import { loginDestination } from "../lib/loginDestination";
 import { ONEKEEP_SIGNIN_ENABLED } from "../lib/featureFlags";
 import { startOneKeep } from "../lib/oneKeep";
@@ -38,6 +39,14 @@ export function Login({ embedded = false }: LoginProps) {
   const { startOtp, verifyOtp, isLoading, isAuthenticated } = useAuth();
   const location = useLocation();
 
+  const [invited] = useState(() => {
+    try {
+      return !embedded && Boolean(localStorage.getItem(REFERRAL_CODE_KEY));
+    } catch {
+      // Sign-in still works when browser storage is unavailable.
+      return false;
+    }
+  });
   const [step, setStep] = useState<LoginStep>("email");
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -142,7 +151,7 @@ export function Login({ embedded = false }: LoginProps) {
 
       <div className="boop-sheet max-w-md w-full p-8">
         <h1 className="text-2xl font-bold text-[var(--boop-ink)] mb-2 text-center">
-          {step === "email" ? getGreeting() : "Check your email"}
+          {step === "otp" ? "Check your email" : invited ? "You were invited to boop" : getGreeting()}
         </h1>
         <p className="text-[var(--boop-muted)] mb-6 text-center text-sm">
           {step === "email"
@@ -161,6 +170,7 @@ export function Login({ embedded = false }: LoginProps) {
             <input
               id="email"
               type="email"
+              required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
@@ -170,11 +180,11 @@ export function Login({ embedded = false }: LoginProps) {
               autoComplete="email"
             />
 
-            {error && <p className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
+            {error && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
 
             <button
               type="submit"
-              disabled={isLoading || !email.trim()}
+              disabled={isLoading || isSendingCode || !email.trim()}
               className="mt-4 w-full bg-amber-500 text-white py-3 px-4 rounded-xl font-semibold hover:bg-amber-600 active:bg-amber-700 disabled:bg-[var(--boop-panel)] disabled:text-[var(--boop-dim)] disabled:cursor-not-allowed transition-colors"
             >
               {isSendingCode ? "Sending code..." : "Send Code"}
