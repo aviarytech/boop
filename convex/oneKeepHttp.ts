@@ -278,7 +278,13 @@ export const oneKeepRedeem = httpAction(async (ctx, request) => {
   const auth = await ctx.runAction(internal.authInternal.createAuthToken, {
     subOrgId: result.turnkeySubOrgId, email: result.email, persistentMobile: native,
   });
-  await ctx.runMutation(internal.actorSession.establishInternal, { authToken: auth.token });
+  // Tagged with the link, so unlinking this 1Keep signs this session out.
+  try {
+    await ctx.runMutation(internal.oneKeep.establishSessionInternal, { authToken: auth.token, linkId: result.linkId });
+  } catch {
+    // Unlinked between redeem and here: no session.
+    return json(request, cfg, { error: "That 1Keep is no longer linked. Sign in with your email code." }, 401);
+  }
   try {
     await ctx.runMutation(internal.clientCapabilities.recordInternal, {
       subject: result.turnkeySubOrgId,

@@ -26,7 +26,7 @@
             </intent-filter>
             <!-- Sign in with 1Keep returns here (https://boop.ad/auth/1keep/app). A verified App Link,
                  not a custom scheme, so no other app can catch it; needs the release certificate
-                 fingerprint in public/.well-known/assetlinks.json. -->
+                 fingerprint in public/.well-known/assetlinks.json (Play app-signing key). -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

@@ -91,6 +91,7 @@ import type * as notificationActions from "../notificationActions.js";
 import type * as notifications from "../notifications.js";
 import type * as oneKeep from "../oneKeep.js";
 import type * as oneKeepHttp from "../oneKeepHttp.js";
+import type * as oneKeepMail from "../oneKeepMail.js";
 import type * as originals from "../originals.js";
 import type * as originalsHost from "../originalsHost.js";
 import type * as presence from "../presence.js";
@@ -199,6 +200,7 @@ declare const fullApi: ApiFromModules<{
   notifications: typeof notifications;
   oneKeep: typeof oneKeep;
   oneKeepHttp: typeof oneKeepHttp;
+  oneKeepMail: typeof oneKeepMail;
   originals: typeof originals;
   originalsHost: typeof originalsHost;
   presence: typeof presence;
