@@ -152,7 +152,7 @@ function query(account, path, args) {
     });
     case 'items:getOfflineDraftAccess': return args.resources.map(resource => ({ ...resource, checkedAt: Date.now(),
       canEdit: resource.kind === 'note' ? account.lists.some(l => l._id === resource.id) : account.items.some(i => i._id === resource.id && account.lists.some(l => l._id === i.listId)) }));
-    case 'listGrants:getMyListAccess': return { ownerDid: user.did, role: account.lists.some(l => l._id === args.listId) ? 'owner' : null };
+    case 'listGrants:getMyListAccess': return { ownerDid: user.did, role: account.lists.some(l => l._id === args.listId) ? (account.options.listRole ?? 'owner') : null };
     case 'users:getMyPublicDisplayName': return { displayName: null };
     case 'billing:getUserPlan': return 'free';
     case 'billing:getUserSubscription': return null;
