@@ -14,6 +14,7 @@ import type React from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { trackLandingViewed, trackLandingCtaClicked } from '../lib/analytics';
+import { freeFeatures, proRates, proYearly, proYearlyDetail } from '../lib/publicPricing';
 import { Stamp } from '../components/Stamp';
 
 interface HeroItem {
@@ -147,12 +148,10 @@ function HeroList() {
 }
 
 const PRICING_ROWS: [string, string, string, string][] = [
-  ['Lists', '5', 'Unlimited', 'Unlimited'],
-  ['Collaborators per list', '3', 'Unlimited', 'Unlimited'],
-  ['Realtime sync, works offline', 'yes', 'yes', 'yes'],
+  ...freeFeatures.map(({ label, free, paid }): [string, string, string, string] =>
+    [label, free ?? 'yes', paid ?? 'yes', paid ?? 'yes']),
   ['Templates, export, verified sharing', '', 'yes', 'yes'],
   ['Team workspace and admin controls', '', '', 'yes'],
-  ['API access for your agents', 'yes', 'yes', 'yes'],
 ];
 
 function Cell({ value }: { value: string }) {
@@ -287,14 +286,14 @@ export function Landing() {
 
         <section className="pricing" id="pricing">
           <h2>$0 for you. $12 for a team.</h2>
-          <p className="pricing-lede">Five lists free, forever. Pro is $5 a month when you need more.</p>
+          <p className="pricing-lede">Five lists free, forever. Pro is {proRates}.</p>
           <div className="table-scroll">
             <table className="plans">
               <thead>
                 <tr>
                   <th scope="col"><span className="sr-only">Feature</span></th>
                   <th scope="col"><span className="plan-name">Free</span><span className="plan-price">$0</span><span className="plan-per">forever</span></th>
-                  <th scope="col" className="is-pro"><span className="plan-name">Pro</span><span className="plan-price">$5</span><span className="plan-per">a month, or $48 a year</span></th>
+                  <th scope="col" className="is-pro"><span className="plan-name">Pro</span><span className="plan-price">{proYearly}</span><span className="plan-per">{proYearlyDetail}</span></th>
                   <th scope="col"><span className="plan-name">Team</span><span className="plan-price">$12</span><span className="plan-per">per person, a month</span></th>
                 </tr>
               </thead>
@@ -321,7 +320,7 @@ export function Landing() {
           <div className="plans-stack">
             {([
               ['Free', '$0', 'forever', 1, <Link key="f" to={appHref} className="btn btn-quiet" onClick={cta('signup', 'pricing')}>Start free</Link>],
-              ['Pro', '$5', 'a month, or $48 a year', 2, <Link key="p" to="/pricing" className="btn" onClick={cta('pricing', 'pricing')}>Go Pro</Link>],
+              ['Pro', proYearly, proYearlyDetail, 2, <Link key="p" to="/pricing" className="btn" onClick={cta('pricing', 'pricing')}>Go Pro</Link>],
               ['Team', '$12', 'per person, a month', 3, <Link key="t" to="/pricing" className="btn btn-quiet" onClick={cta('pricing', 'pricing')}>See full pricing</Link>],
             ] as const).map(([name, price, per, col, action]) => (
               <div key={name} className={`plan-block${name === 'Pro' ? ' is-pro' : ''}`}>

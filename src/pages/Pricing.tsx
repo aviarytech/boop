@@ -3,8 +3,8 @@
  */
 
 import { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { useCurrentUser } from "../hooks/useCurrentUser";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { freeFeatures, proEquivalent, proMonthly, proYearly, proRates } from "../lib/publicPricing";
 import { useBilling } from "../hooks/useBilling";
 import { useAuth } from "../hooks/useAuth";
 import { trackUpgradePageViewed, trackUpgradeClicked } from "../lib/analytics";
@@ -33,9 +33,10 @@ type BillingInterval = "monthly" | "yearly";
 export function Pricing() {
   const navigate = useNavigate();
   const { isAuthenticated, token } = useAuth();
-  useCurrentUser();
+  const location = useLocation();
+  const choice = location.state?.upgrade;
   const { plan, subscription, isLoading } = useBilling();
-  const [interval, setInterval] = useState<BillingInterval>("yearly");
+  const [interval, setInterval] = useState<BillingInterval>(choice?.interval === "monthly" ? "monthly" : "yearly");
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -57,7 +58,9 @@ export function Pricing() {
 
   async function startCheckout(priceId: string, planName: string) {
     if (!isAuthenticated) {
-      navigate("/login");
+      // Resume the choice after login, but leave checkout to a deliberate click.
+      const from = { ...location, state: { ...location.state, upgrade: { planName, interval } } };
+      navigate("/login", { state: { from } });
       return;
     }
     if (!priceId) {
@@ -114,8 +117,8 @@ export function Pricing() {
     }
   }
 
-  const proPrice = interval === "yearly" ? "$48/yr" : "$5/mo";
-  const proSavings = interval === "yearly" ? " (save 20%)" : "";
+  const proPrice = interval === "yearly" ? `${proYearly}/yr` : `${proMonthly}/mo`;
+  const proDetail = interval === "yearly" ? proEquivalent : "billed monthly";
   const proPriceId = interval === "yearly" ? PRO_YEARLY_PRICE_ID : PRO_MONTHLY_PRICE_ID;
 
   return (
@@ -132,7 +135,7 @@ export function Pricing() {
           Simple, honest pricing
         </h1>
         <p className="text-[var(--boop-muted)] text-lg">
-          Start free. Upgrade when you need more.
+          Start free. Pro is {proRates}.
         </p>
 
         {/* Billing interval toggle */}
@@ -179,18 +182,16 @@ export function Pricing() {
           price="$0"
           priceDetail="forever"
           description="For personal use"
-          current={plan === "free"}
-          features={[
-            "Up to 5 lists",
-            "1 page on *.boop.ad",
-            "Up to 3 collaborators per list",
-            "Real-time sync",
-            "Offline support",
-            "Basic DID identity",
-            "API access for your agents",
-          ]}
+          current={isAuthenticated && !isLoading && plan === "free"}
+          features={freeFeatures.map(feature => feature.description ?? feature.label)}
           cta={
-            plan === "free" ? (
+            !isAuthenticated ? (
+              <Link to="/login" className="block w-full py-2.5 text-center rounded-xl bg-[var(--boop-panel)] text-[var(--boop-ink)] text-sm font-semibold hover:underline">
+                Start free
+              </Link>
+            ) : isLoading ? (
+              <span className="text-center text-sm text-[var(--boop-muted)]">Loading…</span>
+            ) : plan === "free" ? (
               <span className="block w-full py-2.5 text-center rounded-xl bg-[var(--boop-panel)] text-[var(--boop-muted)] text-sm font-medium cursor-default">
                 Current plan
               </span>
@@ -206,7 +207,7 @@ export function Pricing() {
         <PlanCard
           name="Pro"
           price={proPrice}
-          priceDetail={proSavings || "per month"}
+          priceDetail={proDetail}
           description="For power users"
           highlight
           current={plan === "pro"}
@@ -242,7 +243,7 @@ export function Pricing() {
                 disabled={!proPriceId || loading === proPriceId}
                 className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-medium transition-colors disabled:opacity-60"
               >
-                {loading === proPriceId ? "Redirecting…" : `Upgrade to Pro`}
+                {loading === proPriceId ? "Redirecting…" : choice?.planName === "pro" ? "Continue with Pro" : "Upgrade to Pro"}
               </button>
             )
           }
@@ -281,7 +282,7 @@ export function Pricing() {
                 disabled={!TEAM_PRICE_ID || loading === TEAM_PRICE_ID}
                 className="w-full py-2.5 rounded-xl bg-[var(--boop-ink)] hover:opacity-90 text-[var(--boop-bg)] text-sm font-medium transition-colors disabled:opacity-60"
               >
-                {loading === TEAM_PRICE_ID ? "Redirecting…" : "Upgrade to Team"}
+                {loading === TEAM_PRICE_ID ? "Redirecting…" : choice?.planName === "team" ? "Continue with Team" : "Upgrade to Team"}
               </button>
             )
           }
@@ -316,10 +317,10 @@ export function Pricing() {
       {/* Back link */}
       <div className="mt-10 text-center">
         <Link
-          to="/d"
+          to={isAuthenticated ? "/d" : "/"}
           className="text-sm text-[var(--boop-muted)] hover:text-[var(--boop-ink)] transition-colors"
         >
-          ← Back to app
+          ← {isAuthenticated ? "Back to app" : "Back to home"}
         </Link>
       </div>
     </div>
