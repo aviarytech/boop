@@ -25,8 +25,14 @@ Local builds without these values keep the defaults in `android/app/build.gradle
 
 ## Secrets
 
-Add these four repository secrets (Settings → Secrets and variables → Actions). Until all four
-exist the job skips with a warning, and the rest of the release (iOS) is unaffected.
+The four signing secrets live in the **`android-release` environment** (Settings → Environments),
+not at repository level. Repository secrets are handed to every workflow run, including
+`pull_request` runs from any branch in this repo, so anyone who can push a branch could open a
+PR whose workflow prints the keystore. Environment secrets only reach a job that names the
+environment (`android-release` in `mobile-build.yml`) *and* passes its deployment rule, which
+allows `v*` tags only. This repo is public, so its Actions logs are world-readable: a key a PR
+run printed would be public, not just visible to the team. Until all four secrets exist the job
+skips with a warning, and the rest of the release (iOS) is unaffected.
 
 | Secret | Value |
 | --- | --- |
@@ -34,6 +40,94 @@ exist the job skips with a warning, and the rest of the release (iOS) is unaffec
 | `ANDROID_KEYSTORE_PASSWORD` | The keystore password |
 | `ANDROID_KEY_ALIAS` | The alias of the upload key inside the keystore. GitHub masks secret values everywhere in the logs, so pick something distinctive such as `boop-upload`, not a common word like `upload` |
 | `ANDROID_KEY_PASSWORD` | The password of that key (often the same as the keystore password) |
+
+### Setting up the environment
+
+Secret values can't be read back once saved, so moving them means entering them again from the
+keystore file and its passwords. A repo admin does this once, in this order. Steps 1–3 are all
+required: the environment rule checks only a tag's *name*, so without the tag ruleset anyone
+with write access (people and bots alike) could push a `v*` tag on a commit with an edited
+workflow and get the secrets.
+
+1. **Create or open the environment.** If a release ran after this workflow change and before
+   setup, GitHub has already created `android-release` *with no rules*, so check either way.
+   Settings → Environments → `android-release` (or New environment → `android-release`). Under
+   *Deployment branches and tags* choose *Selected branches and tags*, then *Add deployment
+   branch or tag rule* → **Ref type: Tag**, pattern `v*`. Add no branch rules. Releases run on
+   their tag (`refs/tags/v1.0.11`), so they pass; a `pull_request` or branch run of the same job
+   is refused before any secret is handed over. From a terminal instead:
+
+   ```sh
+   echo '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' |
+     gh api -X PUT repos/aviarytech/boop/environments/android-release --input -
+   gh api -X POST repos/aviarytech/boop/environments/android-release/deployment-branch-policies \
+     -f name='v*' -f type=tag
+   ```
+
+   Check it: this must print exactly `tag:v*`.
+
+   ```sh
+   gh api repos/aviarytech/boop/environments/android-release/deployment-branch-policies \
+     --jq '.branch_policies[] | "\(.type):\(.name)"'
+   ```
+
+2. **Protect `v*` tags with a ruleset.** Settings → Rules → Rulesets → New ruleset → *New tag
+   ruleset*. Name `Release tags (v*)`, Enforcement status **Active**, Bypass list: *Repository
+   admin* only. Target tags: *Add target* → *Include by pattern* → `v*`. Tick **Restrict
+   creations**, **Restrict updates** and **Restrict deletions**, then Create. Only admins can
+   then create, move or delete a release tag, and so only admins can start a run that reaches
+   the environment. From a terminal instead:
+
+   ```sh
+   gh api -X POST repos/aviarytech/boop/rulesets --input - <<'JSON'
+   {
+     "name": "Release tags (v*)",
+     "target": "tag",
+     "enforcement": "active",
+     "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+     "rules": [ { "type": "creation" }, { "type": "update" }, { "type": "deletion" } ],
+     "bypass_actors": [ { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" } ]
+   }
+   JSON
+   ```
+
+   (`actor_id` 5 is the built-in *Repository admin* role.) Check it: `gh api
+   repos/aviarytech/boop/rulesets --jq '.[] | "\(.name) \(.target) \(.enforcement)"'` lists
+   `Release tags (v*) tag active`. A non-admin who publishes a release with a new `v*` tag is
+   now refused; publish releases as an admin.
+
+3. **Add the four secrets to the environment** (*Environment secrets* → *Add secret*), or from a
+   terminal in the folder holding `upload.jks`:
+
+   ```sh
+   base64 -i upload.jks | gh secret set ANDROID_KEYSTORE_BASE64 --env android-release --repo aviarytech/boop
+   gh secret set ANDROID_KEYSTORE_PASSWORD --env android-release --repo aviarytech/boop   # prompts for the value
+   gh secret set ANDROID_KEY_ALIAS --env android-release --repo aviarytech/boop
+   gh secret set ANDROID_KEY_PASSWORD --env android-release --repo aviarytech/boop
+   gh secret list --env android-release --repo aviarytech/boop                            # expect all four
+   ```
+
+4. **Delete the repository-level copies**, so PR runs can't reach them any more:
+
+   ```sh
+   for s in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+     gh secret delete "$s" --repo aviarytech/boop
+   done
+   gh secret list --repo aviarytech/boop | grep ANDROID_   # expect no output
+   ```
+
+   Do this after step 3: while a repository copy exists, the environment job still falls back
+   to it, so the order never leaves a release without a key.
+
+5. **Optional: required reviewer**, on top of step 2, not instead of it. In the environment,
+   tick *Required reviewers* and add Brian. Each release's Android job then waits for approval
+   (iOS doesn't). A waiting job is easy to approve by reflex, which is why the tag ruleset is the
+   required control. Approve within a day: the job downloads the web build artifact, which is
+   kept for one day.
+
+If the repository copies were ever exposed (a PR run printed them, say), treat the upload key as
+leaked: on this public repo the log was readable by anyone. Make a new upload key and ask Google
+Play support to reset the upload key.
 
 To make a new upload key (keep the file and passwords out of the repo):
 
