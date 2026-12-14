@@ -1397,6 +1397,8 @@ export function ListView() {
             key={issue._localKey ?? issue._id}
             item={issue}
             boardName={list.name}
+            bots={list.boardBots}
+            manageBots={userIsOwner && hasOwnCategories(list.itemCategories) && (list.boardSetUpAt !== undefined || list.itemViewMode === "board")}
             items={items}
             categories={listItemCategories}
             needsLabel={needsLabel}

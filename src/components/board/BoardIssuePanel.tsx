@@ -1,3 +1,4 @@
+import { botLabel, type BoardBot } from "../../../shared/boardBots";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "../../../convex/_generated/api";
 import { EDIT_DESCRIPTION_MAX, NAME_MAX } from "../../../convex/lib/itemFields";
@@ -20,6 +21,8 @@ interface Props {
   items: OptimisticItem[];
   categories?: Category[];
   boardName: string;
+  bots?: BoardBot[];
+  manageBots: boolean;
   did: string;
   ownerDid: string;
   needsLabel: string;
@@ -43,7 +46,7 @@ function Property({ label, icon, children }: { label: string; icon: IconName; ch
 }
 
 export default function BoardIssuePanel({
-  item, items, categories, boardName, did, ownerDid, needsLabel, canEdit, onMore, onClose,
+  item, items, categories, boardName, bots = [], manageBots, did, ownerDid, needsLabel, canEdit, onMore, onClose,
 }: Props) {
   const backdropPress = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -52,13 +55,16 @@ export default function BoardIssuePanel({
   const { queueMutation, isOnline } = useOffline();
   const editItem = useMutation(api.items.editItem);
   const tags = useQuery(api.tags.getListTags, { listId: item.listId });
+  const setBoardBot = useMutation(api.assignees.setBoardBot);
+  const [botName, setBotName] = useState("");
+  const [savingBot, setSavingBot] = useState(false);
   const assigned = assigneesOf(item);
   const participants = [...new Set([
-    did, ownerDid, item.createdByDid, ...items.flatMap(assigneesOf),
+    did, ownerDid, item.createdByDid, ...items.flatMap(assigneesOf), ...bots.map(bot => bot.assigneeDid),
     ...(item.checkedByDid ? [item.checkedByDid] : []),
   ])];
-  const users = useQuery(api.users.getUsersByDids, { dids: participants });
-  const display = (id: string) => users?.[id]?.displayName || (id === did ? "You" : id.slice(-8));
+  const users = useQuery(api.users.getUsersByDids, { dids: participants.filter(id => !botLabel(id)) });
+  const display = (id: string) => botLabel(id) || users?.[id]?.displayName || (id === did ? "You" : id.slice(-8));
   const columns = useMemo(() => groupBoard(items, categories), [items, categories]);
   const column = columns.find(c => c.items.includes(item))?.category;
   const status = useCardStatus(item, column?.name ?? NO_COLUMN_LABEL, now);
@@ -90,6 +96,19 @@ export default function BoardIssuePanel({
     void save(fields).catch(() => setNotice("Couldn’t update this card. Try again."));
   }
 
+  async function updateBot(name: string, remove = false) {
+    setSavingBot(true);
+    try {
+      const { error } = await setBoardBot({ listId: item.listId, name, remove });
+      setNotice(error ?? (remove ? "Bot removed" : "Bot added. Select it to assign this card."));
+      if (!remove && !error) setBotName("");
+    } catch {
+      setNotice("Couldn’t update the board bots. Try again.");
+    } finally {
+      setSavingBot(false);
+    }
+  }
+
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(window.location.href);
@@ -101,7 +120,7 @@ export default function BoardIssuePanel({
 
   const choices = assigned.map(id => (
     <span key={id} className="flex min-w-0 items-center gap-2">
-      <AssigneeMark name={display(id)} /><span className="truncate">{display(id)}</span>
+      <AssigneeMark name={display(id)} kind={botLabel(id) ? "agent" : "person"} /><span className="truncate">{display(id)}</span>
     </span>
   ));
 
@@ -186,6 +205,26 @@ export default function BoardIssuePanel({
                     <span className="truncate">{display(id)}</span>
                   </label>
                 ))}
+                {manageBots && (
+                  <details className="mt-1 border-t border-[var(--boop-line)] text-sm">
+                    <summary className="cursor-pointer px-2 py-3 font-medium">Manage bots</summary>
+                    <form className="flex gap-1" onSubmit={event => { event.preventDefault(); void updateBot(botName); }}>
+                      <input aria-label="Bot name" placeholder="Bot name" value={botName} disabled={!isOnline || savingBot}
+                        onChange={event => setBotName(event.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-[var(--boop-line)] bg-transparent px-2" />
+                      <button disabled={!botName.trim() || !isOnline || savingBot}
+                        className="min-h-11 px-2 font-medium text-[var(--boop-accent-deep)] disabled:opacity-50">Add</button>
+                    </form>
+                    {!isOnline && <p>Connect to manage bots.</p>}
+                    {bots.map(bot => (
+                      <div key={bot.assigneeDid} className="flex items-center justify-between gap-1 pl-2">
+                        <span className="truncate">{bot.name}</span>
+                        <button type="button" aria-label={`Remove ${bot.name} from board`} disabled={!isOnline || savingBot}
+                          className={action} onClick={() => void updateBot(bot.name, true)}><Icon name="x" /></button>
+                      </div>
+                    ))}
+                  </details>
+                )}
               </details>
             </Property>
             <details>

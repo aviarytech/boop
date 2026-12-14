@@ -532,6 +532,16 @@ See [authentication rollout](docs/authentication-rollout.md) for the required de
 
 ### Assignments
 
+Board owners can add bots by name under **Assignee → Manage bots** on a card.
+The roster is visible to list readers, including readers of published lists.
+Bots are labels with no account or access. The owner can remove an unused bot
+after unassigning it from all cards.
+
+Read `list.boardBots` (default `[]`) from `GET /api/v1/lists/items?listId=…`.
+Each entry has `name` and `assigneeDid`. Pass the returned `assigneeDid` unchanged
+to assign or unassign alongside people. The `boop:bot:` prefix is reserved.
+Adding an unknown or different board’s bot returns 403.
+
 Multiple assignees are supported. Existing endpoints retain their shapes:
 
 - `POST /api/assignees/assign` — `{ itemId, assigneeDid }` adds one membership.

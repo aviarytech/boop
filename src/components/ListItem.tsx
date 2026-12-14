@@ -1,3 +1,4 @@
+import { botLabel } from "../../shared/boardBots";
 /**
  * Component for a single item in a list.
  *
@@ -371,10 +372,10 @@ export const ListItem = memo(function ListItem({
             <span
               className="text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 inline-flex items-center gap-0.5 bg-[var(--boop-panel)] text-[var(--boop-muted)]"
               key={assigneeDid}
-              title={`Assigned to ${assigneeDid}`}
+              title={`Assigned to ${botLabel(assigneeDid) ?? assigneeDid}`}
             >
               <Icon name="user" className="w-3 h-3" />
-              {assigneeDid === userDid ? "You" : assigneeDid.length > 12 ? `…${assigneeDid.slice(-8)}` : assigneeDid}
+              {botLabel(assigneeDid) ?? (assigneeDid === userDid ? "You" : assigneeDid.length > 12 ? `…${assigneeDid.slice(-8)}` : assigneeDid)}
             </span>
           ))}
           {/* Attachments indicator */}

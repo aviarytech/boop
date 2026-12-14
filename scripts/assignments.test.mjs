@@ -439,3 +439,49 @@ test('Explorer reads zero item documents or item bytes across multiple lists wit
   assert.deepEqual({queries:usage.itemQueries,gets:usage.itemGets,documents:usage.itemDocuments,bytes:usage.itemBytes},{queries:0,gets:0,documents:0,bytes:0});
   assert.ok(usage.returnedBytes<16*1024,'only compact metadata and assignment rows are returned from storage');
 });
+
+test('only signed-in owners can register bots on boards, with normalized unique names', async () => {
+  const f = await fixture();
+  const args = { listId: 'L1', name: ' Développeur ' };
+  const add = (params = args, who = f.owner) => f.call('assignees', 'setBoardBot', params, who);
+  await assert.rejects(add(), /Resource unavailable/);
+  await f.ctx.db.patch('L1', { itemCategories: [{ id:'other', name:'Other', order:0, emoji:'' }], boardSetUpAt:1 });
+  await assert.rejects(add(args, f.collaborator), /Resource unavailable/);
+  await f.ctx.db.insert('agentApiKeys', { ownerDid:f.owner.user.did, keyHash:createHash('sha256').update('wildcard').digest('hex'), scopes:['*'] });
+  await assert.rejects(modules.assignees.setBoardBot._handler(f.ctx, { ...args, apiKey:'wildcard' }), /Resource unavailable/);
+  for (const name of [' ', 'a:b', 'x'.repeat(65)]) assert.ok((await add({ ...args, name })).error);
+  assert.equal((await add()).error, null);
+  assert.ok((await add({ ...args, name:'DÉVELOPPEUR'.normalize('NFD') })).error);
+  assert.deepEqual(f.rows.lists[0].boardBots.map(b => b.name), ['Développeur']);
+  assert.equal(f.rows.users.length, 2);
+  assert.equal(f.rows.listGrants.length, 1);
+});
+
+test('picker and scoped API share board-local bots without disturbing human assignments', async () => {
+  const f = await fixture();
+  await f.ctx.db.patch('L1', { itemCategories: [{ id:'other', name:'Other', order:0, emoji:'' }], itemViewMode:'board' });
+  const args = { listId:'L1', name:'Loupe' };
+  await f.call('assignees', 'setBoardBot', args);
+  await f.ctx.db.insert('agentApiKeys', { ownerDid:f.collaborator.user.did, keyHash:createHash('sha256').update('editor').digest('hex'), scopes:['items:read','items:write'] });
+  const headers = { 'X-API-Key':'editor', 'Content-Type':'application/json' };
+  const read = await modules.agentReadHttp.getListWithItems._handler(f.ctx, new Request('https://example.test/api/v1/lists/items?listId=L1', {headers}));
+  const [{ name, assigneeDid }] = (await read.json()).list.boardBots;
+  assert.equal(name, args.name);
+  const post = (fn, did) => modules.assigneesHttp[fn]._handler(f.ctx, new Request('https://example.test/', {
+    method:'POST', headers, body:JSON.stringify({itemId:'I1', assigneeDid:did}),
+  }));
+  const person = f.owner.user.did;
+  await f.call('items','updateItem',{itemId:'I1',assigneeDids:[person, assigneeDid]}, f.collaborator);
+  assert.equal((await post('assignItem', assigneeDid)).status, 200);
+  assert.equal(f.rows.itemAssignees.length, 2);
+  assert.ok((await f.call('assignees', 'setBoardBot', { ...args, remove:true })).error);
+  assert.equal((await post('unassignItem', assigneeDid)).status, 200);
+  assert.deepEqual(await dids(f), [person]);
+  assert.equal((await post('assignItem', 'boop:bot:L2:Loupe')).status, 403);
+  await assert.rejects(f.call('items','updateItem',{itemId:'I1',assigneeDids:['boop:bot:L1:Unknown']}), /Resource unavailable/);
+  assert.equal((await post('assignItem', assigneeDid)).status, 200);
+  assert.deepEqual(await dids(f), [assigneeDid, person].sort());
+  await f.call('assignees','unassignItem',{itemId:'I1',assigneeDid});
+  assert.equal((await f.call('assignees','setBoardBot',{ ...args, remove:true })).error, null);
+  assert.equal((await post('assignItem', assigneeDid)).status, 403);
+});

@@ -1,3 +1,4 @@
+import { botLabel } from "../../../shared/boardBots";
 /**
  * One card on the Board (spec §6). The body is a button labelled with the
  * whole card ("<title>. In review. Assigned to Loupe. Due today."), stretched
@@ -33,7 +34,7 @@ export function AssigneeMarks({ dids, names, max = 2, size = 22 }: { dids: strin
   return (
     <span className="flex flex-none items-center" aria-hidden="true">
       {shown.map((did, i) => (
-        <AssigneeMark key={did} name={names[did] ?? "?"} size={size} overlap={i > 0} />
+        <AssigneeMark key={did} kind={botLabel(did) ? "agent" : "person"} name={names[did] ?? "?"} size={size} overlap={i > 0} />
       ))}
       {extra > 0 && (
         <span className="-ml-1 inline-flex items-center justify-center rounded-full bg-[var(--boop-panel)] px-1 text-[11px] font-semibold tabular-nums text-[var(--boop-muted)] ring-1 ring-[var(--boop-line)]" style={{ height: size, minWidth: size }}>
@@ -46,8 +47,7 @@ export function AssigneeMarks({ dids, names, max = 2, size = 22 }: { dids: strin
 
 /**
  * Stamp grammar: a person is a round mark (accent-soft fill, accent ring); an
- * agent is a square, radius 5, agent-ink ring. Users carry no agent flag yet,
- * so every assignee renders as a person until one exists.
+ * agent is a square, radius 5, agent-ink ring.
  */
 export function AssigneeMark({ name, kind = "person", size = 22, overlap }: { name: string; kind?: "person" | "agent"; size?: number; overlap?: boolean }) {
   const initial = (name.trim()[0] ?? "?").toUpperCase();

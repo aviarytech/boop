@@ -1,3 +1,4 @@
+import { botLabel } from "../../shared/boardBots";
 import { localMidnight } from "../lib/localDate";
 import { retainItemDraft } from "../lib/offline";
 import { randomId } from "../lib/randomId";
@@ -93,7 +94,7 @@ export function ItemDetailsModal({
   const participantDids = useMemo(() => {
     const dids = new Set<string>([userDid, item.createdByDid]);
     if (item.checkedByDid) dids.add(item.checkedByDid);
-    for (const did of assigneeDids) dids.add(did);
+    for (const did of assigneeDids) if (!botLabel(did)) dids.add(did);
     (comments ?? []).forEach((comment) => dids.add(comment.userDid));
     return Array.from(dids);
   }, [comments, assigneeDids, item.checkedByDid, item.createdByDid, userDid]);
@@ -287,8 +288,8 @@ export function ItemDetailsModal({
             className="w-full px-3 py-2 bg-[var(--boop-panel)] border border-[var(--boop-line)] rounded-lg text-sm text-[var(--boop-ink)] focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50"
           >
             <option value="">Add assignee…</option>
-            {participantDids.filter(did => !assigneeDids.includes(did)).map((did) => {
-              const label = participantProfiles?.[did]?.displayName ?? `${did.slice(0, 8)}…`;
+            {[...participantDids, ...(list?.boardBots ?? []).map(bot => bot.assigneeDid)].filter(did => !assigneeDids.includes(did)).map((did) => {
+              const label = botLabel(did) ?? participantProfiles?.[did]?.displayName ?? `${did.slice(0, 8)}…`;
               return (
                 <option key={did} value={did}>
                   {label}
@@ -299,8 +300,8 @@ export function ItemDetailsModal({
           <div className="flex flex-wrap gap-2 mt-2">
             {assigneeDids.length === 0 && <span className="text-xs text-gray-500">Unassigned</span>}
             {assigneeDids.map(did => <span key={did} className="inline-flex max-w-full min-w-0 items-center text-xs rounded-full bg-[var(--boop-panel)] px-2 py-1" title={did}>
-              <span className="min-w-0 truncate" title={participantProfiles?.[did]?.displayName ?? did}>{participantProfiles?.[did]?.displayName ?? (did.length > 28 ? `${did.slice(0, 16)}…${did.slice(-8)}` : did)}</span>
-              {canEdit && <button type="button" aria-label={`Remove assignee ${did}`} className="ml-2 shrink-0" onClick={() => setDraft("assigneeDids", assigneeDids.filter(value => value !== did))}>×</button>}
+              <span className="min-w-0 truncate" title={botLabel(did) ?? participantProfiles?.[did]?.displayName ?? did}>{botLabel(did) ?? participantProfiles?.[did]?.displayName ?? (did.length > 28 ? `${did.slice(0, 16)}…${did.slice(-8)}` : did)}</span>
+              {canEdit && <button type="button" aria-label={`Remove assignee ${botLabel(did) ?? did}`} className="ml-2 shrink-0" onClick={() => setDraft("assigneeDids", assigneeDids.filter(value => value !== did))}>×</button>}
             </span>)}
           </div>
         </div>

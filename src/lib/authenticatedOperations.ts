@@ -10,6 +10,7 @@ export const authenticatedOperations = new Set([
   api.agentEnrollment.revokeEnrollmentCode,
   api.assignees.assignItem,
   api.assignees.getItemAssignees,
+  api.assignees.setBoardBot,
   api.assignees.unassignItem,
   api.attachments.addAttachment,
   api.attachments.generateUploadUrl,
