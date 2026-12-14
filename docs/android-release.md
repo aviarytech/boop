@@ -46,8 +46,7 @@ skips with a warning, and the rest of the release (iOS) is unaffected.
 Secret values can't be read back once saved, so moving them means entering them again from the
 keystore file and its passwords. A repo admin does this once, in this order. Steps 1–3 are all
 required: the environment rule checks only a tag's *name*, so without the tag ruleset anyone
-with write access (people and bots alike) could push a `v*` tag on a commit with an edited
-workflow and get the secrets.
+with write access could push a `v*` tag on a commit with an edited workflow and get the secrets.
 
 1. **Create or open the environment.** If a release ran after this workflow change and before
    setup, GitHub has already created `android-release` *with no rules*, so check either way.
@@ -72,16 +71,20 @@ workflow and get the secrets.
    ```
 
 2. **Protect `v*` tags with a ruleset.** Settings → Rules → Rulesets → New ruleset → *New tag
-   ruleset*. Name `Release tags (v*)`, Enforcement status **Active**, Bypass list: *Repository
-   admin* only. Target tags: *Add target* → *Include by pattern* → `v*`. Tick **Restrict
-   creations**, **Restrict updates** and **Restrict deletions**, then Create. Only admins can
-   then create, move or delete a release tag, and so only admins can start a run that reaches
-   the environment. From a terminal instead:
+   ruleset*. Name it `Release tags v* (admins only)`. Set enforcement to **Active** and add
+   only *Repository admin* to the bypass list. Under *Target tags*, choose *Add target* →
+   *Include by pattern* → `v*`. Tick **Restrict creations**, **Restrict updates** and
+   **Restrict deletions**, then Create.
+
+   Only admins can create, move or delete a release tag. **Tag only reviewed commits.**
+   The workflow at the tagged commit can access the `android-release` signing secrets.
+
+   To create the ruleset from a terminal instead, run:
 
    ```sh
    gh api -X POST repos/aviarytech/boop/rulesets --input - <<'JSON'
    {
-     "name": "Release tags (v*)",
+     "name": "Release tags v* (admins only)",
      "target": "tag",
      "enforcement": "active",
      "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
@@ -93,8 +96,7 @@ workflow and get the secrets.
 
    (`actor_id` 5 is the built-in *Repository admin* role.) Check it: `gh api
    repos/aviarytech/boop/rulesets --jq '.[] | "\(.name) \(.target) \(.enforcement)"'` lists
-   `Release tags (v*) tag active`. A non-admin who publishes a release with a new `v*` tag is
-   now refused; publish releases as an admin.
+   `Release tags v* (admins only) tag active`. Publish releases with new `v*` tags as an admin.
 
 3. **Add the four secrets to the environment** (*Environment secrets* → *Add secret*), or from a
    terminal in the folder holding `upload.jks`:
@@ -125,9 +127,9 @@ workflow and get the secrets.
    required control. Approve within a day: the job downloads the web build artifact, which is
    kept for one day.
 
-If the repository copies were ever exposed (a PR run printed them, say), treat the upload key as
-leaked: on this public repo the log was readable by anyone. Make a new upload key and ask Google
-Play support to reset the upload key.
+If the repository copies were ever exposed (for example, in a public PR log), treat the
+upload key as leaked. Boop isn't on Google Play yet, so generate a new upload key and
+replace the four `android-release` secrets as described in step 3.
 
 To make a new upload key (keep the file and passwords out of the repo):
 
