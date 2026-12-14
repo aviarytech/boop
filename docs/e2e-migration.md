@@ -11,8 +11,8 @@ All **113 tests across 15 files** from the pre-deletion suite now run through
 **116 browser tests total**. Unit/component tests in `scripts/` and `src/`
 remain under Bun.
 
-These are the counts at the migration (October 2026), and the table below
-keeps them. The suite has grown since: on 13 December 2026, `e2e list` on
+These are the counts at the migration (October 2026); the table below lists
+the 113 migrated tests. The suite has grown since: on 13 December 2026, `e2e list` on
 `main` (798f486) selects **169 tests across 20 files**.
 
 ## Coverage map

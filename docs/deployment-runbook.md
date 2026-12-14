@@ -230,18 +230,27 @@ The 60-second `pollPendingCustomHostnames` cron picks up new hostnames and walks
 
 **If errors spike after deploy:** roll back immediately (see sections 3–4), then debug in staging.
 
-### One-time cleanup after the action-receipts removal (#314)
+---
+
+## 7. One-time cleanup after the action-receipts removal (#314)
 
 Boop action receipts (#312) were removed again by #314. If receipts or the
-`boop-service` DID were ever set up on a deployment, clear what they left
-behind on that deployment:
+`boop-service` DID were ever set up, clear what they left behind on each
+deployment where they were (dev, PR previews, prod):
 
-- [ ] Unset `ACTION_RECEIPTS_ENABLED` and every `TURNKEY_RECEIPT_API_*`
-      variable in the Convex environment. Nothing reads them any more.
-- [ ] Delete any `didLogs` row at path `boop-service` (written by the removed
-      `serviceDid:publish`). Convex's `/d/` route would otherwise keep serving it.
-- [ ] Delete the Turnkey service-DID key, if one was created.
+- [ ] **Convex environment** (dashboard → Settings → Environment Variables):
+      unset `ACTION_RECEIPTS_ENABLED` and every `TURNKEY_RECEIPT_API_*`
+      variable. Nothing reads them any more.
+- [ ] **Service DID log** (dashboard → Data → `didLogs`, filter `path` =
+      `boop-service`): delete the row written by the removed
+      `serviceDid:publish`. Convex's `/d/` route would otherwise keep serving it.
+- [ ] **Turnkey** (parent org): delete what the service-DID setup created: the
+      `boop-service-did` wallet (its update and receipt keys), the API-only
+      receipt-signer user with its API key, and the policies applied from
+      `docs/turnkey/boop-receipt-signer-policies.json` (removed by #314).
 
 The schema no longer has `actionRecords.receipt`, so Convex refuses the deploy
-while any row still has one. Any `receipts.issueForRecords` job that was queued
-before the deploy fails once the function is gone; that failure is expected.
+while any row still has one. If the #314 deploy was refused, clear `receipt` on
+those `actionRecords` rows in the Convex dashboard, then redeploy. Any
+`receipts.issueForRecords` job queued before the deploy fails once the function
+is gone; that failure is expected.
