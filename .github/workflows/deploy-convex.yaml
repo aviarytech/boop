@@ -21,6 +21,8 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # Production deploy key lives in this environment, which only `main` can use.
+    environment: convex-production
     steps:
       - uses: actions/checkout@v4
 

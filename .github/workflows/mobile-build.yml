@@ -28,13 +28,12 @@ jobs:
         run: npm ci
 
       - name: Generate Convex types
-        # continue-on-error so runs without CONVEX_DEPLOY_KEY fall back to committed generated types.
-        # Pull requests never get the production key: this step runs after `npm ci` of the PR's own
-        # code, so any install script or changed dependency in a PR could read it.
+        # No deploy key here on any event: codegen fails softly and the build uses the committed
+        # convex/_generated types. The production key lives only in the `convex-production`
+        # environment (main only), used by deploy-convex.yaml. Don't add `environment:` to this
+        # job: it runs on pull_request and release tags, which that environment rejects.
         continue-on-error: true
         run: npx convex codegen
-        env:
-          CONVEX_DEPLOY_KEY: ${{ github.event_name != 'pull_request' && secrets.CONVEX_DEPLOY_KEY || '' }}
 
       - name: Build web app
         # The native apps have no server to inject env at runtime, so everything the app reads
