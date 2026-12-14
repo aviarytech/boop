@@ -13,6 +13,14 @@ Off by default. When it's off, the button and the Settings section aren't built 
 - **Accounts are keyed on (iss, sub).** Boop never looks up, merges or links accounts by
   email (R7.15). Boop asks 1Keep for `openid` only and never reads an email claim.
 - One 1Keep per Boop account and one Boop account per 1Keep.
+- **Link email.** When a 1Keep is newly linked, Boop emails the account's own address (through
+  Resend, from `brian@boop.ad`): which account, when, and how to unlink it (sign in with the
+  email code, then Settings → 1Keep → Unlink). A linked 1Keep can sign in, so a link made from
+  a borrowed or stolen session must not go unnoticed. The email holds no link that acts on the
+  account. It is sent once per link (a Resend idempotency key), never on sign-in, and never when
+  that 1Keep was already linked to the account. Without `RESEND_API_KEY` it is skipped and the
+  server logs that. The address is read only to send to it, never to find an account
+  (`convex/oneKeepMail.ts`).
 
 ## How the flow works
 
@@ -86,12 +94,15 @@ the code (Vigie's review of #337). An https link is claimed only by the real app
 
 - iOS: Universal Links. The path is in `public/.well-known/apple-app-site-association`, and
   the app already has the `applinks:boop.ad` entitlement.
-- Android: a verified App Link (`autoVerify`) in the manifest. This only works once
-  `public/.well-known/assetlinks.json` has the real release signing certificate's SHA-256
-  fingerprint; today it holds a placeholder. Until then, Android 12 and later open the link
-  in the browser. Android 7–11 (boop's minSdk is 24) show a chooser instead, and any app that
-  declares the link can appear in it. That is why `ONEKEEP_NATIVE` stays off until the
-  fingerprint is in and both files are served from boop.ad.
+- Android: a verified App Link (`autoVerify`) in the manifest. It needs the SHA-256 of the
+  certificate the installed app is signed with in `public/.well-known/assetlinks.json`, which
+  now holds `0C:AE:F0:70:…:38:D8:03:D0`. With Google Play App Signing, apps installed from
+  Play are signed with Google's app-signing key, not the upload key, so that key's SHA-256
+  (Play Console → App integrity → App signing key certificate) must be in the list. Until the
+  right fingerprint is live on boop.ad, Android 12 and later open the link in the browser, and
+  Android 7–11 (boop's minSdk is 24) show a chooser in which any app that declares the link can
+  appear. That is why `ONEKEEP_NATIVE` stays off until a Play-installed build verifies the link
+  (`adb shell pm get-app-links ad.boop.app` shows `boop.ad: verified`).
 
 Opened in a browser instead, `/auth/1keep/app` shows "Finish in the boop app" and drops the
 code (it is useless without the app's verifier). In the app, `src/lib/deeplinks.ts` sends it
@@ -145,6 +156,8 @@ in any case, at any depth, and drop the `#…` from any `scheme://` URL or `/pat
 - `scripts/onekeep-http.test.mjs` runs the HTTP handlers against a small in-process 1Keep:
   `prompt=login`/`max_age=0` on links only, a link refused when `auth_time` is missing or
   older than the flow, sign-in unchanged, and `ONEKEEP_NATIVE`.
+- `scripts/onekeep-link-mail.test.mjs` covers the link email (address, idempotency key, no
+  acting link, skips and failures without logging the address) and `assetlinks.json`.
 - `src/__tests__/oneKeepPages.test.tsx`: `/auth/1keep/app` goes to /login while the switch is off.
 - `scripts/onekeep-live-check.ts` is an end-to-end check against a **real** 1Keep service on
   a random loopback port, with a **local** Convex backend. To run it:

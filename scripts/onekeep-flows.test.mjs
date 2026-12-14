@@ -66,7 +66,9 @@ function fixture() {
     };
     return q;
   };
+  const scheduled = [];
   const ctx = {
+    scheduler: { runAfter: async (ms, ref, args) => { scheduled.push([ms, getFunctionName(ref), args]); } },
     db: {
       query,
       get: async id => locate(id)[1] ?? null,
@@ -75,7 +77,7 @@ function fixture() {
       delete: async id => { const [rows, row] = locate(id); rows.splice(rows.indexOf(row), 1); },
     },
   };
-  return { ctx, tables };
+  return { ctx, tables, scheduled };
 }
 
 const call = (fn, ctx, args) => fn._handler(ctx, args);
@@ -277,4 +279,32 @@ test('a flow claimed at the callback reports its intent and start, for the link 
   const claim = await call(oneKeep.claimCallbackInternal, ctx, { state: flow.state });
   assert.equal(claim.intent, 'link');
   assert.equal(claim.startedAt, tables.oneKeepFlows[0].createdAt);
+});
+
+test('a new link emails the account once; sign-in, a repeat link and refused links send nothing', async () => {
+  const { ctx, tables, scheduled } = fixture();
+  // Two link flows for the same 1Keep started before either finished (two tabs).
+  const link = await returnedFlow(ctx, { intent: 'link', platform: 'web', authToken: alice.authToken });
+  const again = await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken });
+  assert.deepEqual(await redeem(ctx, link, alice.authToken), { kind: 'linked' });
+  const linkedAt = tables.oneKeepLinks[0].linkedAt;
+  assert.deepEqual(scheduled, [[0, 'oneKeepMail:sendLinkNotice', { userId: alice.user._id, linkedAt }]]);
+
+  // The second one finds it already linked to this account: no second email.
+  assert.deepEqual(await redeem(ctx, again, alice.authToken), { kind: 'linked' });
+  // A new link flow can't start while it is linked.
+  assert.equal((await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken })).created.status, 409);
+  // Signing in with it sends nothing either.
+  assert.equal((await redeem(ctx, await returnedFlow(ctx))).kind, 'signin');
+  // The same 1Keep tried on another account: refused, nothing sent.
+  const other = await returnedFlow(ctx, { intent: 'link', authToken: bob.authToken });
+  assert.equal((await redeem(ctx, other, bob.authToken)).status, 409);
+  assert.equal(scheduled.length, 1);
+});
+
+test('a link redeemed by the wrong session sends no email', async () => {
+  const { ctx, scheduled } = fixture();
+  const f = await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken });
+  assert.equal((await redeem(ctx, f, alice2.authToken)).kind, 'error');
+  assert.deepEqual(scheduled, []);
 });

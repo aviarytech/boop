@@ -207,7 +207,11 @@ export const redeemInternal = internalMutation({
     if (mine.some(l => l.iss === flow.iss)) return { kind: "error", status: 409, error: "This account already has a 1Keep. Unlink it first." };
     // Links under an earlier issuer are dead; replace them rather than keep both.
     for (const stale of mine) await ctx.db.delete(stale._id);
-    await ctx.db.insert("oneKeepLinks", { iss: flow.iss, sub: flow.sub, userId: found.user._id, linkedAt: Date.now() });
+    const linkedAt = Date.now();
+    await ctx.db.insert("oneKeepLinks", { iss: flow.iss, sub: flow.sub, userId: found.user._id, linkedAt });
+    // Tell the account by email (convex/oneKeepMail.ts). Only for a new link,
+    // never when this 1Keep was already linked here.
+    await ctx.scheduler.runAfter(0, internal.oneKeepMail.sendLinkNotice, { userId: found.user._id, linkedAt });
     return { kind: "linked" };
   },
 });
