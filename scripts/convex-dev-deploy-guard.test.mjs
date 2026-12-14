@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, symlinkSync } from "node:fs";
+import { readFileSync, readdirSync, mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -232,17 +232,12 @@ describe("dev and production Convex workflows stay apart", () => {
     assert.match(prod, /\nconcurrency:\n  group: convex-prod-deploy\n  cancel-in-progress: false\n/);
   });
 
-  test("pull-request builds never get the production deploy key", () => {
-    const mobile = readFileSync(".github/workflows/mobile-build.yml", "utf8");
-    const steps = mobile.split(/\n(?=      - )/);
-    const withKey = steps.filter((s) => s.includes("secrets.CONVEX_DEPLOY_KEY"));
-    assert.ok(withKey.length > 0);
-    for (const step of withKey) {
-      assert.match(step, /\n        if: github\.event_name != 'pull_request'\n/, step.split("\n")[0]);
-    }
-    // No workflow other than the two Convex deploys and mobile-build reads the key.
-    for (const f of ["deploy-convex-dev.yml"]) {
-      assert.ok(!readFileSync(`.github/workflows/${f}`, "utf8").includes("secrets.CONVEX_DEPLOY_KEY"));
-    }
+  test("only the production deploy reads the production key, and never on a pull request", () => {
+    const readers = readdirSync(".github/workflows")
+      .filter((f) => readFileSync(`.github/workflows/${f}`, "utf8").includes("secrets.CONVEX_DEPLOY_KEY"));
+    assert.deepEqual(readers, ["deploy-convex.yaml"]);
+    const on = prod.slice(prod.indexOf("\non:\n"), prod.indexOf("\njobs:\n"));
+    assert.ok(!/pull_request/.test(on), "deploy-convex.yaml must not run on pull requests");
+    assert.match(prod, /\n    environment: convex-production\n/);
   });
 });
