@@ -106,7 +106,10 @@ async function seed(options) {
     ...(item.tags?.length ? { tags: item.tags.map(tagIdOf) } : {}),
     ...(item.checked ? { checkedByDid: user.did, checkedAt: i + 1 } : {}),
   }));
-  const account = { key, token, options, lists, items, tags, published: options.published ?? false,
+  const comments = (options.comments ?? []).map((c, i) => ({
+    ...c, _id: `comments:mock${i}`, _creationTime: i + 1, createdAt: Date.now(), userDid: user.did,
+  }));
+  const account = { key, token, options, lists, items, tags, comments, published: options.published ?? false,
     sequence: 0, receipts: [], calls: [], errors: [], refusals: [], nextId: 0, offline: false, dropReplayResponses: 0,
     actionRecords: [], heldBoardSetups: [] };
   for (const list of lists) await recordAction(account, { action: 'list.created', subject: { createdAt: list.createdAt },
@@ -186,9 +189,10 @@ function query(account, path, args) {
     case 'categories:getUserCategories':
     case 'templates:getPublicTemplates':
     case 'templates:getUserTemplates':
+    case 'attachments:getAttachmentUrls':
     case 'bitcoinAnchors:getItemAnchors':
-    case 'items:getSubItems':
-    case 'comments:getItemComments': return [];
+    case 'items:getSubItems': return [];
+    case 'comments:getItemComments': return account.comments.filter(c => c.itemId === args.itemId);
     case 'tags:getListTags': return account.tags.filter(t => t.listId === args.listId);
     default: throw new Error(`Unimplemented fixture query: ${path}`);
   }
@@ -296,6 +300,12 @@ async function apply(account, endpoint, args) {
       account.lists = account.lists.filter(l => l._id !== args.listId);
       account.actionRecords = account.actionRecords.filter(r => r.listId !== args.listId);
       break;
+    case 'comments:addComment': {
+      result = `comments:reply${++account.nextId}`;
+      account.comments.push({ _id: result, _creationTime: Date.now(), itemId: args.itemId,
+        userDid: user.did, createdAt: Date.now(), text: args.text });
+      break;
+    }
     case 'items:addItem': {
       result = `items:created${++account.nextId}`;
       account.items.push({ _id: result, _creationTime: Date.now(), listId: args.listId,

@@ -151,3 +151,24 @@ test("scheduled push dispatch rechecks grants: revoked and pending recipients an
   await call("notificationActions", "sendPushNotificationInternal", ctx.action, { ...notification, userDid: "did:viewer" });
   assert.deepEqual(effects.pushes, []);
 });
+
+test("a waiting-card alert deduplicates web subscriptions, targets only the owner and stops after exit", async () => {
+  const ctx = make();
+  const owner = "did:owner";
+  const endpoint = "https://push.invalid/owner";
+  const keys = { p256dh: "fixture", auth: "fixture" };
+  ctx.rows.pushTokens.push({ userDid: owner, platform: "web", token: endpoint, webPushKeys: keys });
+  ctx.rows.pushSubscriptions = [{ userDid: owner, endpoint, keys }, { userDid: "did:editor", endpoint: "https://push.invalid/editor", keys }];
+  ctx.rows.items[0].needsBrianTo = "Pick a date.";
+  const data = { listId: "L", itemId: "I" };
+  const push = () => call("notificationActions", "sendPushNotificationInternal", ctx.action, {
+    userDid: owner, listId: "L", ownerCard: "I", title: "Cadenas · Launch", body: "Pick a date.", data,
+  });
+  await push();
+  assert.equal(effects.pushes.length, 1);
+  assert.equal(effects.pushes[0].subscription.endpoint, endpoint);
+  assert.deepEqual(JSON.parse(effects.pushes[0].payload), { title: "Cadenas · Launch", body: "Pick a date.", data });
+  delete ctx.rows.items[0].needsBrianTo;
+  await push();
+  assert.equal(effects.pushes.length, 1);
+});

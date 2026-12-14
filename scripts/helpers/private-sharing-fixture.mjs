@@ -63,22 +63,26 @@ export function fixture(modules, { published = false } = {}) {
     delete: async id => { for (const table of Object.values(rows)) { const at = table.findIndex(r => r._id === id); if (at >= 0) table.splice(at, 1); } },
     query: table => {
       const predicates = [];
+      let newestFirst = false;
       const q = {
         withIndex: (index, fn) => {
           reads.push({ table, index });
           const b = {
-            eq: (key, value) => { predicates.push(row => row[key] === value); return b; },
+            eq: (key, value) => { predicates.push(row => key.split(".").reduce((v, k) => v?.[k], row) === value); return b; },
             gte: (key, value) => { predicates.push(row => row[key] !== undefined && row[key] >= value); return b; },
             lte: (key, value) => { predicates.push(row => row[key] === undefined || row[key] <= value); return b; },
           };
           fn?.(b); return q;
         },
-        order: () => q,
+        order: direction => { newestFirst = table === "comments" && direction === "desc"; return q; },
         filter: fn => {
           const b = { field: key => row => row[key], eq: (left, right) => row => (typeof left === "function" ? left(row) : left) === right, or: (...ps) => row => ps.some(p => p(row)), and: (...ps) => row => ps.every(p => p(row)) };
           predicates.push(fn(b)); return q;
         },
-        collect: async () => (rows[table] ?? []).filter(row => predicates.every(p => p(row))),
+        collect: async () => {
+          const found = (rows[table] ?? []).filter(row => predicates.every(p => p(row)));
+          return newestFirst ? found.reverse() : found;
+        },
         take: async count => (await q.collect()).slice(0, count),
         first: async () => (await q.collect())[0] ?? null,
         unique: async () => { const found = await q.collect(); assert.ok(found.length < 2, `Duplicate ${table}`); return found[0] ?? null; },

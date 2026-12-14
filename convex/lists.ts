@@ -382,6 +382,9 @@ export const { public: deleteList, internal: deleteListInternal, replay: deleteL
       throw resourceUnavailable();
     }
 
+    const webhook = await ctx.db.query("commentWebhooks").withIndex("by_list", q => q.eq("listId", args.listId)).unique();
+    if (webhook) await ctx.db.delete(webhook._id);
+
     // Delete all items
     const items = await ctx.db
       .query("items")

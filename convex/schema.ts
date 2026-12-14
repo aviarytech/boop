@@ -659,14 +659,24 @@ export default defineSchema({
     .index("by_site", ["siteId"])
     .index("by_site_filename", ["siteId", "fileName"]),
 
+  // Separate from lists so no list projection exposes delivery credentials.
+  commentWebhooks: defineTable({
+    listId: v.id("lists"),
+    url: v.string(),
+    secret: v.string(),
+  }).index("by_list", ["listId"]),
+
   // Comments table - threaded discussions on items
   comments: defineTable({
     itemId: v.id("items"),
     userDid: v.string(), // Author of the comment
     text: v.string(),
     credential: actingCredential,
+    agentName: v.optional(v.string()),
+    needsBrian: v.optional(v.boolean()),
     createdAt: v.number(),
   })
+    .index("by_item_agent", ["itemId", "credential.kind"])
     .index("by_item", ["itemId"])
     .index("by_user", ["userDid"]),
 
