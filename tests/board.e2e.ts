@@ -395,6 +395,19 @@ test.describe('Board view', () => {
     expect((await itemIn(scenario, 'Book the venue')).checked).toBe(true);
   });
 
+  test('focus returns to a card when a collaborator reopens it while Undo has focus', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+    const name = 'Book the venue';
+    await screen.getByRole('checkbox', 'Mark ‘Book the venue’ done').click();
+    await expect.poll(async () => (await itemIn(scenario, name)).checked).toBe(true);
+    await browser.locator('button[aria-describedby^="done-"]').focus();
+    const undo = screen.getByRole('button', 'Undo');
+    await expect(undo).toBeFocused();
+    await scenario.collaboratorEdit((await itemIn(scenario, name))._id, { checked: false });
+    await expect(undo).toHaveCount(0);
+    await expect(screen.getByRole('button', /^Book the venue\./)).toBeFocused();
+  });
+
   test('the board undo shortcut restores the last completion from the next card', async ({ screen, scenario, browser }) => {
     await openBoard(scenario, screen, browser);
     await browser.locator(await cardSelector(browser, 'Write the brief')).focus();

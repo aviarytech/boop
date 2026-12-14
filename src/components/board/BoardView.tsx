@@ -109,14 +109,26 @@ function toFullIndex(col: Column, itemId: string, visibleIndex: number): number 
   return full.indexOf(vis[vis.length - 1]) + 1;
 }
 
-function DoneToast({ cardKey, item, dismiss, undo }: {
+function DoneToast({ cardKey, item, dismiss, undo, focusCard }: {
   cardKey: string;
   item?: Item;
   dismiss: (key: string) => void;
   undo: () => void;
+  focusCard: (id: string) => void;
 }) {
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const shownId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    // A collaborator can reopen the card while its Undo button has focus.
+    // Retire this toast so a later completion can't revive it.
+    if (shownId.current && !item) {
+      if (focused && document.activeElement === document.body) focusCard(shownId.current);
+      dismiss(cardKey);
+    }
+    shownId.current = item?._id;
+  }, [cardKey, item, focused, focusCard, dismiss]);
+
   const paused = !!item && (hovered || focused);
   useEffect(() => {
     if (paused) return;
@@ -1154,6 +1166,7 @@ export function BoardView({
               cardKey={key}
               item={item}
               dismiss={dismissUndo}
+              focusCard={focusCard}
               undo={() => { if (item) void markNotDone(item._id, "original"); }}
             />
           ))}
