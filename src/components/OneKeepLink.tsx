@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { useAuth } from "../hooks/useAuth";
-import { startOneKeep } from "../lib/oneKeep";
+import { startOneKeep, unlinkThenSignOut } from "../lib/oneKeep";
 
 export function OneKeepLink() {
   const { token, logout } = useAuth();
@@ -17,6 +17,9 @@ export function OneKeepLink() {
   // session is about to be revoked, so stop the status query first (a revoked
   // session makes it throw) and sign out once the unlink lands.
   const [leaving, setLeaving] = useState(false);
+  // The unlink went through but signing out here didn't (another sign-in or
+  // sign-out was in progress): say so, never "Couldn't unlink".
+  const [signOutStuck, setSignOutStuck] = useState(false);
   const status = useQuery(api.oneKeep.linkStatus, token && !leaving ? { authToken: token } : "skip");
   const unlink = useMutation(api.oneKeep.unlink);
   const [busy, setBusy] = useState(false);
@@ -27,6 +30,22 @@ export function OneKeepLink() {
   // screen-reader focus to the question itself.
   useEffect(() => { if (confirming) question.current?.focus(); }, [confirming]);
 
+  const goToSignIn = async () => {
+    try { await logout(); }
+    catch { window.location.assign("/login"); }
+  };
+
+  if (leaving && signOutStuck) {
+    return (
+      <div className="flex items-center justify-between gap-3" role="status">
+        <p className="text-sm text-[var(--boop-muted)]">1Keep is unlinked and you're signed out on this device.</p>
+        <button type="button" onClick={goToSignIn}
+          className="shrink-0 px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--boop-line)] bg-[var(--boop-card)] text-[var(--boop-ink)] hover:bg-[var(--boop-panel)]">
+          Go to sign-in
+        </button>
+      </div>
+    );
+  }
   if (leaving) return <p className="text-sm text-[var(--boop-muted)]" role="status">Unlinking and signing you out…</p>;
   if (status === undefined) return <p className="text-sm text-[var(--boop-muted)]">Loading…</p>;
   if (!status.enabled) return <p className="text-sm text-[var(--boop-muted)]">1Keep sign-in isn't available here yet.</p>;
@@ -49,14 +68,12 @@ export function OneKeepLink() {
     setBusy(true);
     const signsOutHere = status?.unlinkEffects?.signsOutHere === true;
     if (signsOutHere) setLeaving(true);
-    try {
-      await unlink({ authToken: token });
-      setConfirming(false);
-      // This device signed in with that 1Keep, so its session just ended: go to sign-in.
-      if (signsOutHere) await logout();
-    }
-    catch { setLeaving(false); setError("Couldn't unlink 1Keep. Try again."); }
-    finally { setBusy(false); }
+    // This device signed in with that 1Keep, so its session ends with the unlink: go to sign-in.
+    const outcome = await unlinkThenSignOut({ unlink: () => unlink({ authToken: token }), signsOutHere, logout });
+    setBusy(false);
+    if (outcome === "unlink-failed") { setLeaving(false); setError("Couldn't unlink 1Keep. Try again."); return; }
+    setConfirming(false);
+    if (outcome === "sign-out-failed") setSignOutStuck(true);
   };
 
   if (status.linked && confirming) {

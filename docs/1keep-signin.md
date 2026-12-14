@@ -21,8 +21,9 @@ Off by default. When it's off, the button and the Settings section aren't built 
 
   Unlink asks first. Settings shows what it will end, from `linkStatus.unlinkEffects`: how
   many other 1Keep devices get signed out, whether the device that linked does, whether this
-  device does (it signed in with that 1Keep; Settings then signs it out and goes to sign-in),
-  and how many API keys stop working. Other email sign-in sessions and their API keys stay.
+  device does (it signed in with that 1Keep; Settings then signs it out and goes to sign-in;
+  if that sign-out can't run, it says the unlink is done and offers "Go to sign-in"), and how
+  many API keys stop working. Other email sign-in sessions and their API keys stay.
 
   Replacing a link made under an earlier issuer ends only that link's own 1Keep sessions and
   their keys. Nobody pressed Unlink, so the device that made the old link stays signed in.
