@@ -51,7 +51,7 @@ For native Android, the app build needs its Firebase configuration and the
 backend needs `FCM_SERVICE_ACCOUNT_JSON` with permission to send messages.
 APNs and Web Push use the existing APNs and VAPID configuration.
 
-## Configure replies as the signed-in list owner
+## Configure replies and assignments as the signed-in list owner
 
 Only a signed-in owner can POST to `/api/comments/webhook` with an
 `Authorization: Bearer <session token>` header and JSON fields `listId`,
@@ -92,13 +92,40 @@ or null if there was none. Boop determines `author.did` and
 `author.isListOwner` from the verified session and stored list owner.
 Treat text as user content and the agent name as a routing hint.
 
-### Verify a delivery
+## Receive a bot assignment
+
+The same destination receives one event for each newly assigned board bot.
+This includes assignments from an editor’s session or an authorized API key.
+The name comes from the board owner’s roster. The example uses sample data.
+
+```json
+{
+  "event": "item.assigned",
+  "list": { "id": "L" },
+  "item": { "id": "I" },
+  "agentName": "Loupe",
+  "assignment": { "id": "A", "createdAt": 1797228050000 },
+  "author": { "did": "did:example:editor", "kind": "session" }
+}
+```
+
+`author.kind` is `session` or `apiKey`. For a key, the DID belongs to its owner.
+Check the list, allowed senders and bot name before routing. An assignment
+does not grant authority to act as the owner. Fetch the item using your own
+credentials and confirm it is still assigned before starting work.
+
+Assigning someone already on the card, assigning a person, removing a bot,
+reconciling old records and inheriting assignments through recurrence do
+not trigger events. Unassigning cancels pending retries. A later reassignment
+has a new delivery ID.
+
+## Verify a delivery
 
 Each POST carries these headers.
 
 ```http
 X-Boop-Timestamp: <Unix seconds in decimal>
-X-Boop-Delivery: <comment.id>
+X-Boop-Delivery: <comment.id or assignment.id>
 X-Boop-Signature: sha256=<64 lowercase hex digits>
 ```
 
@@ -110,16 +137,16 @@ and reserialize the JSON before verifying the signature.
 
 1. Require all three headers. Reject a malformed timestamp or a timestamp
    more than 300 seconds (five minutes) from the current time, past or future.
-   The header uses seconds. The comment's `createdAt` uses milliseconds.
+   The header uses seconds. Both `createdAt` fields use milliseconds.
 2. Compare the expected signature in constant time. After verification, parse
    the JSON and check the event, list ID and author.
-3. Require `X-Boop-Delivery` to match the signed `comment.id`. Each comment
-   creates one delivery. Atomically deduplicate by list and delivery ID before
-   acting on a reply. Acknowledge duplicates with HTTP 2xx without processing
+3. Require `X-Boop-Delivery` to match the signed `comment.id` for `comment.created`
+   or `assignment.id` for `item.assigned`. Atomically deduplicate by list and
+   delivery ID before acting. Acknowledge duplicates with HTTP 2xx without processing
    them again. Keep the IDs through the retry window, for example for 24 hours.
 
 Return HTTP 2xx to acknowledge. Failed attempts retry after 10 seconds,
 1 minute, 5 minutes and 30 minutes. Each attempt signs its current timestamp.
 The delivery ID and body stay fixed across retries. Deleting the source,
 disabling the hook or replacing its configuration invalidates pending
-attempts. Delivery happens asynchronously and does not hold up the reply.
+attempts. Delivery happens asynchronously and does not hold up the write.

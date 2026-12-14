@@ -42,14 +42,13 @@ export const isPublicHost = internalAction({
   },
 });
 
-async function post(url: string, secret: string, body: string, commentId: string) {
+async function post(url: string, secret: string, body: string, deliveryId: string) {
   if (!validWebhookUrl(url)) return false;
   const target = new URL(url);
   const address = await resolvePublicAddress(target.hostname);
   if (!address) return false;
 
-  // One event per comment. The receiver can bind the delivery ID to the
-  // signed comment.id, even when an attempt occurs outside the first window.
+  // The delivery ID also appears in the signed body and is stable on retry.
   const timestamp = String(Math.floor(Date.now() / 1000));
   const bytes = Buffer.from(body, "utf8");
   const mac = createHmac("sha256", secret).update(timestamp + ".").update(bytes).digest("hex");
@@ -61,7 +60,7 @@ async function post(url: string, secret: string, body: string, commentId: string
       headers: {
         "Content-Type": "application/json",
         "X-Boop-Timestamp": timestamp,
-        "X-Boop-Delivery": commentId,
+        "X-Boop-Delivery": deliveryId,
         "X-Boop-Signature": "sha256=" + mac,
       },
     }, response => {
@@ -75,13 +74,18 @@ async function post(url: string, secret: string, body: string, commentId: string
 }
 
 export const deliver = internalAction({
-  args: { hookId: v.id("commentWebhooks"), commentId: v.id("comments"), body: v.string(), attempt: v.number() },
+  args: {
+    hookId: v.id("commentWebhooks"), body: v.string(), attempt: v.number(),
+    commentId: v.optional(v.id("comments")), assignmentId: v.optional(v.id("itemAssignees")),
+  },
   handler: async (ctx, args): Promise<void> => {
+    const deliveryId = args.assignmentId ?? args.commentId;
+    if (!deliveryId) return;
     try {
       const target = await ctx.runQuery(internal.comments.deliveryTarget, {
-        hookId: args.hookId, commentId: args.commentId,
+        hookId: args.hookId, commentId: args.commentId, assignmentId: args.assignmentId,
       });
-      if (!target || await post(target.url, target.secret, args.body, args.commentId)) return;
+      if (!target || await post(target.url, target.secret, args.body, deliveryId)) return;
     } catch {
       // Never log the request, URL, credentials, response or network exception.
     }
@@ -89,7 +93,7 @@ export const deliver = internalAction({
     if (delay !== undefined) {
       await ctx.scheduler.runAfter(delay, internal.commentDelivery.deliver, { ...args, attempt: args.attempt + 1 });
     } else {
-      console.warn("Comment delivery attempts exhausted", args.commentId);
+      console.warn("Webhook delivery attempts exhausted", deliveryId);
     }
   },
 });

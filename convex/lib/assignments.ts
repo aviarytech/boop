@@ -1,3 +1,4 @@
+import { internal } from '../_generated/api';
 import { BOT_PREFIX } from '../../shared/boardBots';
 import { resourceUnavailable } from './authError';
 import { preserveColumnTime } from "../../shared/boardCard";
@@ -83,12 +84,12 @@ export async function changeAssignments(ctx: MutationCtx, source: Doc<'items'>, 
   if (change.remove) after.delete(change.remove);
   if ([...after].some(did => !did.trim())) throw new Error('Assignee DID cannot be empty');
   const addedBots = [...after].filter(did => !before.has(did) && did.startsWith(BOT_PREFIX));
-  if (addedBots.length) {
-    const list = await ctx.db.get(item.listId);
-    if (!list || addedBots.some(did => !list.boardBots?.some(bot => bot.assigneeDid === did))) {
-      throw resourceUnavailable();
-    }
-  }
+  const list = addedBots.length ? await ctx.db.get(item.listId) : null;
+  const bots = new Map(list?.boardBots?.map(bot => [bot.assigneeDid, bot.name]));
+  if (addedBots.some(did => !bots.has(did))) throw resourceUnavailable();
+  const credential = actingCredential(ctx);
+  const hook = list && credential && await ctx.db.query('commentWebhooks')
+    .withIndex('by_list', q => q.eq('listId', item.listId)).unique();
   const now = Date.now();
   for (const did of before) if (!after.has(did)) {
     // Remove every duplicate, while retaining all prior activities.
@@ -97,7 +98,18 @@ export async function changeAssignments(ctx: MutationCtx, source: Doc<'items'>, 
       type: 'item_unassigned', metadata: { assigneeDid: did, note: JSON.stringify({ reason: note ?? 'unassigned', priorAssignments: rows.filter(r => r.assigneeDid === did).map(r => ({ assignedByDid: r.assignedByDid, assignedAt: r.assignedAt, inferredFromLegacyScalar: r.inferredFromLegacyScalar ?? false })) }) }, createdAt: now });
   }
   for (const did of after) if (!before.has(did)) {
-    await ctx.db.insert('itemAssignees', { itemId: item._id, listId: item.listId, assigneeDid: did, assignedByDid: actorDid, assignedAt: now });
+    const assignmentId = await ctx.db.insert('itemAssignees', { itemId: item._id, listId: item.listId, assigneeDid: did, assignedByDid: actorDid, assignedAt: now });
+    const agentName = bots.get(did);
+    if (hook && agentName && credential) {
+      // Only an explicit addition queues an event. A new assignment after
+      // removal gets its own row ID, so stale retries cannot target it.
+      const body = JSON.stringify({
+        event: 'item.assigned', list: { id: item.listId }, item: { id: item._id }, agentName,
+        assignment: { id: assignmentId, createdAt: now },
+        author: { did: actorDid, kind: credential.kind },
+      });
+      await ctx.scheduler.runAfter(0, internal.commentDelivery.deliver, { hookId: hook._id, assignmentId, body, attempt: 0 });
+    }
     await ctx.db.insert('activities', { listId: item.listId, itemId: item._id, actorDid, credential: actingCredential(ctx),
       type: 'item_assigned', metadata: { assigneeDid: did, ...(note ? { note } : {}) }, createdAt: now });
   }
