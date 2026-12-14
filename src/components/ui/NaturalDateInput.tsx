@@ -1,10 +1,11 @@
+import { localMidnight, localDateValue } from "../../lib/localDate";
 /**
  * Natural language date input component.
  * Allows users to type dates like "tomorrow at 3pm", "next Friday", etc.
  * Uses a lightweight built-in parser (no external dependencies).
  */
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
@@ -50,7 +51,7 @@ function parseNaturalDate(text: string, ref: Date = new Date()): Date | null {
   }
 
   // Try native Date.parse as fallback (handles "Feb 21", "2026-03-01", etc.)
-  const parsed = new Date(t);
+  const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(t) ? localMidnight(t) : t);
   if (!isNaN(parsed.getTime())) return parsed;
 
   return null;
@@ -69,19 +70,8 @@ export function NaturalDateInput({
   disabled = false,
   placeholder = "e.g., tomorrow at 3pm, next Friday, today...",
 }: NaturalDateInputProps) {
-  const [inputText, setInputText] = useState("");
-  const [parsedDate, setParsedDate] = useState<Date | null>(null);
+  const [typed, setTyped] = useState<string | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
-
-  // Initialize input text from value
-  useEffect(() => {
-    if (value && !inputText) {
-      // If we have a value but no input text, format it nicely
-      const date = new Date(value);
-      setInputText(formatDateForDisplay(date));
-      setParsedDate(date);
-    }
-  }, [value, inputText]);
 
   const formatDateForDisplay = (date: Date): string => {
     const today = new Date();
@@ -106,52 +96,19 @@ export function NaturalDateInput({
     }
   };
 
+  const parsedDate = value ? new Date(localMidnight(value)) : null;
+  const inputText = typed ?? (parsedDate ? formatDateForDisplay(parsedDate) : "");
+
   const handleInputChange = (text: string) => {
-    setInputText(text);
-
-    if (!text.trim()) {
-      setParsedDate(null);
-      onChange("");
-      return;
-    }
-
-    // Try to parse the natural language input
+    setTyped(text || null);
     const parsed = parseNaturalDate(text);
-
-    if (parsed) {
-      setParsedDate(parsed);
-      
-      // Convert to YYYY-MM-DD format
-      const yyyy = parsed.getFullYear();
-      const mm = String(parsed.getMonth() + 1).padStart(2, "0");
-      const dd = String(parsed.getDate()).padStart(2, "0");
-      onChange(`${yyyy}-${mm}-${dd}`);
-    } else {
-      // No parse - clear the parsed date but keep the input
-      setParsedDate(null);
-      onChange("");
-    }
+    onChange(parsed ? localDateValue(parsed.getTime()) : "");
   };
 
   const handleDatePickerChange = (dateString: string) => {
-    if (!dateString) {
-      setInputText("");
-      setParsedDate(null);
-      onChange("");
-      return;
-    }
-
-    const date = new Date(dateString);
-    setInputText(formatDateForDisplay(date));
-    setParsedDate(date);
+    setTyped(null);
     onChange(dateString);
     setShowDatePicker(false);
-  };
-
-  const handleClear = () => {
-    setInputText("");
-    setParsedDate(null);
-    onChange("");
   };
 
   return (
@@ -170,7 +127,7 @@ export function NaturalDateInput({
           {inputText && !disabled && (
             <button
               type="button"
-              onClick={handleClear}
+              onClick={() => handleDatePickerChange("")}
               className="p-1 text-gray-400 hover:text-[var(--boop-muted)] transition-colors"
               aria-label="Clear date"
             >

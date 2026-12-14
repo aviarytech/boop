@@ -1,3 +1,4 @@
+import { localMidnight } from "../lib/localDate";
 import { retainItemDraft } from "../lib/offline";
 import { randomId } from "../lib/randomId";
 /**
@@ -142,7 +143,7 @@ export function ItemDetailsModal({
       if ('name' in changed) payload.name = name;
       if ('description' in changed) payload.description = description;
       if ('url' in changed) Object.assign(payload, url ? { url } : { clearUrl: true });
-      if ('dueDate' in changed) Object.assign(payload, dueDate ? { dueDate: new Date(dueDate).getTime() } : { clearDueDate: true });
+      if ('dueDate' in changed) Object.assign(payload, dueDate ? { dueDate: localMidnight(dueDate) } : { clearDueDate: true });
       if ('priority' in changed) Object.assign(payload, priority ? { priority } : { clearPriority: true });
       if ('selectedCategory' in changed) Object.assign(payload, selectedCategory ? { groceryAisle: selectedCategory } : { clearGroceryAisle: true });
       if ('assigneeDids' in changed) payload.assigneeDids = assigneeDids;
