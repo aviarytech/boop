@@ -6,6 +6,8 @@ export const CHECKOUT_URL = 'https://checkout.stripe.com/pay/cs_test_e2e_fixture
 
 export interface ScenarioOptions {
   lists?: number;
+  /** Role reported by the access query, for testing view-only controls. */
+  listRole?: 'owner' | 'editor' | 'viewer';
   /** Each item's tags, by name from `tags`. */
   items?: { name: string; checked?: boolean; groceryAisle?: string; order?: number; tags?: string[]; updatedAt?: number; columnEnteredAt?: number; needsBrianTo?: string }[];
   comments?: { itemId: string; text: string; agentName?: string }[];

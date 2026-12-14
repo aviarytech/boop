@@ -480,3 +480,42 @@ test('a linked waiting card fills a phone and closes onto the board', async ({ b
   await screen.getByRole('button', 'Close card').click();
   await expect(screen.getByRole('button', /^Venue\./)).toBeVisible();
 });
+
+test('card activity shows only this thread and appends an editor reply after the bot', async ({ browser, screen, scenario }) => {
+  await browser.setViewport({ width: 320, height: 740 });
+  await scenario.open('/list/lists:mocklist0?card=items%3Amockitem1', {
+    ...BOARD, lists: 1, listRole: 'editor',
+    comments: [
+      { itemId: 'items:mockitem0', text: 'Unrelated' },
+      { itemId: 'items:mockitem1', agentName: 'Loupe', text: 'Which room?' },
+    ],
+  });
+  const activity = screen.getByRole('region', 'Activity');
+  await expect(activity.getByText(/^Loupe$/)).toBeVisible();
+  await expect(activity.getByText(/^bot$/i)).toBeVisible();
+  await expect(activity.getByText('Unrelated')).not.toBeVisible();
+  const input = activity.getByRole('textbox', 'Add a comment');
+  const send = activity.getByRole('button', 'Send comment');
+  await input.fill('   ');
+  await expect(send).toBeDisabled();
+  await input.fill('  The green room.  ');
+  await send.click();
+  await expect(input).toHaveValue('');
+  await expect(activity.getByText('The green room.')).toBeVisible();
+  await browser.reload();
+  await expect(activity.getByText('The green room.')).toBeVisible();
+  expect(await browser.evaluate(() => {
+    const thread = document.querySelector('[aria-label="Activity"]')!;
+    return [thread.scrollWidth <= thread.clientWidth, ...Array.from(thread.querySelectorAll('p'), p => p.textContent)];
+  })).toEqual([true, 'Which room?', 'The green room.']);
+});
+
+test('viewers can read card activity without reply or delete controls', async ({ screen, scenario }) => {
+  await scenario.open('/list/lists:mocklist0?card=items%3Amockitem0', {
+    ...BOARD, lists: 1, listRole: 'viewer',
+    comments: [{ itemId: 'items:mockitem0', text: 'Review complete' }],
+  });
+  await expect(screen.getByText('Review complete')).toBeVisible();
+  await expect(screen.getByRole('textbox', 'Add a comment')).not.toBeVisible();
+  await expect(screen.getByRole('button', 'Delete comment')).not.toBeVisible();
+});

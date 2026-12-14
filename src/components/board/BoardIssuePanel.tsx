@@ -6,6 +6,7 @@ import { useOffline } from "../../hooks/useOffline";
 import type { OptimisticItem } from "../../hooks/useOptimisticItems";
 import { useMutation, useQuery } from "../../lib/authenticatedConvex";
 import type { Category } from "../../lib/categories";
+import { Comments } from "../Comments";
 import { TagSelector } from "../TagSelector";
 import { Icon, type IconName } from "../ui/Icon";
 import { useCardStatus } from "./useCardStatus";
@@ -143,6 +144,14 @@ export default function BoardIssuePanel({
                 <Icon name={link.kind === "pr" ? "pullRequest" : "link"} /><span className="truncate">{link.label}</span><Icon name="externalLink" />
               </a>
             )}
+            <section aria-label="Activity" className="mt-8 border-t border-[var(--boop-line)] pt-5">
+              <h2 className="mb-4 text-sm font-semibold">Activity</h2>
+              {local ? (
+                <p className="text-sm text-[var(--boop-muted)]">Comments will be available after this card syncs.</p>
+              ) : (
+                <Comments itemId={item._id} canEdit={canEdit} variant="activity" offline={!isOnline} />
+              )}
+            </section>
           </section>
           <aside aria-label="Properties" className="min-w-0 border-t border-[var(--boop-line)] bg-[var(--boop-bg)] p-6 md:border-t-0 md:border-l md:pt-9">
             <Property label="Status" icon="columns">
