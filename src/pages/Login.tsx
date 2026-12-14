@@ -167,9 +167,14 @@ export function Login({ embedded = false }: LoginProps) {
             >
               Email address
             </label>
+            {/* Keep the raw input in React. Native email fields can strip spaces
+                before React sees the change, leaving the previous address in state. */}
             <input
               id="email"
-              type="email"
+              type="text"
+              inputMode="email"
+              autoCapitalize="none"
+              spellCheck={false}
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
