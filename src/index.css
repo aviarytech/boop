@@ -566,8 +566,9 @@ button:active:not(:disabled),
   display: inline-flex; align-items: center; justify-content: center; color: var(--boop-card);
 }
 .board-check.is-checked { background: var(--boop-ink); border-color: var(--boop-ink); }
-/* Phone columns grow with their cards. Vertical swipes must reach the page. */
-.board-pager { scroll-snap-type: x mandatory; scrollbar-width: none; overscroll-behavior-y: auto; }
+/* Let the page scroll when a board row or column can't scroll any further. */
+.board-row, .board-cards { overscroll-behavior-y: auto; }
+.board-pager { scroll-snap-type: x mandatory; scrollbar-width: none; }
 .board-pager::-webkit-scrollbar { display: none; }
 .board-pager > * { scroll-snap-align: start; }
 .board-row { scroll-padding-inline: 16px; }

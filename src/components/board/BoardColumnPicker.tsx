@@ -21,10 +21,18 @@ interface BoardColumnPickerProps {
 export function BoardColumnPicker({ tabs, selected, onSelect }: BoardColumnPickerProps) {
   const ref = useRef<HTMLDivElement>(null);
 
-  // Keep the selected chip in view as the pager swipes.
+  // Scroll only the strip. scrollIntoView also pulls the page up to the tabs.
   useEffect(() => {
-    const chip = ref.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(selected)}"]`);
-    chip?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const strip = ref.current;
+    const chip = strip?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(selected)}"]`);
+    if (!strip || !chip) return;
+    const bounds = strip.getBoundingClientRect();
+    const tab = chip.getBoundingClientRect();
+    const inset = parseFloat(getComputedStyle(strip).paddingLeft);
+    const left = tab.left - bounds.left - inset;
+    const right = tab.right - bounds.right + inset;
+    if (left < 0) strip.scrollLeft += left;
+    else if (right > 0) strip.scrollLeft += right;
   }, [selected]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
