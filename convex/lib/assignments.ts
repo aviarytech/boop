@@ -1,3 +1,5 @@
+import { BOT_PREFIX } from '../../shared/boardBots';
+import { resourceUnavailable } from './authError';
 import { preserveColumnTime } from "../../shared/boardCard";
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
@@ -80,6 +82,13 @@ export async function changeAssignments(ctx: MutationCtx, source: Doc<'items'>, 
   if (change.add !== undefined) after.add(change.add);
   if (change.remove) after.delete(change.remove);
   if ([...after].some(did => !did.trim())) throw new Error('Assignee DID cannot be empty');
+  const addedBots = [...after].filter(did => !before.has(did) && did.startsWith(BOT_PREFIX));
+  if (addedBots.length) {
+    const list = await ctx.db.get(item.listId);
+    if (!list || addedBots.some(did => !list.boardBots?.some(bot => bot.assigneeDid === did))) {
+      throw resourceUnavailable();
+    }
+  }
   const now = Date.now();
   for (const did of before) if (!after.has(did)) {
     // Remove every duplicate, while retaining all prior activities.

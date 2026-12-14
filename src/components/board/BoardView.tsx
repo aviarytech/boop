@@ -1,3 +1,4 @@
+import { botLabel } from "../../../shared/boardBots";
 /**
  * Board: a list shown as columns of its item categories, with a Done rail
  * (spec: boop-board-view-spec, Maquette 2026-12-12).
@@ -242,10 +243,10 @@ export function BoardView({
     }
     return [...set].sort();
   }, [items]);
-  const users = useQuery(api.users.getUsersByDids, dids.length ? { dids } : "skip");
+  const users = useQuery(api.users.getUsersByDids, dids.length ? { dids: dids.filter(d => !botLabel(d)) } : "skip");
   const names = useMemo(() => {
     const out: Record<string, string> = {};
-    for (const d of dids) out[d] = users?.[d]?.displayName ?? "someone";
+    for (const d of dids) out[d] = botLabel(d) ?? users?.[d]?.displayName ?? "someone";
     return out;
   }, [dids, users]);
 
