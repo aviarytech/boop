@@ -165,7 +165,7 @@ export function BoardColumn({
             tabIndex={-1}
             onScroll={updateFade}
             aria-labelledby={headingId}
-            className={`board-cards flex min-h-0 flex-col ${phone ? "gap-2" : "flex-1 gap-1.5 overflow-y-auto overscroll-y-contain"} -mx-1 px-1 pt-0.5 pb-1 ${fade ? "has-fade" : ""}`}
+            className={`board-cards flex min-h-0 flex-col ${phone ? "gap-2" : "flex-1 gap-1.5 overflow-y-auto"} -mx-1 px-1 pt-0.5 pb-1 ${fade ? "has-fade" : ""}`}
           >
             {composer === "top" && (
               <li className="flex-none">

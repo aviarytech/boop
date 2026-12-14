@@ -241,6 +241,35 @@ test.describe('Board view', () => {
     await expect.poll(() => browser.evaluate(() => document.querySelector('main')!.scrollTop)).toBeGreaterThan(0);
   });
 
+  test('paging across phone columns keeps the vertical position and reveals the selected tab', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    const items = Array.from({ length: 30 }, (_, order) => ({ name: `Task ${order}`, groceryAisle: 'planned', order }));
+    await openList(scenario, screen, { ...BOARD, items });
+    await expect(screen.getByRole('tablist', 'Columns')).toBeVisible();
+    const pageTop = () => browser.evaluate(() => document.querySelector('main')!.scrollTop);
+    await browser.mouse.move(180, 500);
+    await browser.mouse.wheel(0, 600);
+    await expect.poll(pageTop).toBe(600);
+
+    await browser.mouse.wheel(1200, 0);
+    await expect.poll(() => browser.evaluate(() => {
+      const tab = document.querySelector('#board-tab-done[aria-selected="true"]');
+      return !!tab && tab.getBoundingClientRect().right <= innerWidth;
+    })).toBe(true);
+    expect(await pageTop()).toBe(600);
+  });
+
+  test('a short desktop window scrolls the page over a column that fits', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 1024, height: 520 });
+    const items = Array.from({ length: 20 }, (_, order) => ({ name: `Task ${order}`, groceryAisle: 'planned', order }));
+    await openList(scenario, screen, { ...BOARD, items: [...items, ...BOARD.items] });
+    await expect(screen.getByRole('region', 'Doing')).toBeVisible();
+    const card = await centreOf(browser, await cardSelector(browser, 'Fix the login bug'));
+    await browser.mouse.move(card.x, card.y);
+    await browser.mouse.wheel(0, 120);
+    await expect.poll(() => browser.evaluate(() => document.querySelector('main')!.scrollTop)).toBeGreaterThan(0);
+  });
+
   test('moves a card to another column by dragging it', async ({ screen, scenario, browser }) => {
     await openBoard(scenario, screen, browser);
 
