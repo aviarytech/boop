@@ -8,6 +8,10 @@ on:
   release:
     types: [published]
 
+# Read-only by default; the android-release job asks for contents: write itself.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -214,6 +218,10 @@ jobs:
     runs-on: ubuntu-latest
     needs: web-build
     if: github.event_name == 'release'
+    # The upload-key secrets live in this environment, not at repository level, so a workflow
+    # edited on a PR branch can't read them. Its deployment rule allows v* tags only.
+    # See docs/android-release.md.
+    environment: android-release
     permissions:
       contents: write # attach the AAB and APK to the release
     steps:
@@ -232,7 +240,7 @@ jobs:
             [ -n "${!name}" ] || missing+=("$name")
           done
           if [ ${#missing[@]} -gt 0 ]; then
-            msg="Skipping the signed Android release: missing repository secret(s) ${missing[*]}. See docs/android-release.md."
+            msg="Skipping the signed Android release: missing secret(s) ${missing[*]} in the android-release environment. See docs/android-release.md."
             echo "::warning title=Android release skipped::$msg"
             echo "### Android release skipped" >> "$GITHUB_STEP_SUMMARY"
             echo "$msg" >> "$GITHUB_STEP_SUMMARY"
