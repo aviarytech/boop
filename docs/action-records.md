@@ -290,7 +290,10 @@ key for the old DID.
 
 Nothing in a record says when a key stopped being valid, and a holder of a
 compromised key can backdate `signedAt`. boop's `occurredAt` in the attested
-context narrows that only for someone who trusts boop.
+context narrows that only for someone who trusts boop. The gap is closed in the
+Originals spec, not here: an editor entry must build on a parent that still
+grants that editor, so a write backdated under a revoked key forks visibly
+(P5.17, P6.6), and anchoring settles the fork.
 
 ## What a signature proves
 

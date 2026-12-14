@@ -229,3 +229,19 @@ The 60-second `pollPendingCustomHostnames` cron picks up new hostnames and walks
 - [ ] Open `/health` if health endpoint exists — returns 200
 
 **If errors spike after deploy:** roll back immediately (see sections 3–4), then debug in staging.
+
+### One-time cleanup after the action-receipts removal (#314)
+
+Boop action receipts (#312) were removed again by #314. If receipts or the
+`boop-service` DID were ever set up on a deployment, clear what they left
+behind on that deployment:
+
+- [ ] Unset `ACTION_RECEIPTS_ENABLED` and every `TURNKEY_RECEIPT_API_*`
+      variable in the Convex environment. Nothing reads them any more.
+- [ ] Delete any `didLogs` row at path `boop-service` (written by the removed
+      `serviceDid:publish`). Convex's `/d/` route would otherwise keep serving it.
+- [ ] Delete the Turnkey service-DID key, if one was created.
+
+The schema no longer has `actionRecords.receipt`, so Convex refuses the deploy
+while any row still has one. Any `receipts.issueForRecords` job that was queued
+before the deploy fails once the function is gone; that failure is expected.
