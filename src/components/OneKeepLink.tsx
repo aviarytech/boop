@@ -17,6 +17,7 @@ export function OneKeepLink() {
   const unlink = useMutation(api.oneKeep.unlink);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   if (status === undefined) return <p className="text-sm text-[var(--boop-muted)]">Loading…</p>;
   if (!status.enabled) return <p className="text-sm text-[var(--boop-muted)]">1Keep sign-in isn't available here yet.</p>;
@@ -37,10 +38,39 @@ export function OneKeepLink() {
     if (!token) return;
     setError(null);
     setBusy(true);
-    try { await unlink({ authToken: token }); }
+    try { await unlink({ authToken: token }); setConfirming(false); }
     catch { setError("Couldn't unlink 1Keep. Try again."); }
     finally { setBusy(false); }
   };
+
+  if (status.linked && confirming) {
+    const effects = status.unlinkEffects;
+    const lines = [
+      effects && effects.oneKeepSessions > 0 ? `Signs out ${plural(effects.oneKeepSessions, "device")} signed in with 1Keep.` : null,
+      effects?.signsOutLinker ? "Signs out the other device you linked 1Keep from." : null,
+      effects && effects.apiKeys > 0 ? `Turns off ${plural(effects.apiKeys, "API key")} made from those sign-ins since the link. This can't be undone.` : null,
+    ].filter((l): l is string => l !== null);
+    return (
+      <div className="flex flex-col gap-2" role="group" aria-label="Unlink 1Keep?">
+        <p className="text-sm font-medium text-[var(--boop-ink)]">Unlink 1Keep?</p>
+        <ul className="text-xs text-[var(--boop-muted)] list-disc pl-4">
+          <li>You won't be able to sign in with 1Keep. Email sign-in still works.</li>
+          {lines.map(l => <li key={l}>{l}</li>)}
+        </ul>
+        {error && <p className="text-xs text-red-600 dark:text-red-400" role="alert">{error}</p>}
+        <div className="flex gap-2 justify-end">
+          <button type="button" onClick={() => setConfirming(false)} disabled={busy}
+            className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--boop-line)] bg-[var(--boop-card)] text-[var(--boop-ink)] hover:bg-[var(--boop-panel)] disabled:opacity-50">
+            Cancel
+          </button>
+          <button type="button" onClick={remove} disabled={busy || !token}
+            className="px-3 py-2 rounded-xl text-sm font-semibold border border-red-600 text-red-600 dark:text-red-400 bg-[var(--boop-card)] hover:bg-[var(--boop-panel)] disabled:opacity-50">
+            {busy ? "Unlinking…" : "Unlink"}
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-center justify-between gap-3">
@@ -55,7 +85,7 @@ export function OneKeepLink() {
       </div>
       <button
         type="button"
-        onClick={status.linked ? remove : link}
+        onClick={status.linked ? () => { setError(null); setConfirming(true); } : link}
         disabled={busy || !token}
         className="shrink-0 px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--boop-line)] bg-[var(--boop-card)] text-[var(--boop-ink)] hover:bg-[var(--boop-panel)] disabled:opacity-50"
       >
@@ -63,4 +93,8 @@ export function OneKeepLink() {
       </button>
     </div>
   );
+}
+
+function plural(n: number, noun: string) {
+  return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }

@@ -82,9 +82,11 @@ export const createApiKey = httpAction(async (ctx, request) => {
     const keyHash = await hashApiKey(rawKey);
     const prefix = formatKeyPrefix(rawKey);
 
+    // requireAuth above already accepted this token; a missing one is still a 401, not a 500.
+    const authToken = extractTokenFromRequest(request);
+    if (!authToken) throw new AuthError("Authentication required", "UNAUTHORIZED");
     const id = await ctx.runMutation(internal.apiKeys.createKey, {
-      // requireAuth above already accepted this token.
-      authToken: extractTokenFromRequest(request)!,
+      authToken,
       ownerDid,
       keyHash,
       prefix,

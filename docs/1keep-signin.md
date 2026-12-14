@@ -12,18 +12,30 @@ Off by default. When it's off, the button and the Settings section aren't built 
   signed-in session, and only by the session that started it. Unlinking ends everything the
   link let in:
   - every session that signed in with that 1Keep, on every device (each is tagged with its
-    link in `accessSessions.oneKeepLinkId`);
+    link in `accessSessions.oneKeepLinkId`), and API keys they made
+    (`agentApiKeys.oneKeepLinkId`);
   - the session that made the link (`oneKeepLinks.linkedBySessionId`), unless it's the one
-    doing the unlink, so a borrowed or stolen session that linked a 1Keep is signed out too;
-  - API keys any of those sessions created (`agentApiKeys.oneKeepLinkId` and
-    `accessSessionId`, set when the key is made).
+    doing the unlink, so a borrowed or stolen session that linked a 1Keep is signed out too,
+    and API keys that session made since the link (`agentApiKeys.accessSessionId`, with
+    `createdAt` at or after `linkedAt`). Keys it made before linking stay.
 
-  Other email sign-in sessions and their API keys stay. Replacing a link made under an
-  earlier issuer does the same for the old link. Still missing: a general "sign out other
-  devices", so a stolen session that didn't make the link stays signed in.
+  Unlink asks first. Settings shows what it will end, from `linkStatus.unlinkEffects`: how
+  many 1Keep devices get signed out, whether the device that linked does, and how many API
+  keys stop working. Other email sign-in sessions and their API keys stay.
+
+  Replacing a link made under an earlier issuer ends only that link's own 1Keep sessions and
+  their keys. Nobody pressed Unlink, so the device that made the old link stays signed in.
+
+  Still missing:
+  - A general "sign out other devices": a stolen session that didn't make the link stays
+    signed in. The same goes when the owner unlinks from the very session that made the
+    link (say, a copied token): that session is kept.
+  - Agent enrollment codes (`convex/agentEnrollment.ts`) aren't revoked on unlink.
+    Nothing redeems them yet and `AGENT_ENROLLMENT_CODES` is off; this has to be covered
+    before codes can be redeemed.
 - **Errors.** If the session can't be recorded because of a server error, sign-in answers 503
-  "Couldn't finish signing in. Try again." Only a 1Keep unlinked mid-sign-in gets 401 "no
-  longer linked".
+  "Couldn't finish signing in. Try again." A 1Keep unlinked mid-sign-in, or a token for
+  another account than the link's, gets 401: retrying can't help.
 - **Accounts are keyed on (iss, sub).** Boop never looks up, merges or links accounts by
   email (R7.15). Boop asks 1Keep for `openid` only and never reads an email claim.
 - One 1Keep per Boop account and one Boop account per 1Keep.

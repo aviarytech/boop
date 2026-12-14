@@ -220,7 +220,7 @@ test('Settings: status and unlink need the session', async () => {
   await assert.rejects(call(oneKeep.unlink, ctx, {}), /Authentication required/);
   assert.equal((await call(oneKeep.linkStatus, ctx, { authToken: alice.authToken })).linked, false);
   await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken);
-  assert.deepEqual(Object.keys(await call(oneKeep.linkStatus, ctx, { authToken: alice.authToken })).sort(), ['enabled', 'linked', 'linkedAt']);
+  assert.deepEqual(Object.keys(await call(oneKeep.linkStatus, ctx, { authToken: alice.authToken })).sort(), ['enabled', 'linked', 'linkedAt', 'unlinkEffects']);
   assert.equal((await call(oneKeep.linkStatus, ctx, { authToken: alice.authToken })).linked, true);
   // Bob's unlink leaves Alice's link alone.
   await call(oneKeep.unlink, ctx, { authToken: bob.authToken });
@@ -356,18 +356,25 @@ test('a sign-in racing an unlink gets no session', async () => {
 });
 
 test("a 1Keep session for another account's token is refused", async () => {
-  const { ctx } = fixture();
+  const { ctx, tables } = fixture();
   await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken);
   const signin = await redeem(ctx, await returnedFlow(ctx));
-  await assert.rejects(call(oneKeep.establishSessionInternal, ctx, { authToken: await issuedToken(bob), linkId: signin.linkId }), /does not match/);
+  const before = tables.accessSessions.length;
+  // 401 at the HTTP layer, not 503: retrying can't fix it. Nothing is recorded.
+  assert.deepEqual(await call(oneKeep.establishSessionInternal, ctx, { authToken: await issuedToken(bob), linkId: signin.linkId }), { ok: false });
+  assert.equal(tables.accessSessions.length, before);
 });
 
 test("replacing a link made under an earlier issuer revokes that link's sessions", async () => {
   const { ctx, tables } = fixture();
-  tables.oneKeepLinks.push({ _id: 'oneKeepLinks:old', iss: 'https://old-1keep.test', sub: 'old-sub', userId: alice.user._id, linkedAt: 1 });
+  tables.oneKeepLinks.push({ _id: 'oneKeepLinks:old', iss: 'https://old-1keep.test', sub: 'old-sub', userId: alice.user._id, linkedAt: 1, linkedBySessionId: alice2.accessSession._id });
   tables.accessSessions.push({ _id: 'accessSessions:old', tokenHash: 'h', subject: alice.user.turnkeySubOrgId, oneKeepLinkId: 'oneKeepLinks:old' });
+  tables.agentApiKeys.push({ _id: 'agentApiKeys:old-linker', ownerDid: alice.user.did, keyHash: 'o', prefix: 'o', label: 'old-linker', scopes: [], createdAt: 2, accessSessionId: alice2.accessSession._id });
   assert.deepEqual(await redeem(ctx, await returnedFlow(ctx, { intent: 'link', authToken: alice.authToken }), alice.authToken), { kind: 'linked' });
   assert.equal(typeof tables.accessSessions.find(s => s._id === 'accessSessions:old').revokedAt, 'number');
+  // Nobody pressed Unlink: the device that made the old link, and its keys, stay.
+  assert.equal(tables.accessSessions.find(s => s._id === alice2.accessSession._id).revokedAt, undefined);
+  assert.equal(tables.agentApiKeys.find(k => k.label === 'old-linker').revokedAt, undefined);
 });
 
 const makeKey = (ctx, authToken, label) => call(apiKeys.createKey, ctx, {
@@ -398,6 +405,12 @@ test("unlinking from another session signs out the session that linked, and revo
   await makeKey(ctx, alice.authToken, 'from-linker');
   await makeKey(ctx, alice2.authToken, 'from-owner');
   tables.agentApiKeys.push({ _id: 'agentApiKeys:legacy', ownerDid: alice.user.did, keyHash: 'l', prefix: 'l', label: 'legacy', scopes: [], createdAt: 1 });
+  // A key the linking session made before it linked: predates the link, so it stays.
+  tables.agentApiKeys.push({ _id: 'agentApiKeys:pre', ownerDid: alice.user.did, keyHash: 'p', prefix: 'p', label: 'linker-before-link', scopes: [], createdAt: 1, accessSessionId: alice.accessSession._id });
+
+  // Settings previews exactly this before the confirmation.
+  assert.deepEqual((await call(oneKeep.linkStatus, ctx, { authToken: alice2.authToken })).unlinkEffects, { oneKeepSessions: 1, signsOutLinker: true, apiKeys: 2 });
+  assert.deepEqual((await call(oneKeep.linkStatus, ctx, { authToken: alice.authToken })).unlinkEffects, { oneKeepSessions: 1, signsOutLinker: false, apiKeys: 1 });
 
   await call(oneKeep.unlink, ctx, { authToken: alice2.authToken });
   const session = id => tables.accessSessions.find(s => s._id === id);
@@ -409,6 +422,7 @@ test("unlinking from another session signs out the session that linked, and revo
   assert.equal(typeof key('from-linker').revokedAt, 'number');
   assert.equal(key('from-owner').revokedAt, undefined);
   assert.equal(key('legacy').revokedAt, undefined);
+  assert.equal(key('linker-before-link').revokedAt, undefined);
   // A revoked session can't make a new key afterwards.
   await assert.rejects(makeKey(ctx, authToken, 'late'), /restore your session/);
   await assert.rejects(makeKey(ctx, alice.authToken, 'late2'), /restore your session/);
