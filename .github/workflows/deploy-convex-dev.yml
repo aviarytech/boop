@@ -1,0 +1,91 @@
+name: Deploy Convex (dev)
+
+# Keeps the dev Convex deployment (basic-bloodhound-21) on main's functions and
+# schema. Railway PR previews run against dev Convex, so without this they run
+# whatever was last pushed to dev by hand.
+#
+# Production Convex is deployed by deploy-convex.yaml with
+# the CONVEX_DEPLOY_KEY secret. This workflow never reads that secret: it only
+# reads CONVEX_DEV_DEPLOY_KEY, and scripts/convex-dev-deploy-guard.mjs refuses
+# any key that is not a dev:basic-bloodhound-21| key before the deploy runs.
+#
+# The key belongs in the convex-dev environment (Settings -> Environments),
+# with its deployment branches limited to main, so no other branch's workflow
+# can read it.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One dev deploy at a time; a newer push supersedes a queued one. This group is
+# deliberately not shared with the production workflow: GitHub cancels a
+# pending run when another run joins its group, which could drop a prod deploy.
+concurrency:
+  group: convex-dev-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-dev:
+    name: Deploy dev Convex
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: convex-dev
+    env:
+      CONVEX_DEV_TARGET: basic-bloodhound-21
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error title=Dev Convex deploy refused::Dev Convex follows main. Run this workflow from main, not ${GITHUB_REF}."
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # A re-run of an older push must not roll dev back to older functions.
+      - name: Skip if main has moved on
+        id: fresh
+        run: |
+          head="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ -z "$head" ]; then
+            echo "::error title=Dev Convex deploy failed::Could not read the head of main, so this run can't tell whether it is current. Re-run it."
+            exit 1
+          fi
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Dev Convex deploy skipped::${GITHUB_SHA} is no longer the head of main (now ${head}); the newer push deploys dev."
+          fi
+
+      - name: Check the deploy key
+        id: guard
+        if: steps.fresh.outputs.current == 'true'
+        env:
+          CONVEX_DEV_DEPLOY_KEY: ${{ secrets.CONVEX_DEV_DEPLOY_KEY }}
+        run: node scripts/convex-dev-deploy-guard.mjs
+
+      - name: Install dependencies
+        if: steps.guard.outputs.action == 'deploy'
+        run: npm ci
+
+      - name: Deploy to dev Convex
+        if: steps.guard.outputs.action == 'deploy'
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEV_DEPLOY_KEY }}
+        run: |
+          # Second check right before the CLI sees the key: it must target dev.
+          case "$CONVEX_DEPLOY_KEY" in
+            "dev:${CONVEX_DEV_TARGET}|"*) ;;
+            *) echo "::error::Deploy key does not target ${CONVEX_DEV_TARGET}; not deploying."; exit 1 ;;
+          esac
+          unset CONVEX_DEPLOYMENT CONVEX_URL
+          npx convex deploy

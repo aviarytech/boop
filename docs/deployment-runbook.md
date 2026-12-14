@@ -45,6 +45,16 @@ Run from the repo root (`app/`):
 
 **CI deploy:** The `CONVEX_DEPLOY_KEY` env var must be set in Railway (or CI secrets) for automated deploys.
 
+### Dev Convex and PR previews
+
+Railway PR previews run against **dev Convex** (`basic-bloodhound-21`), not production. A preview never reads or writes production data.
+
+- **Dev follows main.** `.github/workflows/deploy-convex-dev.yml` deploys Convex functions and schema to `basic-bloodhound-21` on every push to `main`. It can also be run by hand (Actions → Deploy Convex (dev) → Run workflow), from `main` only. Changes on a PR branch reach dev Convex only after they merge, so a preview of a PR that changes `convex/` runs main's backend.
+- **Its own key.** The workflow reads only the secret `CONVEX_DEV_DEPLOY_KEY`, a dev deploy key for `basic-bloodhound-21` (it starts with `dev:basic-bloodhound-21|`). Store it as a secret of the `convex-dev` environment (Settings → Environments → `convex-dev`), with that environment's deployment branches limited to `main`, so a workflow on any other branch can't read it. It never reads `CONVEX_DEPLOY_KEY`, and the production workflow never reads the dev key.
+- **Production guard.** Before deploying, `scripts/convex-dev-deploy-guard.mjs` refuses any key that is not a `dev:basic-bloodhound-21|` key: `prod:` keys, keys without a prefix (the Convex CLI treats those as production), preview or project keys, and anything naming `effervescent-jay-955`. The job then fails without deploying. Keys with spaces, line breaks or control characters are refused too, not trimmed. If `CONVEX_DEV_DEPLOY_KEY` is not set, the job passes and says the deploy was skipped. A re-run of an older push is skipped once `main` has moved on, so it can't roll dev back.
+- **Separate test keys.** Dev Convex must hold its own test sign-in and Turnkey keys, separate from production's (Cadenas is moving dev onto its own keys; until that's confirmed, don't assume it already has them), in its environment variables (Convex dashboard → `basic-bloodhound-21` → Settings → Environment Variables). Never copy production values into dev: preview code comes from unmerged PR branches.
+- **Not shared with production deploys.** The dev and production workflows use separate concurrency groups. A shared group would let GitHub cancel a queued production deploy when a dev deploy joins it. Each job gets only its own key, on its own runner.
+
 ---
 
 ## 3. Rollback Frontend (Railway)
@@ -202,6 +212,7 @@ The 60-second `pollPendingCustomHostnames` cron picks up new hostnames and walks
 | Variable | Required | Description |
 |---|---|---|
 | `CONVEX_DEPLOY_KEY` | ✅ | Convex production deploy key (`prod:...`) — from Convex dashboard → Settings → Deploy keys |
+| `CONVEX_DEV_DEPLOY_KEY` | ⚪ | Dev deploy key for `basic-bloodhound-21` (`dev:basic-bloodhound-21\|...`), stored in the `convex-dev` environment (deployment branches: `main`), used only by `deploy-convex-dev.yml`. Without it the dev deploy is skipped. See "Dev Convex and PR previews". |
 | `VITE_STRIPE_PRO_MONTHLY_PRICE_ID`, `VITE_STRIPE_PRO_YEARLY_PRICE_ID`, `VITE_STRIPE_TEAM_PRICE_ID` | ✅ for releases | Repository **variables** (not secrets; price IDs are public) read by `mobile-build.yml`. Same values as the Railway frontend. Without them the iOS and Android apps disable Upgrade; release builds warn. |
 
 ---
