@@ -12,36 +12,51 @@
 //
 // "Anything else" includes prod: keys, keys with no type prefix (the Convex CLI
 // treats those as prod), preview: and project: keys, and any key or target that
-// mentions the production deployment name. The key itself is never printed.
+// mentions the production deployment name, and keys or targets with spaces,
+// newlines or other control characters (nothing is trimmed: what is checked is
+// exactly what the CLI would get). The key itself is never printed.
 
-import { appendFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { appendFileSync, realpathSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const DEV_DEPLOYMENT = "basic-bloodhound-21";
 export const PROD_DEPLOYMENT = "effervescent-jay-955";
 
 const DEPLOYMENT_NAME = /^[a-z]+-[a-z]+-\d+$/;
+const KEY_TYPE = /^[a-z]+$/;
+// Whitespace and control characters (C0, DEL, C1, and Unicode spaces).
+const UNSAFE = /[\s\u0000-\u001f\u007f-\u009f]/;
 
 /**
  * @param {{ key?: string, target?: string }} input
  * @returns {{ action: "skip" | "deploy" | "refuse", message: string }}
  */
 export function checkDevDeploy({ key, target }) {
-  const t = (target ?? "").trim();
+  const t = target ?? "";
   if (t !== DEV_DEPLOYMENT) {
+    const shown = DEPLOYMENT_NAME.test(t) || t === PROD_DEPLOYMENT ? t : t === "" ? "(empty)" : "(unrecognised name)";
     return {
       action: "refuse",
-      message: `Refusing: the target deployment must be ${DEV_DEPLOYMENT}, got "${t || "(empty)"}".`,
+      message: `Refusing: the target deployment must be ${DEV_DEPLOYMENT}, got ${shown}.`,
     };
   }
 
-  const k = (key ?? "").trim();
+  const k = key ?? "";
   if (k === "") {
     return {
       action: "skip",
       message:
         "CONVEX_DEV_DEPLOY_KEY is not set, so dev Convex was not deployed. " +
-        `Add a dev deploy key for ${DEV_DEPLOYMENT} as the repository secret CONVEX_DEV_DEPLOY_KEY.`,
+        `Add a dev deploy key for ${DEV_DEPLOYMENT} as the secret CONVEX_DEV_DEPLOY_KEY in the convex-dev environment.`,
+    };
+  }
+
+  if (UNSAFE.test(k)) {
+    return {
+      action: "refuse",
+      message:
+        "Refusing: CONVEX_DEV_DEPLOY_KEY contains spaces, line breaks or other control characters. " +
+        "Paste the key again with nothing before or after it.",
     };
   }
 
@@ -71,7 +86,9 @@ export function checkDevDeploy({ key, target }) {
   if (type !== "dev" || rest.length > 0) {
     return {
       action: "refuse",
-      message: `Refusing: CONVEX_DEV_DEPLOY_KEY is a "${type}:" key; only a dev:${DEV_DEPLOYMENT}| key is accepted.`,
+      message: `Refusing: CONVEX_DEV_DEPLOY_KEY is ${
+        rest.length === 0 && KEY_TYPE.test(type) ? `a ${type}: key` : "not a dev key"
+      }; only a dev:${DEV_DEPLOYMENT}| key is accepted.`,
     };
   }
   if (name !== DEV_DEPLOYMENT) {
@@ -105,4 +122,14 @@ function main() {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main();
+function isEntryPoint() {
+  const argv1 = process.argv[1];
+  if (!argv1) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(argv1);
+  } catch {
+    return import.meta.url === pathToFileURL(argv1).href;
+  }
+}
+
+if (isEntryPoint()) main();

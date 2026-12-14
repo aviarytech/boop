@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync } from "node:fs";
+import { readFileSync, mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -21,11 +21,37 @@ describe("dev Convex deploy guard", () => {
   });
 
   test("skips cleanly when the secret is missing or empty", () => {
-    for (const key of [undefined, "", "   \n"]) {
+    for (const key of [undefined, ""]) {
       const r = checkDevDeploy({ key, target });
       assert.equal(r.action, "skip");
       assert.match(r.message, /CONVEX_DEV_DEPLOY_KEY is not set/);
     }
+  });
+
+  test("refuses keys with whitespace or control characters instead of trimming them", () => {
+    for (const key of [
+      "   \n",
+      ` ${devKey}`,
+      `${devKey}\n`,
+      `${devKey}\r`,
+      `dev:${DEV_DEPLOYMENT}|fake secret`,
+      `dev:${DEV_DEPLOYMENT}|fake\u0000secret`,
+      `dev:${DEV_DEPLOYMENT}|fake\u00a0secret`,
+    ]) {
+      const r = checkDevDeploy({ key, target });
+      assert.equal(r.action, "refuse", JSON.stringify(key));
+      assert.match(r.message, /control characters/);
+    }
+  });
+
+  test("never echoes an odd key type, such as one carrying a workflow command", () => {
+    const key = `dev\n::warning::x:${DEV_DEPLOYMENT}|${FAKE}`.replace("\n", "");
+    for (const k of [key, `Dev:${DEV_DEPLOYMENT}|${FAKE}`, `de%0Av:${DEV_DEPLOYMENT}|${FAKE}`]) {
+      const r = checkDevDeploy({ key: k, target });
+      assert.equal(r.action, "refuse");
+      assert.ok(!r.message.includes("::") && !r.message.includes("%0A") && !r.message.includes("Dev:"), r.message);
+    }
+    assert.match(checkDevDeploy({ key: `preview:${DEV_DEPLOYMENT}|${FAKE}`, target }).message, /a preview: key/);
   });
 
   test("refuses a prod: key", () => {
@@ -57,9 +83,10 @@ describe("dev Convex deploy guard", () => {
   });
 
   test("refuses any target other than basic-bloodhound-21, or none", () => {
-    for (const t of [undefined, "", "other-name-123", `prod:${DEV_DEPLOYMENT}`]) {
+    for (const t of [undefined, "", "other-name-123", `prod:${DEV_DEPLOYMENT}`, ` ${DEV_DEPLOYMENT}`, `${DEV_DEPLOYMENT}\n`]) {
       assert.equal(checkDevDeploy({ key: devKey, target: t }).action, "refuse");
     }
+    assert.ok(!checkDevDeploy({ key: devKey, target: "x::error::y" }).message.includes("::"));
   });
 
   test("refuses keys without a type prefix (the Convex CLI treats them as prod)", () => {
@@ -99,10 +126,10 @@ describe("dev Convex deploy guard", () => {
 });
 
 describe("dev Convex deploy guard, run as the workflow runs it", () => {
-  function run(env) {
+  function run(env, script = "scripts/convex-dev-deploy-guard.mjs") {
     const dir = mkdtempSync(join(tmpdir(), "convex-dev-guard-"));
     const out = join(dir, "out");
-    const r = spawnSync(process.execPath, ["scripts/convex-dev-deploy-guard.mjs"], {
+    const r = spawnSync(process.execPath, [script], {
       env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, ...env },
       encoding: "utf8",
     });
@@ -125,6 +152,14 @@ describe("dev Convex deploy guard, run as the workflow runs it", () => {
     assert.equal(r.status, 1);
     assert.equal(r.output, "action=refuse\n");
     assert.ok(!r.stdout.includes("fakesecret"));
+  });
+
+  test("still runs when started through a symlink", () => {
+    const link = join(mkdtempSync(join(tmpdir(), "convex-dev-guard-link-")), "guard.mjs");
+    symlinkSync(join(process.cwd(), "scripts/convex-dev-deploy-guard.mjs"), link);
+    const r = run({ CONVEX_DEV_TARGET: target, CONVEX_DEV_DEPLOY_KEY: `prod:${PROD_DEPLOYMENT}|${FAKE}` }, link);
+    assert.equal(r.status, 1);
+    assert.equal(r.output, "action=refuse\n");
   });
 
   test("dev key: exits 0 with action=deploy", () => {
@@ -159,6 +194,17 @@ describe("dev and production Convex workflows stay apart", () => {
     const deployStep = dev.slice(dev.indexOf("- name: Deploy to dev Convex"));
     assert.match(deployStep, /if: steps\.guard\.outputs\.action == 'deploy'/);
     assert.ok(dev.indexOf("id: guard") < dev.indexOf("npx convex deploy"));
+  });
+
+  test("the dev job reads its key from the convex-dev environment", () => {
+    assert.match(dev, /\n    environment: convex-dev\n/);
+  });
+
+  test("a re-run of an older push skips the guard and the deploy", () => {
+    assert.match(dev, /git ls-remote origin refs\/heads\/main/);
+    const guardStep = dev.slice(dev.indexOf("- name: Check the deploy key"), dev.indexOf("- name: Install dependencies"));
+    assert.match(guardStep, /if: steps\.fresh\.outputs\.current == 'true'/);
+    assert.ok(dev.indexOf("id: fresh") < dev.indexOf("id: guard"));
   });
 
   test("the dev workflow does not share a concurrency group with production", () => {

@@ -8,6 +8,10 @@ name: Deploy Convex (dev)
 # the CONVEX_DEPLOY_KEY secret. This workflow never reads that secret: it only
 # reads CONVEX_DEV_DEPLOY_KEY, and scripts/convex-dev-deploy-guard.mjs refuses
 # any key that is not a dev:basic-bloodhound-21| key before the deploy runs.
+#
+# The key belongs in the convex-dev environment (Settings -> Environments),
+# with its deployment branches limited to main, so no other branch's workflow
+# can read it.
 
 on:
   push:
@@ -29,6 +33,7 @@ jobs:
     name: Deploy dev Convex
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: convex-dev
     env:
       CONVEX_DEV_TARGET: basic-bloodhound-21
     steps:
@@ -43,10 +48,23 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+
+      # A re-run of an older push must not roll dev back to older functions.
+      - name: Skip if main has moved on
+        id: fresh
+        run: |
+          head="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ -n "$head" ] && [ "$head" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Dev Convex deploy skipped::${GITHUB_SHA} is no longer the head of main (now ${head:-unknown}); the newer push deploys dev."
+          fi
 
       - name: Check the deploy key
         id: guard
+        if: steps.fresh.outputs.current == 'true'
         env:
           CONVEX_DEV_DEPLOY_KEY: ${{ secrets.CONVEX_DEV_DEPLOY_KEY }}
         run: node scripts/convex-dev-deploy-guard.mjs
