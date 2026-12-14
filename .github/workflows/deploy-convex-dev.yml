@@ -55,11 +55,15 @@ jobs:
         id: fresh
         run: |
           head="$(git ls-remote origin refs/heads/main | cut -f1)"
-          if [ -n "$head" ] && [ "$head" = "$GITHUB_SHA" ]; then
+          if [ -z "$head" ]; then
+            echo "::error title=Dev Convex deploy failed::Could not read the head of main, so this run can't tell whether it is current. Re-run it."
+            exit 1
+          fi
+          if [ "$head" = "$GITHUB_SHA" ]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
           else
             echo "current=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Dev Convex deploy skipped::${GITHUB_SHA} is no longer the head of main (now ${head:-unknown}); the newer push deploys dev."
+            echo "::notice title=Dev Convex deploy skipped::${GITHUB_SHA} is no longer the head of main (now ${head}); the newer push deploys dev."
           fi
 
       - name: Check the deploy key

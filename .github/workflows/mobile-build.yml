@@ -35,14 +35,27 @@ jobs:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
 
       - name: Build web app
-        # The native apps have no server to inject the HTTP-actions URL, and Pricing reads
-        # VITE_CONVEX_HTTP_URL directly, so derive it from VITE_CONVEX_URL (.cloud -> .site).
+        # The native apps have no server to inject env at runtime, so everything the app reads
+        # from import.meta.env has to be here. When VITE_CONVEX_HTTP_URL is unset, the app derives
+        # it from VITE_CONVEX_URL (.convex.cloud -> .convex.site, src/lib/convexUrls.ts).
+        # The Stripe price IDs are public identifiers (repository *variables*, not secrets);
+        # without them Pricing disables Upgrade. Release builds warn when any is missing.
         run: |
-          export VITE_CONVEX_HTTP_URL="${VITE_CONVEX_URL/.convex.cloud/.convex.site}"
+          missing=()
+          for name in VITE_STRIPE_PRO_MONTHLY_PRICE_ID VITE_STRIPE_PRO_YEARLY_PRICE_ID VITE_STRIPE_TEAM_PRICE_ID; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ ${#missing[@]} -gt 0 ] && [ "$GITHUB_EVENT_NAME" = "release" ]; then
+            echo "::warning title=Upgrade disabled in the app::Missing repository variable(s) ${missing[*]}; the mobile build's Upgrade buttons will be disabled. Set them under Settings > Secrets and variables > Actions > Variables."
+          fi
           npm run build
         env:
           # Release builds use real URL; PR/push builds use placeholder (native code compile check only)
           VITE_CONVEX_URL: ${{ secrets.VITE_CONVEX_URL || 'https://placeholder.convex.cloud' }}
+          VITE_CONVEX_HTTP_URL: ${{ secrets.VITE_CONVEX_HTTP_URL }}
+          VITE_STRIPE_PRO_MONTHLY_PRICE_ID: ${{ vars.VITE_STRIPE_PRO_MONTHLY_PRICE_ID }}
+          VITE_STRIPE_PRO_YEARLY_PRICE_ID: ${{ vars.VITE_STRIPE_PRO_YEARLY_PRICE_ID }}
+          VITE_STRIPE_TEAM_PRICE_ID: ${{ vars.VITE_STRIPE_TEAM_PRICE_ID }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -182,6 +195,15 @@ jobs:
             -alias smoke-test -keyalg RSA -keysize 2048 -validity 1 \
             -dname "CN=Boop CI smoke test (throwaway)" \
             -storepass:env BOOP_ANDROID_KEYSTORE_PASSWORD -keypass:env BOOP_ANDROID_KEY_PASSWORD
+          # A wrong alias or keystore password must stop the release with an ::error::, not silently.
+          if BOOP_ANDROID_KEY_ALIAS=not-the-alias bash scripts/android-keystore-check.sh 2>"$RUNNER_TEMP/alias.err"; then
+            echo "::error::the keystore check accepted a wrong key alias"; exit 1
+          fi
+          grep -q '^::error::.*ANDROID_KEY_ALIAS' "$RUNNER_TEMP/alias.err" || { cat "$RUNNER_TEMP/alias.err"; exit 1; }
+          if BOOP_ANDROID_KEYSTORE_PASSWORD=wrong-password bash scripts/android-keystore-check.sh 2>"$RUNNER_TEMP/password.err"; then
+            echo "::error::the keystore check accepted a wrong keystore password"; exit 1
+          fi
+          grep -q '^::error::.*ANDROID_KEYSTORE_PASSWORD is wrong' "$RUNNER_TEMP/password.err" || { cat "$RUNNER_TEMP/password.err"; exit 1; }
           # No job summary: this is not a release.
           GITHUB_STEP_SUMMARY='' BOOP_VERSION_CODE="${{ github.run_number }}" BOOP_VERSION_NAME=0.0.0-ci \
             BOOP_OUT_DIR="$RUNNER_TEMP/android-smoke" bash scripts/android-release-build.sh

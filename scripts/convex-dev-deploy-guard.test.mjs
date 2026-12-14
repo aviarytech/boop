@@ -37,6 +37,9 @@ describe("dev Convex deploy guard", () => {
       `dev:${DEV_DEPLOYMENT}|fake secret`,
       `dev:${DEV_DEPLOYMENT}|fake\u0000secret`,
       `dev:${DEV_DEPLOYMENT}|fake\u00a0secret`,
+      `dev:${DEV_DEPLOYMENT}|fake\u200bsecret`,
+      `\ufeff${devKey}`,
+      `dev:basic\u200d-bloodhound-21|${FAKE}`,
     ]) {
       const r = checkDevDeploy({ key, target });
       assert.equal(r.action, "refuse", JSON.stringify(key));
@@ -205,6 +208,8 @@ describe("dev and production Convex workflows stay apart", () => {
     const guardStep = dev.slice(dev.indexOf("- name: Check the deploy key"), dev.indexOf("- name: Install dependencies"));
     assert.match(guardStep, /if: steps\.fresh\.outputs\.current == 'true'/);
     assert.ok(dev.indexOf("id: fresh") < dev.indexOf("id: guard"));
+    const freshStep = dev.slice(dev.indexOf("id: fresh"), dev.indexOf("- name: Check the deploy key"));
+    assert.match(freshStep, /if \[ -z "\$head" \]; then[\s\S]*?exit 1/);
   });
 
   test("the dev workflow does not share a concurrency group with production", () => {

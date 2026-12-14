@@ -10,8 +10,18 @@ import { useAuth } from "../hooks/useAuth";
 import { trackUpgradePageViewed, trackUpgradeClicked } from "../lib/analytics";
 import { PublicHeader, publicNavLink } from "../components/PublicHeader";
 import { Icon } from "../components/ui/Icon";
+import { Capacitor } from "@capacitor/core";
+import { getConvexHttpUrl } from "../lib/convexUrls";
+import { billingReturnOrigin, inAppPathForBillingUrl } from "../../shared/billingReturnUrls";
 
-const CONVEX_SITE_URL = import.meta.env.VITE_CONVEX_HTTP_URL as string;
+// Native builds have no server to inject VITE_CONVEX_HTTP_URL, so fall back to the
+// .convex.cloud -> .convex.site rule every other HTTP call uses.
+const CONVEX_SITE_URL = (import.meta.env.VITE_CONVEX_HTTP_URL as string | undefined) || getConvexHttpUrl();
+
+/** Where Stripe sends people back to. The native WebView's own origin (https://localhost) is not reachable. */
+function returnOrigin(): string {
+  return billingReturnOrigin(Capacitor.isNativePlatform(), window.location.origin);
+}
 
 // Price IDs injected at build time from env
 const PRO_MONTHLY_PRICE_ID = import.meta.env.VITE_STRIPE_PRO_MONTHLY_PRICE_ID as string | undefined;
@@ -35,6 +45,16 @@ export function Pricing() {
     return () => document.body.classList.remove("scrollable-page");
   }, []);
 
+  /**
+   * Stripe pages open normally. A Boop URL (an in-place plan change returns successUrl
+   * directly) stays inside the native app as a route instead of opening the browser.
+   */
+  function followBillingUrl(url: string) {
+    const inApp = inAppPathForBillingUrl(url, Capacitor.isNativePlatform());
+    if (inApp) navigate(inApp);
+    else window.location.href = url;
+  }
+
   async function startCheckout(priceId: string, planName: string) {
     if (!isAuthenticated) {
       navigate("/login");
@@ -48,7 +68,7 @@ export function Pricing() {
     setLoading(priceId);
     setError(null);
     try {
-      const origin = window.location.origin;
+      const origin = returnOrigin();
       const res = await fetch(`${CONVEX_SITE_URL}/api/billing/checkout`, {
         method: "POST",
         headers: {
@@ -63,7 +83,7 @@ export function Pricing() {
       });
       const data = await res.json();
       if (!res.ok || !data.url) throw new Error(data.error ?? "Failed to create checkout session");
-      window.location.href = data.url;
+      followBillingUrl(data.url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
     } finally {
@@ -75,7 +95,7 @@ export function Pricing() {
     setLoading("portal");
     setError(null);
     try {
-      const origin = window.location.origin;
+      const origin = returnOrigin();
       const res = await fetch(`${CONVEX_SITE_URL}/api/billing/portal`, {
         method: "POST",
         headers: {
@@ -86,7 +106,7 @@ export function Pricing() {
       });
       const data = await res.json();
       if (!res.ok || !data.url) throw new Error(data.error ?? "Failed to open portal");
-      window.location.href = data.url;
+      followBillingUrl(data.url);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed");
     } finally {

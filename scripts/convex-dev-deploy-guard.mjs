@@ -24,8 +24,9 @@ export const PROD_DEPLOYMENT = "effervescent-jay-955";
 
 const DEPLOYMENT_NAME = /^[a-z]+-[a-z]+-\d+$/;
 const KEY_TYPE = /^[a-z]+$/;
-// Whitespace and control characters (C0, DEL, C1, and Unicode spaces).
-const UNSAFE = /[\s\u0000-\u001f\u007f-\u009f]/;
+// Whitespace and control characters (C0, DEL, C1, Unicode spaces), and
+// invisible format characters (zero-width spaces and joiners, bidi marks, BOM).
+const UNSAFE = /[\s\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/;
 
 /**
  * @param {{ key?: string, target?: string }} input

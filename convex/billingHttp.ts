@@ -16,6 +16,14 @@ import { requireAuth } from "./lib/auth";
 import { jsonResponse, errorResponse, handlerErrorResponse } from "./lib/httpResponses";
 import { authErrorData } from "./lib/authError";
 import type { Id } from "./_generated/dataModel";
+import { allowedBillingReturnUrl } from "../shared/billingReturnUrls";
+
+const RETURN_URL_REJECTED = "Return addresses must be on Boop's own site";
+
+/** Read per request so a changed BILLING_RETURN_ORIGINS applies without a redeploy of the code. */
+function returnUrlEnv() {
+  return { BILLING_RETURN_ORIGINS: process.env.BILLING_RETURN_ORIGINS };
+}
 
 /**
  * POST /api/stripe/webhook
@@ -56,11 +64,19 @@ export const createCheckout = httpAction(async (ctx, request) => {
     }) as { _id: Id<"users">; email?: string } | null;
     if (!user) return errorResponse(request, "User not found", 404);
 
-    const body = await request.json() as { priceId: string; successUrl: string; cancelUrl: string };
-    const { priceId, successUrl, cancelUrl } = body;
+    const body = await request.json() as { priceId?: unknown; successUrl?: unknown; cancelUrl?: unknown };
+    const { priceId } = body;
 
-    if (!priceId || !successUrl || !cancelUrl) {
+    if (typeof priceId !== "string" || !priceId || !body.successUrl || !body.cancelUrl) {
       return errorResponse(request, "priceId, successUrl, cancelUrl required", 400);
+    }
+
+    // Stripe redirects to these after payment, and the in-place upgrade path returns
+    // successUrl for the app to navigate to: only Boop's own origins are accepted.
+    const successUrl = allowedBillingReturnUrl(body.successUrl, returnUrlEnv());
+    const cancelUrl = allowedBillingReturnUrl(body.cancelUrl, returnUrlEnv());
+    if (!successUrl || !cancelUrl) {
+      return errorResponse(request, RETURN_URL_REJECTED, 400);
     }
 
     const url: string = await ctx.runAction(internal.billingActions.createCheckoutSession, {
@@ -92,11 +108,15 @@ export const createPortal = httpAction(async (ctx, request) => {
     }) as { _id: Id<"users"> } | null;
     if (!user) return errorResponse(request, "User not found", 404);
 
-    const body = await request.json() as { returnUrl: string };
+    const body = await request.json() as { returnUrl?: unknown };
+    if (!body.returnUrl) return errorResponse(request, "returnUrl required", 400);
+
+    const returnUrl = allowedBillingReturnUrl(body.returnUrl, returnUrlEnv());
+    if (!returnUrl) return errorResponse(request, RETURN_URL_REJECTED, 400);
 
     const url: string = await ctx.runAction(internal.billingActions.createPortalSession, {
       userId: user._id,
-      returnUrl: body.returnUrl,
+      returnUrl,
     });
 
     return jsonResponse(request, { url });
