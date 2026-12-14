@@ -289,6 +289,8 @@ export default defineSchema({
     // set when someone switches views: the list is still a board. Lists set up
     // before this field existed have only itemViewMode "board" (see lists.ts).
     boardSetUpAt: v.optional(v.number()),
+    // Visible to list readers. These are labels only, with no access rights.
+    boardBots: v.optional(v.array(v.object({ name: v.string(), assigneeDid: v.string() }))),
     // Item view mode preference: "alphabetical" (flat A-Z) or "categorized" (grouped by category)
     itemViewMode: v.optional(v.union(v.literal("alphabetical"), v.literal("categorized"), v.literal("board"))),
     // Absent = list. Set once at creation; a note is never converted to or from a list.
