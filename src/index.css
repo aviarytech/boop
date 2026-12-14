@@ -540,8 +540,14 @@ button:active:not(:disabled),
 .board-card:hover .board-card-more,
 .board-card:focus-within .board-card-more,
 .board-card-more[aria-expanded="true"] { opacity: 1; }
-@media (hover: none) {
+/* On touch, keep Mark done in the menu, away from the scroll/drag surface. */
+@media (max-width: 639px), (any-pointer: coarse), (hover: none) {
   .board-card-more { opacity: 1; }
+  .board-card:has(> .board-card-check[aria-checked="false"]) {
+    grid-template-columns: 0 minmax(0, 1fr) auto;
+  }
+  .board-card-check[aria-checked="false"] { display: none; }
+  .board-card-check[aria-checked="true"] { inset: 0 auto auto 0; width: 36px; height: 40px; }
 }
 .board-card.is-source { opacity: .35; }
 .board-card.is-picked { box-shadow: var(--board-lift-shadow), 0 0 0 2px var(--boop-accent); }

@@ -260,6 +260,7 @@ test.describe('Board view', () => {
 
     await expect.poll(async () => (await itemIn(scenario, 'Fix the login bug')).checked).toBe(true);
     await expect(screen.getByRole('button', /^Done, 1 card/)).toBeVisible();
+    await expect(screen.getByRole('button', 'Undo')).toBeVisible();
     await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Fix the login bug\./)).not.toBeVisible();
   });
 
@@ -352,6 +353,57 @@ test.describe('Board view', () => {
     }).toBeGreaterThan(15);
   });
 
+  test('Undo restores a completed card at its original position, not the top', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+    const name = 'Book the venue';
+    const before = await itemIn(scenario, name);
+    const checkbox = screen.getByRole('checkbox', 'Mark ‘Book the venue’ done');
+    // The blank strip below the box used to complete the card too.
+    expect(await browser.evaluate(() => {
+      const box = document.querySelector('[aria-label="Mark ‘Book the venue’ done"]')!;
+      const card = box.closest('li')!.getBoundingClientRect();
+      return document.elementFromPoint(card.left + 18, card.bottom - 2)?.closest('[role="checkbox"]') == null;
+    })).toBe(true);
+
+    await checkbox.click();
+    await expect.poll(async () => (await itemIn(scenario, name)).checked).toBe(true);
+    const undo = screen.getByRole('button', 'Undo');
+    await undo.click();
+    await expect(undo).toHaveCount(0);
+    await expect.poll(async () => (await itemIn(scenario, name)).checked).toBe(false);
+    await expect(screen.getByRole('region', 'Planned').getByRole('button', /^Book the venue\./)).toBeFocused();
+    const after = await itemIn(scenario, name);
+    expect(after.groceryAisle).toBe(before.groceryAisle);
+    expect(after.order).toBe(before.order);
+  });
+
+  test('quick keyboard completions can be undone independently until their toasts expire', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+    await browser.locator(await cardSelector(browser, 'Write the brief')).focus();
+    await browser.keyboard.press('x');
+    await expect(screen.getByRole('button', /^Book the venue\./)).toBeFocused();
+    await browser.keyboard.press('x');
+    const undo = screen.getByRole('button', 'Undo');
+    await expect(undo).toHaveCount(2);
+    await undo.first().click();
+    await expect(screen.getByRole('button', /^Write the brief\./)).toBeFocused();
+    await expect(undo).toHaveCount(1);
+    await expect(undo).toHaveCount(0, { timeout: 9000 });
+    expect((await itemIn(scenario, 'Book the venue')).checked).toBe(true);
+  });
+
+  test('on a phone, Mark done lives in the card menu and supports Undo', async ({ screen, scenario, browser }) => {
+    await browser.setViewport({ width: 390, height: 844 });
+    await openList(scenario, screen, BOARD);
+    await expect(screen.getByRole('button', /^Write the brief\./)).toBeVisible();
+    await expect(screen.getByRole('checkbox', 'Mark ‘Write the brief’ done')).toHaveCount(0);
+    await screen.getByRole('button', 'Move ‘Write the brief’').click();
+    await screen.getByRole('menuitem', /Mark done/).click();
+    await screen.getByRole('button', 'Undo').click();
+    await expect(screen.getByRole('button', /^Write the brief\./)).toBeFocused();
+    await expect.poll(async () => (await itemIn(scenario, 'Write the brief')).checked).toBe(false);
+  });
+
   test('marks a card done with its checkbox and back again from Done', async ({ screen, scenario, browser }) => {
     await openBoard(scenario, screen, browser);
 
@@ -360,6 +412,7 @@ test.describe('Board view', () => {
 
     await screen.getByRole('button', /^Done, 1 card/).click();
     await screen.getByRole('checkbox', 'Mark ‘Write the brief’ not done').click();
+    await expect(screen.getByRole('button', 'Undo')).toHaveCount(0);
     await expect.poll(async () => (await itemIn(scenario, 'Write the brief')).checked).toBe(false);
     // It returns to its own column.
     await expect(screen.getByRole('region', 'Planned').getByRole('button', /^Write the brief\./)).toBeVisible();

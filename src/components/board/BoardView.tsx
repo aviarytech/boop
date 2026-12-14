@@ -371,6 +371,17 @@ export function BoardView({
     [itemById, columnById, columnOfItem, canEdit, haptic, focusCard, updateItem, did, legacyDid, announce]
   );
 
+  // Each completion gets its own six seconds, even when several cards are checked quickly.
+  const [undoable, setUndoable] = useState<{ key: string; expires: number }[]>([]);
+  const firstExpiry = undoable[0]?.expires;
+  useEffect(() => {
+    if (firstExpiry === undefined) return;
+    const timer = window.setTimeout(() => {
+      setUndoable(entries => entries.filter(entry => entry.expires > firstExpiry));
+    }, firstExpiry - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [firstExpiry]);
+
   const markDone = useCallback(
     async (itemId: string) => {
       const item = itemById(itemId);
@@ -386,7 +397,10 @@ export function BoardView({
       watched.current.set(itemId, "done");
       try {
         await checkItem(item._id, did, legacyDid);
-        announce(`‘${item.name}’ marked done.`);
+        const key = item._localKey ?? item._id;
+        const expires = Date.now() + 6000;
+        setUndoable(entries => [...entries.filter(entry => entry.key !== key), { key, expires }]);
+        announce(`‘${item.name}’ marked done. Undo available for six seconds.`);
         if (neighbour) focusCard(neighbour._id);
         else if (col) focusColumnAdd(col.category.id);
       } catch {
@@ -398,16 +412,20 @@ export function BoardView({
   );
 
   const markNotDone = useCallback(
-    async (itemId: string) => {
+    async (itemId: string, placement: "top" | "original" = "top") => {
       const item = itemById(itemId);
       if (!item || !canEdit || !item.checked) return;
-      // It goes back to its own column (groceryAisle was never cleared), at the top.
+      const key = item._localKey ?? item._id;
+      setUndoable(entries => entries.filter(entry => entry.key !== key));
       const home = columns.find((c) => c.category.id === (item.groceryAisle ?? OTHER_CATEGORY_ID)) ?? columnById(OTHER_CATEGORY_ID);
       const homeName = home?.category.name ?? NO_COLUMN_LABEL;
       haptic("light");
       try {
         await uncheckItem(item._id, did, legacyDid);
-        await updateItem({ itemId: item._id, userDid: did, legacyDid, order: orderAt(home?.items ?? [], 0) });
+        // Checking leaves the column and order intact. Only a manual reopen moves it to the top.
+        if (placement === "top") {
+          await updateItem({ itemId: item._id, userDid: did, legacyDid, order: orderAt(home?.items ?? [], 0) });
+        }
         announce(`‘${item.name}’ moved back to ${homeName}.`);
         focusCard(item._id, home?.category.id);
       } catch {
@@ -537,6 +555,7 @@ export function BoardView({
     (item: Item, columnId: string, e: React.KeyboardEvent<HTMLButtonElement>) => {
       const key = e.key;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.repeat && (key === "x" || key === "X")) return;
       const real = columns.findIndex((c) => c.category.id === columnId);
       const col = columns[real];
 
@@ -1075,6 +1094,28 @@ export function BoardView({
               onShowAll={onShowAllDone}
             />
           </div>
+        </div>
+      )}
+
+      {canEdit && undoable.length > 0 && (
+        <div className="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-h-[50dvh] max-w-sm flex-col gap-2 overflow-y-auto sm:bottom-4">
+          {undoable.map(({ key }) => {
+            const item = items.find(i => (i._localKey ?? i._id) === key);
+            if (!item?.checked || item._syncError || (item.checkedByDid && !myDids.includes(item.checkedByDid))) return null;
+            return (
+              <div key={key} className="flex shrink-0 items-center gap-3 rounded-xl bg-[var(--boop-ink)] py-1 pl-4 pr-1 text-sm text-[var(--boop-card)] shadow-lg">
+                <span id={`done-${key}`} className="min-w-0 flex-1 truncate">Marked done · {item.name}</span>
+                <button
+                  type="button"
+                  aria-describedby={`done-${key}`}
+                  className="board-focus h-11 rounded-lg px-4 font-semibold underline underline-offset-2"
+                  onClick={() => void markNotDone(item._id, "original")}
+                >
+                  Undo
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
