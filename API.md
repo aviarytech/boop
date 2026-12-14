@@ -246,6 +246,8 @@ calls these endpoints with the session's JWT.
 
 - `GET /api/v1/lists` — list the caller's lists (`lists:read`).
   - response: `{ "lists": [...] }`
+- `GET /api/v1/items?itemId=<id>` requires `items:read` and returns `{ "item": ... }`.
+  The card has the same fields as a list entry. Missing and inaccessible cards both return 404.
 - `GET /api/v1/lists/items?listId=<id>` — get a list and its items (`items:read`).
   - response: `{ "list": {...}, "columns": [{ "id", "name", "emoji", "order" }], "hasOwnColumns": bool, "isBoard": bool, "tags": [{ "name", "color" }], "items": [...] }`
   - `columns` is the list's Board column set in display order, `"other"` (No
@@ -292,6 +294,23 @@ characters), and an empty `description` or `url` is left out. It returns
 `{ itemId }`. A malformed field, or a column the list doesn't have, is refused
 with `400` and nothing is written. Sub-items take no `column` (`400`) on add
 or update, and no `expectedColumn`: the read gives them `column: null`.
+
+Both reads include `columnEnteredAt` (server time in Unix milliseconds),
+`columnEnteredAtEstimated` and `needsBrianTo`. For a legacy card, the timestamp
+is the last known update or creation time and the flag is true. It gives a
+lower bound on time in this column. Reordering and edits preserve that time.
+Sub-items have null for the time and request. Missing requests are null.
+
+On add or update, send `needsBrianTo` with the destination column ID
+(`waiting-on-me` or `waiting-on-brian`). Use one non-empty line up to 240
+characters, without the label. For example, post this to `/api/items/update`.
+
+```json
+{ "itemId": "...", "column": "waiting-on-me", "needsBrianTo": "Pick a launch date." }
+```
+
+Updating just the text requires read access as well as write access. Set it
+to null on update to clear it. Moving out or completing the card clears it.
 
 `POST /api/items/update` edits an item's details:
 

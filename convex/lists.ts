@@ -1,4 +1,5 @@
-import { withAssignmentsBatch } from "./lib/assignments";
+import { columnTiming, enterColumn, isWaitingColumn } from "../shared/boardCard";
+import { withAssignments, withAssignmentsBatch } from "./lib/assignments";
 import { resourceUnavailable } from "./lib/authError";
 import { actorMutation, actorQuery } from "./lib/authenticated";
 import { v } from "convex/values";
@@ -211,6 +212,33 @@ export const { public: getList, internal: getListInternal } = actorQuery({
   },
 });
 
+function agentCard(item: Doc<"items"> & { assigneeDids: string[] }, set: ReturnType<typeof materialiseCategories>, tagById: Map<string, Doc<"tags">>) {
+  const column = item.parentId ? null : boardColumnOf(item.groceryAisle, set);
+  return {
+    ...item,
+    tags: tagNamesOf(item.tags, tagById),
+    column,
+    ...(column ? columnTiming(item) : { columnEnteredAt: null, columnEnteredAtEstimated: false }),
+    needsBrianTo: column && isWaitingColumn(column) ? item.needsBrianTo ?? null : null,
+  };
+}
+
+export const getItemForViewer = actorQuery({
+  resources: () => ({}),
+  scope: "items:read",
+  args: { itemId: v.string() },
+  handler: async (ctx, args) => {
+    const id = ctx.db.normalizeId("items", args.itemId);
+    const item = id && await ctx.db.get(id);
+    if (!item || !await canUserViewList(ctx, item.listId, ctx.actor.did, ctx.actor.legacyDid)) return null;
+    const list = await ctx.db.get(item.listId);
+    if (!list) return null;
+    const tags = await ctx.db.query("tags").withIndex("by_list", q => q.eq("listId", item.listId)).collect();
+    return agentCard(await withAssignments(ctx, item), materialiseCategories(list.itemCategories, list.customAisles),
+      new Map(tags.map(t => [t._id, t])));
+  },
+}).internal;
+
 /**
  * Get a list plus its items, but only if the viewer may access it (list owner
  * by current or legacy DID, accepted recipient, or public reader). Returns null when
@@ -264,11 +292,7 @@ const listWithItemsOperation = actorQuery({
     // By name, as the Board's chips are.
     listTags.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }));
     const tagById = new Map(listTags.map((tag) => [tag._id as string, tag]));
-    const withColumns = (await withAssignmentsBatch(ctx, items)).map(item => ({
-      ...item,
-      tags: tagNamesOf(item.tags, tagById),
-      column: item.parentId ? null : boardColumnOf(item.groceryAisle, set),
-    }));
+    const withColumns = (await withAssignmentsBatch(ctx, items)).map(item => agentCard(item, set, tagById));
     const hasOwnColumns = hasOwnCategories(list.itemCategories);
     const isBoard = hasOwnColumns && (list.boardSetUpAt !== undefined || list.itemViewMode === "board");
     const tags = listTags.map(({ name, color }) => ({ name, color }));
@@ -497,6 +521,14 @@ export const { public: removeCustomAisle, internal: removeCustomAisleInternal } 
     }
 
     const existing = list.customAisles ?? [];
+    if (!hasOwnCategories(list.itemCategories) && existing.some(a => a.id === args.aisleId)) {
+      const items = await ctx.db.query("items").withIndex("by_list", q => q.eq("listId", list._id)).collect();
+      for (const item of items) {
+        if (!item.parentId && item.groceryAisle === args.aisleId) {
+          await ctx.db.patch(item._id, { groceryAisle: undefined, ...enterColumn(Date.now()) });
+        }
+      }
+    }
     await ctx.db.patch(args.listId, {
       customAisles: existing.filter(a => a.id !== args.aisleId),
     });

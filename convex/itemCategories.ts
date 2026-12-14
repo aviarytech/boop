@@ -1,3 +1,4 @@
+import { enterColumn } from "../shared/boardCard";
 import { actorMutation } from "./lib/authenticated";
 /**
  * Mutations for a list's item categories.
@@ -121,7 +122,7 @@ export const { public: deleteListCategory, internal: deleteListCategoryInternal 
     let reassigned = 0;
     for (const item of items) {
       if (item.groceryAisle === args.categoryId) {
-        await ctx.db.patch(item._id, { groceryAisle: OTHER_CATEGORY_ID });
+        await ctx.db.patch(item._id, { groceryAisle: OTHER_CATEGORY_ID, ...(!item.parentId && enterColumn(Date.now())) });
         reassigned += 1;
       }
     }
@@ -179,7 +180,7 @@ export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutatio
     for (const item of open) {
       const column = columnFor(item.groceryAisle);
       if (column === item.groceryAisle) continue;
-      await ctx.db.patch(item._id, { groceryAisle: column, updatedAt: now });
+      await ctx.db.patch(item._id, { groceryAisle: column, updatedAt: now, ...enterColumn(now) });
       filed += 1;
     }
 

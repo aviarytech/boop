@@ -9,7 +9,7 @@
 import { memo } from "react";
 import { Icon } from "../ui/Icon";
 import { Stamp } from "../Stamp";
-import { cardLabel, dueChip, linkChip, assigneesOf, type BoardItem } from "./boardModel";
+import { cardStatus, cardLabel, dueChip, linkChip, assigneesOf, type BoardItem } from "./boardModel";
 
 export type Density = "comfortable" | "compact";
 
@@ -119,6 +119,7 @@ export const BoardCard = memo(function BoardCard({
   const assigneeNames = assignees.map((did) => names[did] ?? "someone");
   const tagList = tags ?? [];
   const label = cardLabel(item, columnName, assigneeNames, progress && progress.total > 0 ? progress : undefined, now, tagList.map((t) => t.name));
+  const status = cardStatus(item, columnName, now);
   const link = linkChip(item.url);
   const due = dueChip(item.dueDate, now);
   const high = item.priority === "high";
@@ -161,7 +162,7 @@ export const BoardCard = memo(function BoardCard({
         className={`board-card-body min-w-0 text-left text-[14.5px] leading-[1.3] ${done ? "text-[var(--boop-muted)]" : "text-[var(--boop-ink)]"}`}
         style={{ fontWeight: 540 }}
         tabIndex={tabbable ? 0 : -1}
-        aria-label={label}
+        aria-label={[label, status?.label, status?.needs && `Needs Brian to: ${status.needs}`].filter(Boolean).join(" ")}
         title={item.name}
         onClick={onOpen}
         onKeyDown={onKeyDown}
@@ -184,6 +185,21 @@ export const BoardCard = memo(function BoardCard({
           <AssigneeMarks dids={assignees} names={names} />
         )}
       </span>
+
+      {status && (
+        <div aria-hidden="true" className="pointer-events-none col-start-2 col-end-4 mt-1.5 min-w-0 pr-7 [overflow-wrap:anywhere]">
+          {status.needs && (
+            <div className="mb-1.5 text-[13px] leading-snug text-[var(--boop-ink)]">
+              <strong className="font-semibold text-[var(--boop-accent-deep)]">Needs Brian to:</strong>{" "}{status.needs}
+            </div>
+          )}
+          <span data-column-age={status.tone} className={`inline-block rounded-md px-1.5 py-0.5 align-top text-[12px] font-medium leading-4 tabular-nums ${
+            status.tone === "red" ? "bg-[var(--danger-soft)] text-[var(--danger-ink)]"
+              : status.tone === "amber" ? "bg-[var(--board-amber-soft)] text-[var(--board-amber-ink)]"
+              : "bg-[var(--boop-panel)] text-[var(--boop-muted)]"
+          }`}>{status.label}</span>
+        </div>
+      )}
 
       {!compact && hasChips && (
         <div className="col-start-2 col-end-4 mt-1.5 flex flex-wrap items-center gap-1.5 pr-7" aria-hidden={!link}>

@@ -1,3 +1,4 @@
+import { preserveColumnTime } from "../shared/boardCard";
 import { resourceUnavailable } from "./lib/authError";
 import { canUserEditList } from "./lib/permissions";
 import { actorMutation, actorQuery } from "./lib/authenticated";
@@ -174,6 +175,7 @@ export const { public: addTagToItem, internal: addTagToItemInternal } = actorMut
     if (!currentTags.includes(args.tagId)) {
       if (currentTags.length >= MAX_TAGS_PER_ITEM) throw new TagError(itemTagCapMessage());
       await ctx.db.patch(args.itemId, {
+        ...preserveColumnTime(item),
         tags: [...currentTags, args.tagId],
         updatedAt: Date.now(),
       });
@@ -202,6 +204,7 @@ export const { public: removeTagFromItem, internal: removeTagFromItemInternal } 
 
     const currentTags = item.tags ?? [];
     await ctx.db.patch(args.itemId, {
+      ...preserveColumnTime(item),
       tags: currentTags.filter((t) => t !== args.tagId),
       updatedAt: Date.now(),
     });

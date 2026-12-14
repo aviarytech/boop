@@ -239,6 +239,7 @@ export const { public: createListFromTemplate, internal: createListFromTemplateI
         createdByDid: ctx.actor.did,
         createdAt: now,
         updatedAt: now,
+        columnEnteredAt: now,
         assignmentsVersion: 1,
         order: templateItem.order,
       });

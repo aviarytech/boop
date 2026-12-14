@@ -420,3 +420,24 @@ test.describe('Board view', () => {
     await expect.poll(() => browser.evaluate(() => localStorage.getItem('boop.board.tag.lists:mocklist0'))).toBe(null);
   });
 });
+
+test('waiting cards show the request, elapsed time and lower bounds', async ({ browser, screen, scenario }) => {
+  await browser.setViewport({ width: 390, height: 844 });
+  const now = Date.now();
+  const day = 86400000;
+  const groceryAisle = 'waiting-on-me';
+  await openList(scenario, screen, {
+    itemViewMode: 'board',
+    itemCategories: [{ id: groceryAisle, name: 'Waiting on me', order: 0, emoji: '👋' }, COLUMNS[2]],
+    items: [
+      { name: 'New', groceryAisle, columnEnteredAt: now - 3600000, needsBrianTo: 'Pick a date.' },
+      { name: 'Older', groceryAisle, columnEnteredAt: now - 3 * day },
+      { name: 'Legacy', groceryAisle, updatedAt: now - 9 * day },
+    ],
+  });
+  await expect(screen.getByRole('button', /^New\..*Needs Brian to: Pick a date/)).toBeVisible();
+  expect(await browser.evaluate(() => Array.from(document.querySelectorAll('[data-column-age]'),
+    el => [el.getAttribute('data-column-age'), el.textContent]))).toEqual([
+    ['neutral', '1h in Waiting on me'], ['amber', '3d in Waiting on me'], ['red', 'since at least 9d in Waiting on me'],
+  ]);
+});

@@ -33,7 +33,7 @@ import { getListActivity as getListActivityHttp } from "./activityHttp";
 import { stripeWebhook, createCheckout, createPortal, getSubscription } from "./billingHttp";
 import { resolveSiteHost, resolveSiteAsset } from "./sitesHttp";
 import { createApiKey, listApiKeys, revokeApiKey } from "./apiKeysHttp";
-import { getActionRecords, getLists, getListWithItems } from "./agentReadHttp";
+import { getActionRecords, getLists, getListWithItems, getItem } from "./agentReadHttp";
 import { clientPlatform, declaredCapabilities } from "../shared/clientCapabilities";
 import { oneKeepBegin, oneKeepCallback, oneKeepGo, oneKeepPreflight, oneKeepRedeem } from "./oneKeepHttp";
 const RATE_LIMITS = {
@@ -484,6 +484,8 @@ http.route({ path: "/api/v1/keys", method: "OPTIONS", handler: corsHandler });
 
 http.route({ path: "/api/v1/lists", method: "GET", handler: getLists });
 http.route({ path: "/api/v1/lists", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/v1/items", method: "GET", handler: getItem });
+http.route({ path: "/api/v1/items", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/v1/lists/items", method: "GET", handler: getListWithItems });
 http.route({ path: "/api/v1/lists/items", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/v1/action-records", method: "GET", handler: getActionRecords });

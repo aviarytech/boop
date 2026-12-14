@@ -7,7 +7,7 @@ export const CHECKOUT_URL = 'https://checkout.stripe.com/pay/cs_test_e2e_fixture
 export interface ScenarioOptions {
   lists?: number;
   /** Each item's tags, by name from `tags`. */
-  items?: { name: string; checked?: boolean; groceryAisle?: string; order?: number; tags?: string[] }[];
+  items?: { name: string; checked?: boolean; groceryAisle?: string; order?: number; tags?: string[]; updatedAt?: number; columnEnteredAt?: number; needsBrianTo?: string }[];
   /** Extra localStorage entries seeded before the app loads. */
   storage?: Record<string, string>;
   /** The first list's tags. */

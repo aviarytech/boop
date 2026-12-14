@@ -1,3 +1,4 @@
+import { preserveColumnTime } from "../../shared/boardCard";
 import type { Doc, Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { actingCredential } from './actor';
@@ -94,7 +95,7 @@ export async function changeAssignments(ctx: MutationCtx, source: Doc<'items'>, 
   const primary = change.legacy && after.has(change.legacy) ? change.legacy
     : item.assigneeDid && after.has(item.assigneeDid) ? item.assigneeDid : [...after].sort()[0];
   if ([...before].some(did => !after.has(did)) || [...after].some(did => !before.has(did)) || primary !== item.assigneeDid) {
-    await ctx.db.patch(item._id, { assigneeDid: primary, assignmentsVersion: (item.assignmentsVersion ?? 0) + 1, updatedAt: now });
+    await ctx.db.patch(item._id, { ...preserveColumnTime(item), assigneeDid: primary, assignmentsVersion: (item.assignmentsVersion ?? 0) + 1, updatedAt: now });
   }
 }
 

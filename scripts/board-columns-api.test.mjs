@@ -336,3 +336,72 @@ test("a sub-item takes no expectedColumn either: the read gives it column null",
   assert.match((await nulled.json()).error, /sub-items have no column/);
   assert.deepEqual(item(ctx, "CHILD"), before, "nothing written");
 });
+
+const single = (ctx, id = "I", key = "key-owner") => http(ctx, "agentReadHttp.getItem", "/api/v1/items?itemId=" + id, { key, method: "GET" });
+
+test("column time and request round-trip on both reads and track real moves only", async () => {
+  const ctx = await boarded();
+  assert.ok(item(ctx).columnEnteredAt > 0);
+  const created = await add(ctx, { listId: "L", name: "Decide", column: "waiting-on-brian", needsBrianTo: "  Pick a date. " });
+  const { itemId } = await created.json();
+  const card = item(ctx, itemId);
+  assert.equal(card.needsBrianTo, "Pick a date.");
+  assert.equal(card.columnEnteredAt, card.updatedAt);
+  card.columnEnteredAt = 100;
+  await update(ctx, { itemId, column: "waiting-on-brian", needsBrianTo: "Approve it." });
+  assert.equal(card.columnEnteredAt, 100);
+  const one = (await (await single(ctx, itemId)).json()).item;
+  assert.deepEqual(one, (await (await read(ctx)).json()).items.find(i => i._id === itemId));
+  assert.equal(one.needsBrianTo, "Approve it.");
+  assert.equal(one.columnEnteredAtEstimated, false);
+  assert.equal(one.columnEnteredAt, 100);
+  await update(ctx, { itemId, column: "planned" });
+  assert.ok(card.columnEnteredAt > 100);
+  assert.equal(card.needsBrianTo, undefined);
+  card.columnEnteredAt = 200;
+  await update(ctx, { itemId, column: "waiting-on-brian", needsBrianTo: "Sign off." });
+  assert.ok(card.columnEnteredAt > 200);
+  assert.equal(card.needsBrianTo, "Sign off.");
+  assert.deepEqual(parseActionRecordPayload(records(ctx, "item.updated").at(-1).payload).after,
+    { column: "waiting-on-brian", needsBrianTo: "Sign off." });
+  await update(ctx, { itemId, needsBrianTo: null });
+  assert.equal((await (await single(ctx, itemId)).json()).item.needsBrianTo, null);
+  assert.equal((await single(ctx, itemId, "key-outsider")).status, 404);
+  assert.equal((await single(ctx, "missing")).status, 404);
+  setScopes(ctx, "owner", ["items:write"]);
+  assert.equal((await single(ctx, itemId)).status, 403);
+});
+
+test("UI edits preserve the legacy lower bound, moves, clears and column deletion stamp entry", async () => {
+  const ctx = await boarded();
+  const card = item(ctx);
+  delete card.columnEnteredAt;
+  card.updatedAt = 42;
+  const edit = args => modules.items.updateItemInternal._handler(ctx, { apiKey: "key-owner", itemId: "I", ...args });
+  await edit({ groceryAisle: "waiting-on-brian", order: 7 });
+  const legacy = (await (await single(ctx)).json()).item;
+  assert.equal(legacy.columnEnteredAt, 42);
+  assert.equal(legacy.columnEnteredAtEstimated, true);
+  await update(ctx, { itemId: "I", needsBrianTo: "Decide." });
+  await edit({ groceryAisle: "planned", order: 1 });
+  assert.ok(card.columnEnteredAt > 42);
+  assert.equal(card.columnEnteredAtEstimated, undefined);
+  assert.equal(card.needsBrianTo, undefined);
+  card.columnEnteredAt = 43;
+  await edit({ clearGroceryAisle: true });
+  assert.ok(card.columnEnteredAt > 43);
+  await edit({ groceryAisle: "planned" });
+  card.columnEnteredAt = 44;
+  await modules.itemCategories.deleteListCategoryInternal._handler(ctx, { apiKey: "key-owner", listId: "L", categoryId: "planned" });
+  assert.ok(card.columnEnteredAt > 44);
+  assert.equal((await (await single(ctx, "CHILD")).json()).item.columnEnteredAt, null);
+});
+
+test("invalid requests never move a card", async () => {
+  const ctx = await boarded();
+  for (const needsBrianTo of ["A\nB", "  ", "x".repeat(241), 3, "A\u2028B"]) {
+    assert.equal((await update(ctx, { itemId: "I", needsBrianTo })).status, 400);
+  }
+  assert.equal((await update(ctx, { itemId: "I", column: "planned", needsBrianTo: "Decide." })).status, 400);
+  assert.equal(item(ctx).groceryAisle, "waiting-on-brian");
+});

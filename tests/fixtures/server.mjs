@@ -99,7 +99,9 @@ async function seed(options) {
   const items = (options.items ?? []).map((item, i) => ({
     _id: `items:mockitem${i}`, _creationTime: i + 1, listId: 'lists:mocklist0',
     name: item.name, checked: item.checked ?? false, createdByDid: user.did,
-    createdAt: i + 1, updatedAt: i + 1, order: item.order ?? i,
+    createdAt: i + 1, updatedAt: item.updatedAt ?? i + 1, order: item.order ?? i,
+    ...(item.columnEnteredAt !== undefined ? { columnEnteredAt: item.columnEnteredAt } : {}),
+    ...(item.needsBrianTo ? { needsBrianTo: item.needsBrianTo } : {}),
     ...(item.groceryAisle ? { groceryAisle: item.groceryAisle } : {}),
     ...(item.tags?.length ? { tags: item.tags.map(tagIdOf) } : {}),
     ...(item.checked ? { checkedByDid: user.did, checkedAt: i + 1 } : {}),
