@@ -231,7 +231,7 @@ export function cardStatus(item: BoardItem, columnName: string, now: number) {
   const age = days ? `${days}d` : minutes >= 60 ? `${Math.floor(minutes / 60)}h` : minutes ? `${minutes}m` : `${seconds}s`;
   return {
     tone: days >= 7 ? "red" : days >= 2 ? "amber" : "neutral",
-    label: `${columnEnteredAtEstimated ? "since at least " : ""}${age} ${/^in\s/i.test(columnName) ? "·" : "in"} ${columnName}`,
+    label: `${columnEnteredAtEstimated ? "at least " : ""}${age} ${/^in\s/i.test(columnName) ? "·" : "in"} ${columnName}`,
     needs: isWaitingColumn(item.groceryAisle) && columnName !== NO_COLUMN_LABEL ? item.needsBrianTo : undefined,
   };
 }

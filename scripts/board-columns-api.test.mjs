@@ -405,3 +405,16 @@ test("invalid requests never move a card", async () => {
   assert.equal((await update(ctx, { itemId: "I", column: "planned", needsBrianTo: "Decide." })).status, 400);
   assert.equal(item(ctx).groceryAisle, "waiting-on-brian");
 });
+
+test("write-only request edits without a column give the same error in every column", async () => {
+  const ctx = await boarded();
+  setScopes(ctx, "owner", ["items:write"]);
+  for (const column of ["waiting-on-brian", "planned"]) {
+    item(ctx).groceryAisle = column;
+    for (const needsBrianTo of ["", null, "Decide."]) {
+      const response = await update(ctx, { itemId: "I", needsBrianTo });
+      assert.equal(response.status, 403);
+      assert.deepEqual(await response.json(), { error: "Not authorized", code: "missing_scope", requiredScope: "items:read" });
+    }
+  }
+});

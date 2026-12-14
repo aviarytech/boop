@@ -71,6 +71,7 @@ const CHIP = "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[12px] f
 interface BoardCardProps {
   item: BoardCardItem;
   columnName: string;
+  needsLabel: string;
   names: Record<string, string>;
   progress?: { done: number; total: number };
   /** The card's tags, resolved to names (stable array per item, so memo holds). */
@@ -97,6 +98,7 @@ interface BoardCardProps {
 export const BoardCard = memo(function BoardCard({
   item,
   columnName,
+  needsLabel,
   names,
   progress,
   tags,
@@ -175,7 +177,7 @@ export const BoardCard = memo(function BoardCard({
         className={`board-card-body min-w-0 text-left text-[14.5px] leading-[1.3] ${done ? "text-[var(--boop-muted)]" : "text-[var(--boop-ink)]"}`}
         style={{ fontWeight: 540 }}
         tabIndex={tabbable ? 0 : -1}
-        aria-label={[label, status?.label, status?.needs && `Needs Brian to: ${status.needs}`].filter(Boolean).join(" ")}
+        aria-label={[label, status?.label, status?.needs && `${needsLabel} ${status.needs}`].filter(Boolean).join(" ")}
         title={item.name}
         onClick={onOpen}
         onKeyDown={onKeyDown}
@@ -203,7 +205,7 @@ export const BoardCard = memo(function BoardCard({
         <div aria-hidden="true" className="pointer-events-none col-start-2 col-end-4 mt-1.5 min-w-0 pr-7 [overflow-wrap:anywhere]">
           {status.needs && (
             <div className="mb-1.5 text-[13px] leading-snug text-[var(--boop-ink)]">
-              <strong className="font-semibold text-[var(--boop-accent-deep)]">Needs Brian to:</strong>{" "}{status.needs}
+              <strong className="font-semibold text-[var(--boop-accent-deep)]">{needsLabel}</strong>{" "}{status.needs}
             </div>
           )}
           <span data-column-age={status.tone} className={`inline-block rounded-md px-1.5 py-0.5 align-top text-[12px] font-medium leading-4 tabular-nums ${

@@ -44,6 +44,7 @@ type Column = BoardColumnData<Item>;
 export interface BoardViewProps {
   listId: Id<"lists">;
   itemCategories: Category[] | undefined;
+  needsLabel: string;
   items: OptimisticItem[];
   did: string;
   legacyDid?: string;
@@ -111,6 +112,7 @@ function toFullIndex(col: Column, itemId: string, visibleIndex: number): number 
 export function BoardView({
   listId,
   itemCategories,
+  needsLabel,
   items: rawItems,
   did,
   legacyDid,
@@ -687,6 +689,7 @@ export function BoardView({
         key={item._localKey ?? item._id}
         item={item}
         columnName={columnName}
+        needsLabel={needsLabel}
         names={names}
         progress={progress.get(item._id)}
         tags={cardTagsOf(item)}

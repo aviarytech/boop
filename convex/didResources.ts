@@ -1,3 +1,4 @@
+import { enterColumn, preserveColumnTime } from "../shared/boardCard";
 import { resourceUnavailable } from "./lib/authError";
 import { actorMutation } from "./lib/authenticated";
 import { itemCompleted, itemReopened, recordActions } from "./lib/actionRecords";
@@ -131,6 +132,7 @@ export const { public: checkSharedItem, internal: checkSharedItemInternal } = ac
     const now = Date.now();
     await ctx.db.patch(args.itemId, {
       checked: true,
+      ...(item.checked ? preserveColumnTime(item) : { needsBrianTo: undefined }),
       checkedByDid: ctx.actor.did,
       checkedAt: now,
       updatedAt: now,
@@ -158,11 +160,13 @@ export const { public: uncheckSharedItem, internal: uncheckSharedItemInternal } 
       throw resourceUnavailable();
     }
 
+    const now = Date.now();
     await ctx.db.patch(args.itemId, {
       checked: false,
+      ...(item.checked && !item.parentId ? enterColumn(now) : preserveColumnTime(item)),
       checkedByDid: undefined,
       checkedAt: undefined,
-      updatedAt: Date.now(),
+      updatedAt: now,
     });
     const list = await ctx.db.get(item.listId);
     await recordActions(ctx, [itemReopened(list ?? { _id: item.listId }, item)]);

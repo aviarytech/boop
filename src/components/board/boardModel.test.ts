@@ -170,7 +170,7 @@ test("column badges use elapsed days and flag estimates without changing their t
   expect(status(2 * day)).toMatchObject({ tone: "amber", label: "2d in Waiting on me", needs: "Choose." });
   expect(status(7 * day - 1)?.tone).toBe("amber");
   expect(status(7 * day)?.tone).toBe("red");
-  expect(cardStatus(item("A", { updatedAt: day }), "Planned", 4 * day)?.label).toBe("since at least 3d in Planned");
-  expect(cardStatus(item("A"), "Planned", day + 1)?.label).toBe("since at least 1d in Planned");
+  expect(cardStatus(item("A", { updatedAt: day }), "Planned", 4 * day)?.label).toBe("at least 3d in Planned");
+  expect(cardStatus(item("A"), "Planned", day + 1)?.label).toBe("at least 1d in Planned");
   expect(cardStatus({ ...card, checked: true }, "Done", day)).toBeNull();
 });

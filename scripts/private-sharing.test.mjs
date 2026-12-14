@@ -350,7 +350,7 @@ test("recipient roster is owner-only; own access reveals only owner and own role
   assert.equal((await call("listGrants", "getListGrants", ctx, { listId: "L", ...credentials("owner") })).length, 2);
   for (const role of ["editor", "viewer"]) {
     await assert.rejects(() => call("listGrants", "getListGrants", ctx, { listId: "L", ...credentials(role) }), denied);
-    assert.deepEqual(await call("listGrants", "getMyListAccess", ctx, { listId: "L", ...credentials(role) }), { ownerDid: "did:owner", role });
+    assert.deepEqual(await call("listGrants", "getMyListAccess", ctx, { listId: "L", ...credentials(role) }), { ownerDid: "did:owner", role, ownerName: null });
   }
   ctx.rows.listGrants.push({ _id: "bad-self", listId: "L", recipientId: "U-owner", role: "viewer", acceptedAt: 1 });
   for (const name of ["updateListGrant", "revokeListGrant"]) await assert.rejects(() => call("listGrants", name, ctx, { listId: "L", grantId: "bad-self", role: "viewer", ...credentials("owner") }), denied);
@@ -628,4 +628,37 @@ test("bookmark notification describes public reading without creating collaborat
   await call("publication", "bookmarkList", ctx, { listId: "L", ...credentials("outsider") });
   assert.deepEqual(ctx.rows.listGrants, before);
   assert.ok(ctx.scheduled.some(job => job.args.body === "Someone bookmarked your public list"));
+});
+
+test("reopening via a shared link starts a fresh age and clears a stale request only once", async () => {
+  const ctx = make({ published: true });
+  const card = ctx.rows.items[0];
+  Object.assign(card, { checked: true, groceryAisle: "waiting-on-me", needsBrianTo: "Old request", columnEnteredAt: 42, columnEnteredAtEstimated: true });
+  const reopen = () => call("didResources", "uncheckSharedItem", ctx, { listId: "L", itemId: "I", ...credentials("editor") });
+  await reopen();
+  assert.equal(card.checked, false);
+  assert.ok(card.columnEnteredAt > 42);
+  assert.equal(card.columnEnteredAt, card.updatedAt);
+  assert.equal(card.columnEnteredAtEstimated, undefined);
+  assert.equal(card.needsBrianTo, undefined);
+  Object.assign(card, { columnEnteredAt: 73, needsBrianTo: "New request" });
+  await reopen();
+  assert.equal(card.columnEnteredAt, 73);
+  assert.equal(card.needsBrianTo, "New request");
+  await call("didResources", "checkSharedItem", ctx, { listId: "L", itemId: "I", ...credentials("editor") });
+  assert.equal(card.needsBrianTo, undefined);
+});
+
+test("adding or removing the first attachment on a legacy card preserves its age estimate", async () => {
+  const args = { itemId: "I", bucketKey: attachment.key, ...credentials("editor") };
+  for (const adding of [true, false]) {
+    const ctx = make();
+    const card = ctx.rows.items[0];
+    Object.assign(card, { updatedAt: 42, attachments: adding ? [] : [attachment] });
+    if (adding) await call("attachments", "addAttachment", ctx, { ...args, contentType: "image/png", size: 10, sha256: "abc" });
+    else await call("attachments", "removeAttachment", ctx.action, args);
+    assert.equal(card.attachments.length, adding ? 1 : 0);
+    assert.equal(card.columnEnteredAt, 42);
+    assert.equal(card.columnEnteredAtEstimated, true);
+  }
 });
