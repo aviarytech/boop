@@ -8,7 +8,8 @@
  *
  * On iOS and Android the 1Keep page opens in the system browser (Capacitor
  * sends a top-level navigation to a host outside allowNavigation there), and
- * comes back on the app's own scheme, ad.boop.app:/auth/1keep/done.
+ * comes back on https://boop.ad/auth/1keep/app, a link only the real app can claim
+ * (Universal Links / verified App Links); src/lib/deeplinks.ts routes it to /auth/1keep/done.
  */
 import { Capacitor } from "@capacitor/core";
 import { CLIENT_CAPABILITIES } from "../../shared/clientCapabilities";

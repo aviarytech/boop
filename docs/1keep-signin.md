@@ -26,7 +26,7 @@ client secret never reaches the app.
 2. The server creates a flow with `state`, `nonce` and a PKCE (S256) verifier, all random and
    held only on the server, plus the return address. That address is
    `<webOrigin>/auth/1keep/done` for web, where webOrigin must be in `ONEKEEP_WEB_ORIGINS`.
-   For the apps it is `ad.boop.app:/auth/1keep/done`.
+   For the apps it is `https://boop.ad/auth/1keep/app`, a link only the real app can claim.
    - **Web:** the app gets `/auth/1keep/go?flow=…`. That hop sets an HttpOnly,
      `Path=/auth/1keep`, `SameSite=Lax` cookie binding the flow to this browser, then sends
      the browser on to 1Keep. It works once.
@@ -41,8 +41,9 @@ client secret never reaches the app.
      and expiry. Only RS256 is accepted.
 
    It then sends the browser back to the app with a one-time handoff `code` in the URL
-   *fragment*: a 302 for web, or a page that opens `ad.boop.app:/auth/1keep/done#code=…`
-   for the apps.
+   *fragment*: a 302 for web, or for the apps a page with a "Open boop" button linking to
+   `https://boop.ad/auth/1keep/app#code=…`. It's a tap on purpose: phones hand an https link
+   to the app reliably only on a tap.
 4. The app sends `POST /auth/1keep/redeem` with `{code, verifier}`. The handoff code alone is
    useless: it works once, within 2 minutes, and only with the verifier held by the app that
    started the flow (RFC 8252 style).
@@ -71,9 +72,20 @@ server logs which setting it is.
 
 App (build time): `VITE_ONEKEEP_SIGNIN=true`.
 
-Native: the apps register the `ad.boop.app` URL scheme. It is in `Info.plist`
-`CFBundleURLTypes` and in an Android intent filter. Only `ad.boop.app:/auth/1keep/done` is
-accepted; any other `ad.boop.app:` URL is ignored.
+Native: the apps come back on `https://boop.ad/auth/1keep/app`, not a custom URL scheme.
+Any app can register a custom scheme, and a malicious app could start its own flow and catch
+the code (Vigie's review of #337). An https link is claimed only by the real app:
+
+- iOS: Universal Links. The path is in `public/.well-known/apple-app-site-association`, and
+  the app already has the `applinks:boop.ad` entitlement.
+- Android: a verified App Link (`autoVerify`) in the manifest. This only works once
+  `public/.well-known/assetlinks.json` has the real release signing certificate's SHA-256
+  fingerprint; today it holds a placeholder, so until then Android opens the link in the
+  browser.
+
+Opened in a browser instead, `/auth/1keep/app` shows "Finish in the boop app" and drops the
+code (it is useless without the app's verifier). In the app, `src/lib/deeplinks.ts` sends it
+to `/auth/1keep/done`.
 
 ## Registering Boop with 1Keep
 

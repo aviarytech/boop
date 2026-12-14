@@ -28,6 +28,16 @@ export function initAnalytics(): void {
     capture_pageleave: true,
     autocapture: false,              // we fire explicit events; avoid PII leakage
     persistence: 'localStorage+cookie',
+    // The 1Keep return carries a one-time code in the fragment; never send it.
+    before_send: (event) => {
+      if (event?.properties) {
+        for (const key of ['$current_url', '$referrer', '$initial_current_url', '$prev_pageview_pathname']) {
+          const value = event.properties[key];
+          if (typeof value === 'string' && value.includes('#')) event.properties[key] = value.slice(0, value.indexOf('#'));
+        }
+      }
+      return event;
+    },
   });
   initialized = true;
 }

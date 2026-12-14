@@ -1,6 +1,7 @@
 /**
  * Where 1Keep sends the person back to: https://<boop>/auth/1keep/done on the
- * web, ad.boop.app:/auth/1keep/done in the app (src/lib/deeplinks.ts). The
+ * web; in the app, https://boop.ad/auth/1keep/app opens the app (Universal Links /
+ * App Links) and src/lib/deeplinks.ts brings it here. The
  * one-time code is in the fragment; it is taken off the address bar at once
  * and redeemed with the verifier this device kept (src/lib/oneKeep.ts).
  */
@@ -94,6 +95,28 @@ export function OneKeepDone() {
             </Link>
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * https://boop.ad/auth/1keep/app opened in a browser instead of the app: the app isn't
+ * installed, or the phone didn't hand the link to it. The code is useless here without
+ * the app's verifier, so drop it from the address bar and say where to finish.
+ */
+export function OneKeepOpenInApp() {
+  useEffect(() => {
+    if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname);
+  }, []);
+  return (
+    <div className="min-h-screen flex flex-col items-center justify-center p-4" style={{ background: "var(--boop-bg)" }}>
+      <div className="boop-sheet max-w-md w-full p-8 text-center" role="status">
+        <h1 className="text-xl font-bold text-[var(--boop-ink)] mb-2">Finish in the boop app</h1>
+        <p className="text-sm text-[var(--boop-muted)] mb-6">
+          This 1Keep sign-in was started in the boop app, so it can only finish there. Open the app and try again.
+        </p>
+        <Link to="/login" className="inline-block bg-amber-500 text-white py-3 px-5 rounded-xl font-semibold hover:bg-amber-600">Sign in on the web instead</Link>
       </div>
     </div>
   );

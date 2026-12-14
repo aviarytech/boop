@@ -12,8 +12,13 @@
  */
 import * as jose from "jose";
 
-/** Where the app goes back to on iOS and Android: a private-use scheme (RFC 8252 §7.1). */
-export const NATIVE_RETURN = "ad.boop.app:/auth/1keep/done";
+/**
+ * Where the app goes back to on iOS and Android: an https link only the real app can
+ * claim (Universal Links / verified App Links, RFC 8252 §7.2). Not a private-use scheme:
+ * any app can register one of those and catch a flow it started itself.
+ * Listed in public/.well-known/apple-app-site-association and the Android manifest.
+ */
+export const NATIVE_RETURN = "https://boop.ad/auth/1keep/app";
 /** The web app's return path, on one of ONEKEEP_WEB_ORIGINS. */
 export const WEB_RETURN_PATH = "/auth/1keep/done";
 /** The binding cookie set by /auth/1keep/go and read by the callback. */
@@ -63,6 +68,8 @@ export function oneKeepConfig(env: Record<string, string | undefined> = process.
   if (clientSecret.length < 16) problems.push("ONEKEEP_CLIENT_SECRET");
   const site = parseOrigin(env.CONVEX_SITE_URL ?? "");
   if (!site) problems.push("CONVEX_SITE_URL");
+  // An http (loopback) issuer is for local tests only: not on a deployment that is itself https.
+  if (issuer?.startsWith("http:") && !site?.startsWith("http:")) problems.push("ONEKEEP_ISSUER (http only when this deployment is local)");
   const webOrigins = (env.ONEKEEP_WEB_ORIGINS ?? "").split(",").map(s => s.trim()).filter(Boolean);
   const parsedOrigins = webOrigins.map(parseOrigin);
   if (webOrigins.length === 0 || parsedOrigins.some(o => o === null)) problems.push("ONEKEEP_WEB_ORIGINS (comma-separated origins)");

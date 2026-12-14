@@ -3,19 +3,19 @@ import { App } from '@capacitor/app';
 
 let launchHandled = false;
 
-/** Where 1Keep sends the app back to (convex/lib/oneKeep.ts NATIVE_RETURN). */
-const ONEKEEP_RETURN = 'ad.boop.app:/auth/1keep/done';
+/** Where 1Keep sends the app back to (convex/lib/oneKeep.ts NATIVE_RETURN), a claimed https link. */
+const ONEKEEP_APP_RETURN = '/auth/1keep/app';
 
 /**
- * The in-app path for a URL the app was opened with, or null to ignore it:
- * https://boop.ad links, and exactly the 1Keep return on the app's own scheme.
+ * The in-app path for a URL the app was opened with, or null to ignore it: only
+ * https://boop.ad links. The 1Keep return is finished on /auth/1keep/done in the app.
  */
 export function appPathFor(value: string): string | null {
   let url: URL;
   try { url = new URL(value); } catch { return null; }
-  if (url.origin === 'https://boop.ad') return `${url.pathname}${url.search}${url.hash}`;
-  if (`${url.protocol}${url.pathname}` === ONEKEEP_RETURN && !url.host && !url.search) return `/auth/1keep/done${url.hash}`;
-  return null;
+  if (url.origin !== 'https://boop.ad') return null;
+  if (url.pathname === ONEKEEP_APP_RETURN) return url.search ? null : `/auth/1keep/done${url.hash}`;
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 let nativeEventDelivered = false;
 

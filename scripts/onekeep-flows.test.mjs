@@ -88,7 +88,7 @@ async function returnedFlow(ctx, { intent = 'signin', platform = 'ios', authToke
   const flow = { flowId: token(), state: token(), nonce: token(), codeVerifier: token() };
   const created = await call(oneKeep.createFlowInternal, ctx, {
     ...flow, handoffChallenge: s256(verifier), intent, platform,
-    returnTo: platform === 'web' ? 'https://boop.test/auth/1keep/done' : 'ad.boop.app:/auth/1keep/done',
+    returnTo: platform === 'web' ? 'https://boop.test/auth/1keep/done' : 'https://boop.ad/auth/1keep/app',
     authToken, started: platform !== 'web',
   });
   if (!created.ok) return { created };
@@ -173,7 +173,7 @@ test('a web callback must come back to the browser that started it, and only onc
 test('a native flow cannot be sent through /go', async () => {
   const { ctx } = fixture();
   const flow = { flowId: token(), state: token(), nonce: token(), codeVerifier: token() };
-  await call(oneKeep.createFlowInternal, ctx, { ...flow, handoffChallenge: s256(token()), intent: 'signin', platform: 'ios', returnTo: 'ad.boop.app:/auth/1keep/done', started: true });
+  await call(oneKeep.createFlowInternal, ctx, { ...flow, handoffChallenge: s256(token()), intent: 'signin', platform: 'ios', returnTo: 'https://boop.ad/auth/1keep/app', started: true });
   assert.equal(await call(oneKeep.startFlowInternal, ctx, { flowId: flow.flowId, bindingHash: s256('x') }), null);
 });
 

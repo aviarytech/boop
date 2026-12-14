@@ -112,12 +112,14 @@ function backToApp(cfg: OneKeepConfig, returnTo: string, params: Record<string, 
   if (!returnTo.startsWith(NATIVE_RETURN)) {
     return new Response(null, { status: 302, headers: securityHeaders({ location: target, "set-cookie": clearFlowCookie(cfg) }) });
   }
+  // No automatic redirect: iOS and Android open the app for an https link reliably only on a
+  // tap, and a scripted jump to boop.ad could leave the person on the website instead.
   const attr = target.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
   return new Response(
     `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    `<meta http-equiv="refresh" content="0;url=${attr}"><title>boop</title>` +
+    `<title>boop</title>` +
     `<body style="font:16px system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;text-align:center;color:#1c1b22">` +
-    `<p>Going back to boop…</p><p><a href="${attr}" style="display:inline-block;padding:.75rem 1.25rem;border-radius:.75rem;background:#1c1b22;color:#fff;text-decoration:none">Open boop</a></p></body>`,
+    `<p>Done with 1Keep. Go back to the boop app to finish.</p><p><a href="${attr}" style="display:inline-block;padding:.75rem 1.25rem;border-radius:.75rem;background:#1c1b22;color:#fff;text-decoration:none">Open boop</a></p></body>`,
     { status: 200, headers: securityHeaders({ "content-type": "text/html; charset=utf-8", "set-cookie": clearFlowCookie(cfg) }) },
   );
 }

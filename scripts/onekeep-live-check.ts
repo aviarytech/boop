@@ -144,7 +144,7 @@ try {
   const nativeCb = await fetch((await approve(s, await txnFor(s, new URL(nativeUrl)), key)).body.redirect, { redirect: "manual" });
   const html = await nativeCb.text();
   const appUrl = /href="([^"]+)"/.exec(html)?.[1]?.replace(/&#38;/g, "&") ?? "";
-  check("native: callback page opens ad.boop.app:/auth/1keep/done#code=…", nativeCb.status === 200 && appUrl.startsWith("ad.boop.app:/auth/1keep/done#code="), appUrl.slice(0, 50));
+  check("native: callback page links to https://boop.ad/auth/1keep/app#code=… (a tap, no auto-redirect)", nativeCb.status === 200 && appUrl.startsWith("https://boop.ad/auth/1keep/app#code=") && !/http-equiv="refresh"/i.test(html), appUrl.slice(0, 50));
   const nativeCode = fragment(appUrl).get("code")!;
   const wrong = await redeem({ code: nativeCode, verifier: tok() }, {}, false);
   check("redeem with someone else's verifier is refused", wrong.status === 400);

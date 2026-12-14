@@ -195,6 +195,12 @@ describe("settings and return addresses", () => {
     expect(lines.join()).not.toContain("short");
   });
 
+  test("an http issuer only on a local deployment", () => {
+    const local = { ...env, ONEKEEP_ISSUER: "http://127.0.0.1:4000" };
+    expect(oneKeepConfig(local, () => {})).toBeNull();
+    expect(oneKeepConfig({ ...local, CONVEX_SITE_URL: "http://127.0.0.1:3211" }, () => {})?.issuer).toBe("http://127.0.0.1:4000");
+  });
+
   test("origins: https, or http only on loopback, and no path", () => {
     expect(parseOrigin("https://boop.ad")).toBe("https://boop.ad");
     expect(parseOrigin("http://localhost:5173")).toBe("http://localhost:5173");
@@ -233,12 +239,13 @@ describe("settings and return addresses", () => {
 describe("app: return URL parsing", () => {
   const code = "A".repeat(43);
 
-  test("native links: boop.ad, and only the exact 1Keep return on the app's scheme", () => {
+  test("native links: only https://boop.ad; the 1Keep app return finishes on /auth/1keep/done", () => {
+    expect(NATIVE_RETURN).toBe("https://boop.ad/auth/1keep/app");
     expect(appPathFor("https://boop.ad/invitations/x")).toBe("/invitations/x");
-    expect(appPathFor(`ad.boop.app:/auth/1keep/done#code=${code}`)).toBe(`/auth/1keep/done#code=${code}`);
-    expect(appPathFor("ad.boop.app:/d")).toBeNull();
-    expect(appPathFor("ad.boop.app://evil/auth/1keep/done#code=x")).toBeNull();
-    expect(appPathFor("ad.boop.app:/auth/1keep/done?x=1#code=x")).toBeNull();
+    expect(appPathFor(`${NATIVE_RETURN}#code=${code}`)).toBe(`/auth/1keep/done#code=${code}`);
+    expect(appPathFor(`${NATIVE_RETURN}?x=1#code=${code}`)).toBeNull();
+    expect(appPathFor(`ad.boop.app:/auth/1keep/done#code=${code}`)).toBeNull();
+    expect(appPathFor("http://boop.ad/auth/1keep/app#code=x")).toBeNull();
     expect(appPathFor("https://evil.example/auth/1keep/done")).toBeNull();
     expect(appPathFor("not a url")).toBeNull();
   });
