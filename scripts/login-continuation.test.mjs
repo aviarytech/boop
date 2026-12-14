@@ -11,7 +11,8 @@ const { render, cleanup, fireEvent, act, waitFor } = await import('@testing-libr
 const { createMemoryRouter, RouterProvider } = await import('react-router-dom');
 const fixture = globalThis.__loginUi = { authenticated: false, listeners: new Set(), verify: async () => {} };
 await build({
-  entryPoints: [{in: process.env.LOGIN_SOURCE ?? 'src/pages/Login.tsx', out: 'pages/Login'}, {in: 'src/lib/loginDestination.ts', out: 'lib/loginDestination'}], outdir: 'tmp/login', outbase: 'src',
+  define: { 'import.meta.env': '{}' },
+  entryPoints: [{in: 'src/pages/InviteLanding.tsx', out: 'pages/InviteLanding'}, {in: process.env.LOGIN_SOURCE ?? 'src/pages/Login.tsx', out: 'pages/Login'}, {in: 'src/lib/loginDestination.ts', out: 'lib/loginDestination'}], outdir: 'tmp/login', outbase: 'src',
   bundle: true, splitting: true, platform: 'node', format: 'esm', jsx: 'automatic', outExtension: { '.js': '.mjs' },
   external: ['react', 'react/jsx-runtime', 'react-router-dom'],
   plugins: [{ name: 'auth-fixture', setup(b) {
@@ -22,12 +23,14 @@ await build({
       'export const trackSignupStarted=()=>{}; export const trackSignupCompleted=()=>{};' }));
   }}],
 });
+const { InviteLanding, REFERRAL_CODE_KEY } = await import(pathToFileURL(`${process.cwd()}/tmp/login/pages/InviteLanding.mjs`));
 const { Login } = await import(pathToFileURL(`${process.cwd()}/tmp/login/pages/Login.mjs`));
 const { loginDestination } = await import(pathToFileURL(`${process.cwd()}/tmp/login/lib/loginDestination.mjs`));
-afterEach(() => { cleanup(); fixture.authenticated = false; fixture.verify = async () => {}; fixture.listeners.clear(); });
+afterEach(() => { cleanup(); localStorage.removeItem(REFERRAL_CODE_KEY); fixture.authenticated = false; fixture.verify = async () => {}; fixture.listeners.clear(); });
 const authenticate = () => { fixture.authenticated = true; for (const cb of fixture.listeners) cb(); };
 function mount({ entry = { pathname: '/login' }, embedded = false } = {}) {
   const router = createMemoryRouter([
+    { path: '/invite/:code', element: React.createElement(InviteLanding) },
     { path: '/login', element: React.createElement(Login, { embedded }) },
     { path: '*', element: React.createElement('div', null, 'Destination') },
   ], { initialEntries: ['/previous', entry], initialIndex: 1 });
@@ -110,4 +113,26 @@ test('failed OTP remains on login with intended route available for a retry', as
   fireEvent.click(view.getByText('Verify fixture OTP'));
   await waitFor(() => assert.equal(router.state.location.pathname, '/list/retry'));
   assert.equal(router.state.location.search,'?view=all');
+});
+
+test('an invite explains sign-in without revealing or consuming the pending code', async () => {
+  const { view } = mount({ entry: '/invite/test-referral' });
+  assert.ok(await view.findByRole('heading', { name: 'You were invited to boop' }));
+  assert.equal(localStorage.getItem(REFERRAL_CODE_KEY), 'test-referral');
+  assert.doesNotMatch(view.container.textContent, /test-referral/);
+  view.unmount();
+  assert.equal(mount({ embedded: true }).view.queryByText('You were invited to boop'), null);
+});
+
+test('clearing an email to whitespace disables Send Code and a forced submit explains why', () => {
+  const { view } = mount();
+  assert.equal(view.queryByText('You were invited to boop'), null);
+  const input = view.getByLabelText('Email address');
+  const send = view.getByRole('button', { name: 'Send Code' });
+  fireEvent.change(input, { target: { value: 'test@example.test' } });
+  assert.equal(send.disabled, false);
+  fireEvent.change(input, { target: { value: '   ' } });
+  assert.equal(send.disabled, true);
+  fireEvent.submit(input.form);
+  assert.match(view.getByRole('alert').textContent, /enter your email/i);
 });

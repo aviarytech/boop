@@ -110,3 +110,15 @@ test('authenticated Upgrade to Pro requests checkout and follows its URL', async
   expect(request?.body.priceId).toBe('price_e2e_yearly');
   expect(String(request?.body.successUrl)).toContain('/d?billing=success');
 });
+
+test('spaces cannot reuse a previously entered email', async ({ scenario, screen }) => {
+  await scenario.open('/login', { authenticated: false });
+  const email = screen.getByLabel('Email address');
+  const send = screen.getByRole('button', 'Send Code');
+  await email.fill('e2e@example.test');
+  await expect(send).toBeEnabled();
+  await email.fill('   ');
+  await expect(send).toBeDisabled();
+  await email.fill('other@example.test');
+  await expect(send).toBeEnabled();
+});
