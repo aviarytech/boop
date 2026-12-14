@@ -45,6 +45,16 @@ Run from the repo root (`app/`):
 
 **CI deploy:** The `CONVEX_DEPLOY_KEY` env var must be set in Railway (or CI secrets) for automated deploys.
 
+### Dev Convex and PR previews
+
+Railway PR previews run against **dev Convex** (`basic-bloodhound-21`), not production. A preview never reads or writes production data.
+
+- **Dev follows main.** `.github/workflows/deploy-convex-dev.yml` deploys Convex functions and schema to `basic-bloodhound-21` on every push to `main`. It can also be run by hand (Actions → Deploy Convex (dev) → Run workflow), from `main` only. Changes on a PR branch reach dev Convex only after they merge, so a preview of a PR that changes `convex/` runs main's backend.
+- **Its own key.** The workflow reads only the repository secret `CONVEX_DEV_DEPLOY_KEY`, a dev deploy key for `basic-bloodhound-21` (it starts with `dev:basic-bloodhound-21|`). It never reads `CONVEX_DEPLOY_KEY`, and the production workflow never reads the dev key.
+- **Production guard.** Before deploying, `scripts/convex-dev-deploy-guard.mjs` refuses any key that is not a `dev:basic-bloodhound-21|` key: `prod:` keys, keys without a prefix (the Convex CLI treats those as production), preview or project keys, and anything naming `effervescent-jay-955`. The job then fails without deploying. If `CONVEX_DEV_DEPLOY_KEY` is not set, the job passes and says the deploy was skipped.
+- **Separate test keys.** Dev Convex holds its own test sign-in and Turnkey keys, separate from production's, in its environment variables (Convex dashboard → `basic-bloodhound-21` → Settings → Environment Variables). Never copy production values into dev: preview code comes from unmerged PR branches.
+- **Not shared with production deploys.** The dev and production workflows use separate concurrency groups. A shared group would let GitHub cancel a queued production deploy when a dev deploy joins it. Each job gets only its own key, on its own runner.
+
 ---
 
 ## 3. Rollback Frontend (Railway)
@@ -201,6 +211,7 @@ The 60-second `pollPendingCustomHostnames` cron picks up new hostnames and walks
 | Variable | Required | Description |
 |---|---|---|
 | `CONVEX_DEPLOY_KEY` | ✅ | Convex production deploy key (`prod:...`) — from Convex dashboard → Settings → Deploy keys |
+| `CONVEX_DEV_DEPLOY_KEY` | ⚪ | Dev deploy key for `basic-bloodhound-21` (`dev:basic-bloodhound-21\|...`), used only by `deploy-convex-dev.yml`. Without it the dev deploy is skipped. See "Dev Convex and PR previews". |
 
 ---
 

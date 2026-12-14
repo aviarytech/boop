@@ -1,0 +1,69 @@
+name: Deploy Convex (dev)
+
+# Keeps the dev Convex deployment (basic-bloodhound-21) on main's functions and
+# schema. Railway PR previews run against dev Convex, so without this they run
+# whatever was last pushed to dev by hand.
+#
+# Production Convex is deployed by deploy-convex.yaml with
+# the CONVEX_DEPLOY_KEY secret. This workflow never reads that secret: it only
+# reads CONVEX_DEV_DEPLOY_KEY, and scripts/convex-dev-deploy-guard.mjs refuses
+# any key that is not a dev:basic-bloodhound-21| key before the deploy runs.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One dev deploy at a time; a newer push supersedes a queued one. This group is
+# deliberately not shared with the production workflow: GitHub cancels a
+# pending run when another run joins its group, which could drop a prod deploy.
+concurrency:
+  group: convex-dev-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-dev:
+    name: Deploy dev Convex
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CONVEX_DEV_TARGET: basic-bloodhound-21
+    steps:
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error title=Dev Convex deploy refused::Dev Convex follows main. Run this workflow from main, not ${GITHUB_REF}."
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check the deploy key
+        id: guard
+        env:
+          CONVEX_DEV_DEPLOY_KEY: ${{ secrets.CONVEX_DEV_DEPLOY_KEY }}
+        run: node scripts/convex-dev-deploy-guard.mjs
+
+      - name: Install dependencies
+        if: steps.guard.outputs.action == 'deploy'
+        run: npm ci
+
+      - name: Deploy to dev Convex
+        if: steps.guard.outputs.action == 'deploy'
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEV_DEPLOY_KEY }}
+        run: |
+          # Second check right before the CLI sees the key: it must target dev.
+          case "$CONVEX_DEPLOY_KEY" in
+            "dev:${CONVEX_DEV_TARGET}|"*) ;;
+            *) echo "::error::Deploy key does not target ${CONVEX_DEV_TARGET}; not deploying."; exit 1 ;;
+          esac
+          unset CONVEX_DEPLOYMENT CONVEX_URL
+          npx convex deploy
