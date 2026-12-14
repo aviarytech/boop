@@ -167,13 +167,13 @@ export function BoardCardMenu({
         {!sheet && <kbd className={kbd} aria-hidden="true">↵</kbd>}
       </button>
       <div className="my-2 h-px bg-[var(--boop-line)]" role="separator" />
-      <button type="button" role="menuitem" onClick={onDone} className={`${ROW} ${rowH} pointer-coarse:min-h-12`}>
+      <button type="button" role="menuitem" onClick={onDone} className={`${ROW} ${rowH}`}>
         <Icon name="check" className="h-4 w-4 text-[var(--boop-muted)]" />
         Mark done
         {!sheet && <kbd className={kbd} aria-hidden="true">X</kbd>}
       </button>
       {sheet && (
-        <div className="px-4 pt-2">
+        <div className="px-4 pt-4">
           <button
             type="button"
             onClick={onClose}

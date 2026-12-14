@@ -385,11 +385,25 @@ test.describe('Board view', () => {
     await browser.keyboard.press('x');
     const undo = screen.getByRole('button', 'Undo');
     await expect(undo).toHaveCount(2);
-    await undo.first().click();
+    // Focus holds this toast while the other one expires on schedule.
+    await browser.locator('button[aria-describedby^="done-"]').first().focus();
+    await expect(undo).toHaveCount(1, { timeout: 9000 });
+    await expect(undo).toBeFocused();
+    await browser.keyboard.press('Enter');
     await expect(screen.getByRole('button', /^Write the brief\./)).toBeFocused();
-    await expect(undo).toHaveCount(1);
-    await expect(undo).toHaveCount(0, { timeout: 9000 });
+    await expect(undo).toHaveCount(0);
     expect((await itemIn(scenario, 'Book the venue')).checked).toBe(true);
+  });
+
+  test('the board undo shortcut restores the last completion from the next card', async ({ screen, scenario, browser }) => {
+    await openBoard(scenario, screen, browser);
+    await browser.locator(await cardSelector(browser, 'Write the brief')).focus();
+    await browser.keyboard.press('x');
+    await expect(screen.getByRole('button', /^Book the venue\./)).toBeFocused();
+    await browser.keyboard.press('Control+z');
+    await expect(screen.getByRole('button', /^Write the brief\./)).toBeFocused();
+    await expect(screen.getByRole('button', 'Undo')).toHaveCount(0);
+    await expect.poll(async () => (await itemIn(scenario, 'Write the brief')).checked).toBe(false);
   });
 
   test('on a phone, Mark done lives in the card menu and supports Undo', async ({ screen, scenario, browser }) => {

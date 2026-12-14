@@ -109,6 +109,43 @@ function toFullIndex(col: Column, itemId: string, visibleIndex: number): number 
   return full.indexOf(vis[vis.length - 1]) + 1;
 }
 
+function DoneToast({ cardKey, item, dismiss, undo }: {
+  cardKey: string;
+  item?: Item;
+  dismiss: (key: string) => void;
+  undo: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const paused = !!item && (hovered || focused);
+  useEffect(() => {
+    if (paused) return;
+    const timer = window.setTimeout(() => dismiss(cardKey), 6000);
+    return () => window.clearTimeout(timer);
+  }, [cardKey, dismiss, paused]);
+
+  if (!item) return null;
+  return (
+    <div
+      className="flex shrink-0 items-center gap-3 rounded-xl bg-[var(--boop-ink)] py-1 pl-4 pr-1 text-sm text-[var(--boop-card)] shadow-lg"
+      onPointerEnter={e => setHovered(e.pointerType === "mouse")}
+      onPointerLeave={() => setHovered(false)}
+    >
+      <span id={`done-${cardKey}`} className="min-w-0 flex-1 truncate">Marked done · {item.name}</span>
+      <button
+        type="button"
+        aria-describedby={`done-${cardKey}`}
+        className="board-focus h-11 rounded-lg px-4 font-semibold underline underline-offset-2"
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onClick={undo}
+      >
+        Undo
+      </button>
+    </div>
+  );
+}
+
 export function BoardView({
   listId,
   itemCategories,
@@ -371,16 +408,11 @@ export function BoardView({
     [itemById, columnById, columnOfItem, canEdit, haptic, focusCard, updateItem, did, legacyDid, announce]
   );
 
-  // Each completion gets its own six seconds, even when several cards are checked quickly.
-  const [undoable, setUndoable] = useState<{ key: string; expires: number }[]>([]);
-  const firstExpiry = undoable[0]?.expires;
-  useEffect(() => {
-    if (firstExpiry === undefined) return;
-    const timer = window.setTimeout(() => {
-      setUndoable(entries => entries.filter(entry => entry.expires > firstExpiry));
-    }, firstExpiry - Date.now());
-    return () => window.clearTimeout(timer);
-  }, [firstExpiry]);
+  const [undoable, setUndoable] = useState<string[]>([]);
+  const dismissUndo = useCallback((key: string) => {
+    setUndoable(keys => keys.filter(k => k !== key));
+  }, []);
+  const reopening = useRef(new Set<string>());
 
   const markDone = useCallback(
     async (itemId: string) => {
@@ -398,9 +430,8 @@ export function BoardView({
       try {
         await checkItem(item._id, did, legacyDid);
         const key = item._localKey ?? item._id;
-        const expires = Date.now() + 6000;
-        setUndoable(entries => [...entries.filter(entry => entry.key !== key), { key, expires }]);
-        announce(`‘${item.name}’ marked done. Undo available for six seconds.`);
+        setUndoable(keys => [...keys.filter(k => k !== key), key]);
+        announce(`‘${item.name}’ marked done. Press Control or Command Z to undo within six seconds.`);
         if (neighbour) focusCard(neighbour._id);
         else if (col) focusColumnAdd(col.category.id);
       } catch {
@@ -416,7 +447,9 @@ export function BoardView({
       const item = itemById(itemId);
       if (!item || !canEdit || !item.checked) return;
       const key = item._localKey ?? item._id;
-      setUndoable(entries => entries.filter(entry => entry.key !== key));
+      if (reopening.current.has(key)) return;
+      reopening.current.add(key);
+      dismissUndo(key);
       const home = columns.find((c) => c.category.id === (item.groceryAisle ?? OTHER_CATEGORY_ID)) ?? columnById(OTHER_CATEGORY_ID);
       const homeName = home?.category.name ?? NO_COLUMN_LABEL;
       haptic("light");
@@ -431,8 +464,9 @@ export function BoardView({
       } catch {
         showGlobalToast("Couldn't update. Try again.", "error");
       }
+      reopening.current.delete(key);
     },
-    [itemById, canEdit, columns, columnById, haptic, uncheckItem, updateItem, did, legacyDid, announce, focusCard]
+    [itemById, canEdit, dismissUndo, columns, columnById, haptic, uncheckItem, updateItem, did, legacyDid, announce, focusCard]
   );
 
   const addCard = useCallback(
@@ -804,9 +838,24 @@ export function BoardView({
   const menuColumn = menuItem ? columnOfItem(menuItem._id) : undefined;
   const total = items.length;
   const pageColumn = columnById(currentPage);
+  const completions = undoable.map(key => {
+    const item = items.find(i => (i._localKey ?? i._id) === key);
+    const available = item?.checked && !item._syncError && (!item.checkedByDid || myDids.includes(item.checkedByDid));
+    return { key, item: available ? item : undefined };
+  });
+
+  // Only board buttons handle undo. Text fields keep their native editing history.
+  const onUndoKey = (e: React.KeyboardEvent) => {
+    if (!canEdit || e.defaultPrevented || !(e.target instanceof HTMLButtonElement)) return;
+    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z") return;
+    const latest = completions.filter(entry => entry.item).at(-1)?.item;
+    if (!latest) return;
+    e.preventDefault();
+    if (!e.repeat) void markNotDone(latest._id, "original");
+  };
 
   return (
-    <div ref={boardRef} className="relative">
+    <div ref={boardRef} className="relative" onKeyDown={onUndoKey}>
       <div aria-live="polite" aria-atomic="true" className="sr-only">{message}</div>
 
       {/* Toolbar: filters, progress, density */}
@@ -1099,23 +1148,15 @@ export function BoardView({
 
       {canEdit && undoable.length > 0 && (
         <div className="fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 mx-auto flex max-h-[50dvh] max-w-sm flex-col gap-2 overflow-y-auto sm:bottom-4">
-          {undoable.map(({ key }) => {
-            const item = items.find(i => (i._localKey ?? i._id) === key);
-            if (!item?.checked || item._syncError || (item.checkedByDid && !myDids.includes(item.checkedByDid))) return null;
-            return (
-              <div key={key} className="flex shrink-0 items-center gap-3 rounded-xl bg-[var(--boop-ink)] py-1 pl-4 pr-1 text-sm text-[var(--boop-card)] shadow-lg">
-                <span id={`done-${key}`} className="min-w-0 flex-1 truncate">Marked done · {item.name}</span>
-                <button
-                  type="button"
-                  aria-describedby={`done-${key}`}
-                  className="board-focus h-11 rounded-lg px-4 font-semibold underline underline-offset-2"
-                  onClick={() => void markNotDone(item._id, "original")}
-                >
-                  Undo
-                </button>
-              </div>
-            );
-          })}
+          {completions.map(({ key, item }) => (
+            <DoneToast
+              key={key}
+              cardKey={key}
+              item={item}
+              dismiss={dismissUndo}
+              undo={() => { if (item) void markNotDone(item._id, "original"); }}
+            />
+          ))}
         </div>
       )}
 
