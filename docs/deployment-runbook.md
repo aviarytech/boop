@@ -106,6 +106,7 @@ These are injected at build time as `import.meta.env.*`.
 | `STRIPE_SECRET_KEY` | ✅ | Stripe secret API key (`sk_live_...`) |
 | `STRIPE_WEBHOOK_SECRET` | ✅ | Stripe webhook signing secret (`whsec_...`) — get from Stripe dashboard → Webhooks |
 | `STRIPE_TEAM_PRICE_ID` | ✅ | Stripe price ID for Team plan (server-side validation) |
+| `BILLING_RETURN_ORIGINS` | ⚪ | Extra web origins Stripe may return to after Checkout or the Customer Portal, comma-separated (e.g. `https://staging.example.com,http://localhost:5173`). `https://boop.ad` and `https://www.boop.ad` are always allowed; any other return address is rejected with 400. Production does not need it; a staging or dev deployment does. |
 | `RESEND_API_KEY` | ✅ | Resend email API key for OTP delivery |
 | `VAPID_PUBLIC_KEY` | ⚪ | VAPID public key for web push (must match `VITE_VAPID_PUBLIC_KEY`) |
 | `VAPID_PRIVATE_KEY` | ⚪ | VAPID private key for web push |
@@ -201,6 +202,7 @@ The 60-second `pollPendingCustomHostnames` cron picks up new hostnames and walks
 | Variable | Required | Description |
 |---|---|---|
 | `CONVEX_DEPLOY_KEY` | ✅ | Convex production deploy key (`prod:...`) — from Convex dashboard → Settings → Deploy keys |
+| `VITE_STRIPE_PRO_MONTHLY_PRICE_ID`, `VITE_STRIPE_PRO_YEARLY_PRICE_ID`, `VITE_STRIPE_TEAM_PRICE_ID` | ✅ for releases | Repository **variables** (not secrets; price IDs are public) read by `mobile-build.yml`. Same values as the Railway frontend. Without them the iOS and Android apps disable Upgrade; release builds warn. |
 
 ---
 
