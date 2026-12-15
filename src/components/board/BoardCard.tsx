@@ -149,7 +149,7 @@ export const BoardCard = memo(function BoardCard({
       onPointerDown={onPointerDown}
       style={{ touchAction: "manipulation" }}
     >
-      {/* Checkbox: the whole 28px lane down the card's left edge is the target. */}
+      {/* Only the box and its padding toggle Done. The rest of the gutter opens the card. */}
       <button
         type="button"
         role="checkbox"
@@ -162,7 +162,7 @@ export const BoardCard = memo(function BoardCard({
           e.stopPropagation();
           onToggleDone();
         }}
-        className="board-card-raised absolute inset-y-0 left-0 flex w-9 min-h-11 items-start justify-center rounded-l-xl pt-3 disabled:cursor-default"
+        className="board-card-check board-card-raised absolute left-1.5 top-1.5 flex size-7 items-center justify-center rounded-lg hover:bg-[var(--boop-panel)] disabled:cursor-default"
       >
         <span className={`board-check ${done ? "is-checked" : ""} inline-flex items-center justify-center text-[var(--boop-card)]`}>
           {done && <Icon name="check" className="h-3 w-3" strokeWidth={3} />}

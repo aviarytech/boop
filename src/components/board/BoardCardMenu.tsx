@@ -98,7 +98,7 @@ export function BoardCardMenu({
     } else if ((e.key === "T" || e.key === "t") && e.shiftKey && canMoveToTop) {
       e.preventDefault();
       onMoveToTop();
-    } else if (e.key === "x" || e.key === "X") {
+    } else if ((e.key === "x" || e.key === "X") && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       onDone();
     }
@@ -116,7 +116,7 @@ export function BoardCardMenu({
       className={
         sheet
           ? "fixed inset-x-0 bottom-0 z-50 max-h-[85dvh] overflow-y-auto rounded-t-[22px] bg-[var(--boop-card)] pb-[max(12px,env(safe-area-inset-bottom))] shadow-[0_-12px_40px_-8px_oklch(0%_0_0/.35)] animate-slide-up"
-          : "fixed z-50 w-[236px] overflow-hidden rounded-[14px] bg-[var(--boop-card)] py-1.5 shadow-[var(--board-lift-shadow)]"
+          : "fixed z-50 max-h-[calc(100dvh-16px)] w-[236px] overflow-y-auto rounded-[14px] bg-[var(--boop-card)] py-1.5 shadow-[var(--board-lift-shadow)]"
       }
       style={sheet ? undefined : { left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
     >
@@ -161,18 +161,19 @@ export function BoardCardMenu({
           {!sheet && <kbd className={kbd} aria-hidden="true">⇧T</kbd>}
         </button>
       )}
-      <button type="button" role="menuitem" onClick={onDone} className={`${ROW} ${rowH}`}>
-        <Icon name="check" className="h-4 w-4 text-[var(--boop-muted)]" />
-        Mark done
-        {!sheet && <kbd className={kbd} aria-hidden="true">X</kbd>}
-      </button>
       <button type="button" role="menuitem" onClick={onDetails} className={`${ROW} ${rowH}`}>
         <Icon name="file" className="h-4 w-4 text-[var(--boop-muted)]" />
         Open details
         {!sheet && <kbd className={kbd} aria-hidden="true">↵</kbd>}
       </button>
+      <div className="my-2 h-px bg-[var(--boop-line)]" role="separator" />
+      <button type="button" role="menuitem" onClick={onDone} className={`${ROW} ${rowH}`}>
+        <Icon name="check" className="h-4 w-4 text-[var(--boop-muted)]" />
+        Mark done
+        {!sheet && <kbd className={kbd} aria-hidden="true">X</kbd>}
+      </button>
       {sheet && (
-        <div className="px-4 pt-2">
+        <div className="px-4 pt-4">
           <button
             type="button"
             onClick={onClose}
