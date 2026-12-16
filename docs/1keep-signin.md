@@ -55,6 +55,7 @@ Off by default. When it's off, the button and the Settings section aren't built 
 
 ## How the flow works
 
+Boop uses the [shared 1Keep client](../packages/onekeep-client) for the OIDC protocol.
 Boop is a confidential OIDC client. The code exchange happens in Convex HTTP actions, so the
 client secret never reaches the app.
 
