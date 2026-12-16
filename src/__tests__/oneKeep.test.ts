@@ -1,5 +1,5 @@
 /**
- * Sign in with 1Keep: the server-side checks in convex/lib/oneKeep.ts, run
+ * Sign in with 1Keep: the shared client and Boop server checks, run
  * against a small OIDC provider made here (RS256 keys from jose), and the
  * app's parsing of the return URL. The provider is called in-process: the
  * test setup's happy-dom replaces the global fetch, so nothing here uses it.
@@ -7,9 +7,11 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import * as jose from "jose";
 import {
-  authorizationUrl, callbackIssuerOk, constantTimeEqual, discover, exchangeCode, flowCookie, oneKeepConfig,
-  parseOrigin, readCookie, resetOneKeepCaches, returnUrl, returnWith, sha256b64u, verifyIdToken,
-  AUTH_TIME_SKEW_S, NATIVE_RETURN, type OneKeepConfig, type ProviderMetadata,
+  authorizationUrl, callbackIssuerOk, constantTimeEqual, discover, exchangeCode,
+  resetOneKeepCaches, sha256b64u, verifyIdToken, AUTH_TIME_SKEW_S, type ProviderMetadata,
+} from "../../packages/onekeep-client/index";
+import {
+  flowCookie, oneKeepConfig, parseOrigin, readCookie, returnUrl, returnWith, NATIVE_RETURN, type OneKeepConfig,
 } from "../../convex/lib/oneKeep";
 import { appPathFor } from "../lib/deeplinks";
 import { parseOneKeepReturn } from "../lib/oneKeep";

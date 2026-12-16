@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'convex/**'
+      - 'packages/onekeep-client/index.ts'
       - '.github/workflows/deploy-convex.yaml'
   workflow_dispatch:
 

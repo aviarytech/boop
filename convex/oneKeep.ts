@@ -17,7 +17,8 @@ import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireSession } from "./lib/session";
 import { AuthError } from "./lib/auth";
-import { FLOW_TTL_MS, HANDOFF_TTL_MS, constantTimeEqual, oneKeepConfig, sha256b64u } from "./lib/oneKeep";
+import { constantTimeEqual, sha256b64u } from "../packages/onekeep-client/index";
+import { FLOW_TTL_MS, HANDOFF_TTL_MS, oneKeepConfig } from "./lib/oneKeep";
 import { establishSessionRecord } from "./actorSession";
 import { verifyAuthToken } from "./lib/jwt";
 

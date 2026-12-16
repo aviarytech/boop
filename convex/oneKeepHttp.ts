@@ -17,10 +17,12 @@ import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { clientPlatform, declaredCapabilities } from "../shared/clientCapabilities";
 import {
-  FLOW_COOKIE, NATIVE_RETURN, S256_VALUE, TOKEN_VALUE,
-  authorizationUrl, callbackIssuerOk, discover, exchangeCode, flowCookie, oneKeepConfig,
-  problemPage, randomToken, readCookie, returnUrl, returnWith, securityHeaders, sha256b64u, verifyIdToken,
-  type OneKeepConfig,
+  S256_VALUE, TOKEN_VALUE, authorizationUrl, callbackIssuerOk, discover, exchangeCode,
+  randomToken, sha256b64u, verifyIdToken,
+} from "../packages/onekeep-client/index";
+import {
+  FLOW_COOKIE, NATIVE_RETURN, flowCookie, oneKeepConfig, problemPage, readCookie,
+  returnUrl, returnWith, securityHeaders, type OneKeepConfig,
 } from "./lib/oneKeep";
 
 const SKIP_RATE_LIMIT = process.env.NODE_ENV !== "production";
