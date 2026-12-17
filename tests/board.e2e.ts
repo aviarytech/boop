@@ -579,6 +579,12 @@ test('waiting cards show the request, elapsed time and lower bounds', async ({ b
     ],
   });
   await expect(screen.getByRole('button', /^New\..*Needs you to: Pick a date/)).toBeVisible();
+  // Visible copies of the button's accessible name should not be read twice.
+  expect(await browser.evaluate(() => {
+    const card = document.querySelector('.board-card-body[title="New"]')!.closest('li')!;
+    const hidden = Array.from(card.querySelectorAll('[aria-hidden="true"]'), el => el.textContent);
+    return ['New', 'Pick a date.'].every(text => hidden.includes(text));
+  })).toBe(true);
   expect(await browser.evaluate(() => Array.from(document.querySelectorAll('[data-column-age]'),
     el => [el.getAttribute('data-column-age'), el.textContent]))).toEqual([
     ['neutral', '1h in Waiting on me'], ['amber', '3d in Waiting on me'], ['red', 'at least 9d in Waiting on me'],
@@ -762,6 +768,11 @@ test('description and bot activity render safe GFM and edit the original source'
   await editor.fill('## Updated');
   await browser.keyboard.press('Control+Enter');
   await expect(screen.getByRole('heading', 'Updated')).toBeVisible();
+  await expect(screen.getByRole('button', 'Edit description')).toBeFocused();
+  await browser.keyboard.press('Enter');
+  await expect(editor).toBeFocused();
+  await browser.keyboard.press('Meta+Enter');
+  await expect(screen.getByRole('button', 'Edit description')).toBeFocused();
   await browser.reload();
   await expect(screen.getByRole('heading', 'Updated')).toBeVisible();
 });
@@ -805,8 +816,8 @@ test('bare URLs, GitHub PRs and Markdown links work throughout an issue, only ov
 
 test('card URLs and PR chips work in both densities and ignore the click after a drag', async ({ browser, screen, scenario }) => {
   const pr = 'https://github.com/aviarytech/boop/pull/123';
-  const title = 'https://a.test/';
-  const request = 'http://b.test/info';
+  const title = 'https://a.test/x_(y)';
+  const request = 'http://b.test/info_(x(y))';
   const site = 'https://example.test/card';
   const groceryAisle = 'waiting-on-me';
   await browser.setViewport({ width: 1280, height: 860 });
@@ -814,13 +825,15 @@ test('card URLs and PR chips work in both densities and ignore the click after a
     itemViewMode: 'board',
     itemCategories: [{ id: groceryAisle, name: 'Waiting on me', order: 0, emoji: '👋' }, COLUMNS[2]],
     items: [
-      { name: `See ${title}.`, url: pr, groceryAisle, needsBrianTo: `Read (${request}).` },
+      { name: `See (${title}).`, url: pr, groceryAisle, needsBrianTo: `Read (${request}).` },
       { name: 'More info', url: site, groceryAisle },
       { name: 'No link', url: 'data:text/plain,x', groceryAisle },
     ],
   });
   const follow = await captureWebLinks(browser, '.board-card');
   await expect(screen.getByRole('link', 'Pull request boop #123')).toBeVisible();
+  await expect(screen.getByRole('link', title)).toBeVisible();
+  await expect(screen.getByRole('link', request)).toBeVisible();
   const point = await centreOf(browser, '.board-card a[aria-label^="Pull request"]');
   await drag(browser, point, { x: point.x + 12, y: point.y });
   expect(await browser.evaluate(() => document.body.dataset.followed ?? null)).toBe(null);
@@ -838,5 +851,33 @@ test('card URLs and PR chips work in both densities and ignore the click after a
     await expect(browser.locator('.board-card a')).toHaveCount(4);
     for (const href of [pr, title, request, site]) await follow(href);
     await expect(screen.getByRole('dialog')).not.toBeVisible();
+  }
+});
+
+test('a URL-only title offers both the destination and an explicit way to open the card', async ({ browser, screen, scenario }) => {
+  const name = 'https://github.com/aviarytech/boop/pull/362';
+  await browser.setViewport({ width: 1280, height: 860 });
+  await openList(scenario, screen, { ...BOARD, items: [{ ...BOARD.items[0], name }] });
+  await screen.getByRole('button', /Density: Comfortable/).click();
+  const follow = await captureWebLinks(browser, '.board-card');
+  await follow(name);
+  const point = await centreOf(browser, '.board-card [data-open-card]');
+  await screen.tapAt(point);
+  await expect(screen.getByRole('dialog', `Board card: ${name}`)).toBeVisible();
+});
+
+test('Markdown headings stay below the card title on phone and desktop', async ({ browser, screen, scenario }) => {
+  await scenario.open('/list/lists:mocklist0?card=items%3Amockitem0', {
+    ...BOARD, lists: 1, items: [{ ...BOARD.items[0], description: '# Description heading' }],
+    comments: [{ itemId: 'items:mockitem0', agentName: 'Loupe', text: '# Activity heading' }],
+  });
+  await expect(screen.getByRole('heading', 'Activity heading')).toBeVisible();
+  for (const width of [390, 1280]) {
+    await browser.setViewport({ width, height: 840 });
+    const [title, description, comment] = await browser.evaluate(() =>
+      Array.from(document.querySelectorAll('dialog textarea[aria-label="Title"], dialog h1'),
+        el => parseFloat(getComputedStyle(el).fontSize)));
+    expect(description).toBeLessThan(title);
+    expect(comment).toBeLessThan(description);
   }
 });

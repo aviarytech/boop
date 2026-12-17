@@ -20,6 +20,9 @@ export function IssueText({ label, value, placeholder, multiline, required, read
   const [saving, setSaving] = useState(false);
   const [retry, setRetry] = useState<() => Promise<unknown>>();
   const mounted = useRef(true);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const keyboardSave = useRef(false);
   const pending = useRef<(() => Promise<unknown>) | null>(null);
 
   function commit(save = pending.current) {
@@ -50,6 +53,14 @@ export function IssueText({ label, value, placeholder, multiline, required, read
     if (readOnly) pending.current = null;
   }, [readOnly]);
 
+  // Ctrl/Command+Enter blurs the editor. Restore keyboard focus unless the
+  // author already moved to another control while the save was pending.
+  useLayoutEffect(() => {
+    if (!keyboardSave.current || saving) return;
+    keyboardSave.current = false;
+    if (document.activeElement === document.body) (editButton.current ?? editor.current)?.focus();
+  }, [draft, saving]);
+
   const start = useRef({ value, onSave });
   if (multiline && (readOnly || (draft === undefined && value.trim()))) {
     return (
@@ -58,6 +69,7 @@ export function IssueText({ label, value, placeholder, multiline, required, read
           <span>{label}</span>
           {!readOnly && (
             <button
+              ref={editButton}
               type="button"
               aria-label={`Edit ${label.toLowerCase()}`}
               className="board-focus min-h-11 rounded-lg px-3 text-[var(--boop-accent-deep)] hover:bg-[var(--boop-panel)]"
@@ -81,6 +93,7 @@ export function IssueText({ label, value, placeholder, multiline, required, read
       <div className="grid">
         <span aria-hidden className="invisible col-start-1 row-start-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{text || placeholder} </span>
         <textarea
+          ref={editor}
           aria-label={label}
           autoFocus={multiline && draft !== undefined}
           placeholder={placeholder}
@@ -104,6 +117,10 @@ export function IssueText({ label, value, placeholder, multiline, required, read
           onKeyDown={event => {
             if (event.key === "Enter" && !event.nativeEvent.isComposing && (!multiline || event.metaKey || event.ctrlKey)) {
               event.preventDefault();
+              if (multiline) {
+                if (draft === undefined || saving || retry) return;
+                keyboardSave.current = true;
+              }
               event.currentTarget.blur();
             }
           }}

@@ -96,23 +96,39 @@ function CardLink({ href, label, className, children }: {
 }
 
 // Titles and requests are plain text. Keep their punctuation outside the link.
-function CardText({ text }: { text: string }) {
+function CardText({ text, title = false }: { text: string; title?: boolean }) {
   const parts: ReactNode[] = [];
   let end = 0;
   for (const match of text.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi)) {
     if (match.index && /[:/@]/.test(text[match.index - 1])) continue;
     const raw = match[0].replace(/[.,;:!?\]}]+$/, "");
-    const label = raw.endsWith(")") && !raw.includes("(") ? raw.replace(/\)+$/, "") : raw;
+    let label = raw;
+    if (raw.endsWith(")")) {
+      let extra = (raw.match(/\)/g)?.length ?? 0) - (raw.match(/\(/g)?.length ?? 0);
+      while (extra > 0 && label.endsWith(")")) {
+        label = label.slice(0, -1);
+        extra--;
+      }
+    }
     const url = webUrl(/^www\./i.test(label) ? `https://${label}` : label);
     if (!url) continue;
-    parts.push(text.slice(end, match.index), (
+    // The card button already announces the text. Only links need their own names.
+    if (match.index > end) parts.push(<span key={`text-${end}`} aria-hidden>{text.slice(end, match.index)}</span>);
+    if (title && text.trim() === match[0]) {
+      parts.push(
+        <span key="open" data-open-card aria-hidden className="mr-2 whitespace-nowrap text-xs font-semibold">
+          Open card
+        </span>
+      );
+    }
+    parts.push(
       <CardLink key={match.index} href={url.href} className="text-[var(--boop-accent-deep)] underline">
         {label}
       </CardLink>
-    ));
+    );
     end = match.index + label.length;
   }
-  return parts.length ? <>{parts}{text.slice(end)}</> : text;
+  return <>{parts}{end < text.length && <span aria-hidden>{text.slice(end)}</span>}</>;
 }
 
 interface BoardCardProps {
@@ -223,8 +239,8 @@ export const BoardCard = memo(function BoardCard({
         className={`pointer-events-none min-w-0 break-words text-[14.5px] leading-[1.3] ${compact ? "line-clamp-1" : "line-clamp-2"} ${done ? "text-[var(--boop-muted)]" : "text-[var(--boop-ink)]"}`}
         style={{ fontWeight: 540 }}
       >
-        <CardText text={item.name} />
-        {compact && high && <span className="ml-1 text-[var(--danger-ink)]">▲</span>}
+        <CardText text={item.name} title />
+        {compact && high && <span aria-hidden className="ml-1 text-[var(--danger-ink)]">▲</span>}
       </span>
 
       <span className="flex items-center gap-1 pl-1" aria-hidden="true">
@@ -239,7 +255,7 @@ export const BoardCard = memo(function BoardCard({
         <div className="pointer-events-none col-start-2 col-end-4 mt-1.5 min-w-0 pr-7 [overflow-wrap:anywhere]">
           {status.needs && (
             <div className="mb-1.5 text-[13px] leading-snug text-[var(--boop-ink)]">
-              <strong className="font-semibold text-[var(--boop-accent-deep)]">{needsLabel}</strong>{" "}<CardText text={status.needs} />
+              <strong aria-hidden className="font-semibold text-[var(--boop-accent-deep)]">{needsLabel}{" "}</strong><CardText text={status.needs} />
             </div>
           )}
           <span aria-hidden="true"><ColumnAge status={status} /></span>
