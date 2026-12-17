@@ -881,3 +881,30 @@ test('Markdown headings stay below the card title on phone and desktop', async (
     expect(comment).toBeLessThan(description);
   }
 });
+
+test('progress appears live on a narrow card and open panel, then disappears on completion', async ({ browser, screen, scenario }) => {
+  await browser.setViewport({ width: 390, height: 844 });
+  await openList(scenario, screen, BOARD);
+  const card = await itemIn(scenario, 'Write the brief');
+  const now = Date.now();
+  const minute = 60_000;
+  await scenario.collaboratorEdit(card._id, {
+    workStartedAt: now - 150 * minute, progressUpdatedAt: now, step: 2, totalSteps: 4,
+    etaAt: now + 20 * minute, note: 'Reviewing the draft',
+  });
+  await screen.getByRole('button', /^Write the brief\..*step 2 of 4.*min left/).click();
+  await expect(screen.getByText('Reviewing the draft')).toBeVisible();
+  const tones = () => browser.evaluate(() => Array.from(document.querySelectorAll('[data-work-progress]'),
+    el => el.getAttribute('data-work-progress')));
+  await expect.poll(tones).toEqual(['active', 'active']);
+  await scenario.collaboratorEdit(card._id, { etaAt: now - 15 * minute });
+  await expect.poll(tones).toEqual(['amber', 'amber']);
+  await scenario.collaboratorEdit(card._id, { progressUpdatedAt: now - 120 * minute });
+  await expect.poll(tones).toEqual(['red', 'red']);
+  expect(await browser.evaluate(() => {
+    const dialog = document.querySelector('dialog[open]')!;
+    return dialog.clientWidth === dialog.scrollWidth && dialog.textContent?.includes('no update 2h');
+  })).toBe(true);
+  await scenario.collaboratorEdit(card._id, { checked: true, checkedAt: Date.now() });
+  await expect.poll(tones).toEqual([]);
+});

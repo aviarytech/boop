@@ -178,3 +178,36 @@ test("column badges use elapsed days and flag estimates without changing their t
   expect(cardStatus(item("A"), "Planned", day + 1)?.label).toBe("at least 1d in Planned");
   expect(cardStatus({ ...card, checked: true }, "Done", day)).toBeNull();
 });
+
+describe("work badge", () => {
+  const minute = 60_000;
+  const card = item("A", { workStartedAt: 0, progressUpdatedAt: 70 * minute,
+    step: 2, totalSteps: 4, etaAt: 92 * minute, columnEnteredAt: 0 });
+  const badge = (now: number, changes: Partial<BoardItem> = {}) =>
+    cardStatus({ ...card, ...changes }, "In progress", now)?.work;
+
+  test("shows elapsed work, completed steps and a live estimate separate from column age", () => {
+    expect(badge(72 * minute)).toMatchObject({ tone: "active", label: "working 1h 12m · step 2 of 4 · ~20 min left" });
+    expect(badge(91 * minute + 1)?.label).toContain("~1 min left");
+    expect(badge(92 * minute)?.label).toContain("~0 min left");
+    expect(badge(92 * minute + 1)?.tone).toBe("amber");
+    expect(badge(107 * minute)).toMatchObject({ tone: "amber", label: "working 1h 47m · step 2 of 4 · over by 15 min" });
+  });
+
+  test("stale wins over overdue exactly two hours after the last report", () => {
+    expect(badge(190 * minute - 1)?.tone).toBe("amber");
+    expect(badge(190 * minute)).toMatchObject({ tone: "red", label: "working 3h 10m · step 2 of 4 · over by 98 min · no update 2h" });
+    expect(badge(190 * minute, { etaAt: undefined })?.tone).toBe("red");
+    expect(badge(190 * minute, { progressUpdatedAt: 190 * minute })?.tone).toBe("amber");
+  });
+
+  test("handles partial updates, a new report between ticks, and cards without work", () => {
+    expect(badge(69 * minute)?.label).toContain("~22 min left");
+    expect(badge(70 * minute, { step: undefined, totalSteps: undefined, etaAt: undefined })?.label).toBe("working 1h 10m");
+    expect(badge(70 * minute, { step: 0 })?.label).toContain("step 0 of 4");
+    expect(badge(70 * minute, { totalSteps: undefined })?.label).toContain("step 2 ·");
+    expect(badge(70 * minute, { workStartedAt: undefined })).toBeNull();
+    expect(badge(70 * minute, { checked: true })).toBeUndefined();
+    expect(badge(70 * minute, { parentId: "P" })).toBeUndefined();
+  });
+});

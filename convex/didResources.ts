@@ -1,4 +1,4 @@
-import { enterColumn, preserveColumnTime } from "../shared/boardCard";
+import { clearProgress, enterColumn, preserveColumnTime } from "../shared/boardCard";
 import { resourceUnavailable } from "./lib/authError";
 import { actorMutation } from "./lib/authenticated";
 import { itemCompleted, itemReopened, recordActions } from "./lib/actionRecords";
@@ -132,7 +132,7 @@ export const { public: checkSharedItem, internal: checkSharedItemInternal } = ac
     const now = Date.now();
     await ctx.db.patch(args.itemId, {
       checked: true,
-      ...(item.checked ? preserveColumnTime(item) : { needsBrianTo: undefined }),
+      ...(item.checked ? preserveColumnTime(item) : { ...clearProgress, needsBrianTo: undefined }),
       checkedByDid: ctx.actor.did,
       checkedAt: now,
       updatedAt: now,

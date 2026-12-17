@@ -1,4 +1,4 @@
-import { enterColumn } from '../../shared/boardCard';
+import { clearProgress, enterColumn } from '../../shared/boardCard';
 import type { ReplayAck } from '../../shared/replay';
 import type { Id } from '../../convex/_generated/dataModel';
 import type { OptimisticItem } from '../hooks/useOptimisticItems';
@@ -35,7 +35,7 @@ export function projectItems(base: OfflineItem[], operations: QueuedMutation[], 
       const item = { ...original };
       items.set(id, item);
       if (m.type === 'removeItem' || m.type === 'batchDeleteItems') { items.delete(id); continue; }
-      if (m.type === 'checkItem' || m.type === 'batchCheckItems') Object.assign(item, { checked: true, checkedByDid: p.checkedByDid, checkedAt: p.checkedAt ?? m.timestamp });
+      if (m.type === 'checkItem' || m.type === 'batchCheckItems') Object.assign(item, { ...clearProgress, checked: true, checkedByDid: p.checkedByDid, checkedAt: p.checkedAt ?? m.timestamp });
       if (m.type === 'uncheckItem' || m.type === 'batchUncheckItems') Object.assign(item, { checked: false, checkedByDid: undefined, checkedAt: undefined });
       if (m.type === 'reorderItem') item.order = index;
       if (m.type === 'updateItem') {

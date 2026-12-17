@@ -1,11 +1,13 @@
 import { canUserEditList, canUserViewList } from "./lib/permissions";
-import { actorQuery, actorMutation } from "./lib/authenticated";
+import type { MutationCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { actorQuery, actorMutation, type ActorCtx } from "./lib/authenticated";
 import { resourceUnavailable } from "./lib/authError";
 import { withoutCredential } from "./lib/actor";
 import { internal } from "./_generated/api";
 import { internalQuery } from "./_generated/server";
 import { boardColumnOf, CategoryError, materialiseCategories, validateNeedsBrianTo } from "./lib/itemCategories";
-import { enterColumn, isWaitingColumn, preserveColumnTime } from "../shared/boardCard";
+import { clearProgress, enterColumn, isWaitingColumn, preserveColumnTime } from "../shared/boardCard";
 import { tagNamesOf } from "./lib/itemTags";
 import { itemUpdated, recordActions } from "./lib/actionRecords";
 import { validAgentName, validWebhookUrl } from "./lib/commentFields";
@@ -46,6 +48,68 @@ export const { public: getItemComments, internal: getItemCommentsInternal } = ac
     return comments.sort((a, b) => a.createdAt - b.createdAt).map(withoutCredential);
   },
 });
+
+function insertComment(ctx: ActorCtx<MutationCtx>, itemId: Id<"items">, text: string,
+  createdAt: number, agentName?: string, needsBrian = false) {
+  return ctx.db.insert("comments", {
+    itemId, userDid: ctx.actor.did, credential: ctx.actor.credential, text, createdAt,
+    ...(agentName ? { agentName, needsBrian } : {}),
+  });
+}
+
+// A progress report and its thread entry must commit together. Use the
+// same credential attribution as /comments/add and never emit a reply hook.
+export const progressInternal = actorMutation({
+  resources: args => ({ items: [args.itemId] }),
+  scope: "items:write",
+  args: {
+    itemId: v.id("items"), agentName: v.string(),
+    start: v.optional(v.boolean()), clear: v.optional(v.boolean()),
+    step: v.optional(v.number()), totalSteps: v.optional(v.number()),
+    minutesLeft: v.optional(v.number()), note: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    if (!ctx.actor.viaApiKey) throw resourceUnavailable();
+    const item = await ctx.db.get(args.itemId);
+    if (!item) throw resourceUnavailable();
+    if (item.checked || item.parentId) return { error: "Choose an open top-level card" };
+
+    const now = Date.now();
+    const step = args.step ?? item.step;
+    const totalSteps = args.totalSteps ?? item.totalSteps;
+    if (!args.clear && step !== undefined && totalSteps !== undefined && step > totalSteps) {
+      return { error: "step cannot exceed totalSteps" };
+    }
+    const progress = args.clear ? clearProgress : {
+      workStartedAt: args.start ? now : item.workStartedAt ?? now,
+      step, totalSteps, progressUpdatedAt: now,
+      etaAt: args.minutesLeft === undefined ? item.etaAt : now + args.minutesLeft * 60_000,
+      note: args.note ?? item.note,
+    };
+    await ctx.db.patch(item._id, { ...preserveColumnTime(item), ...progress, updatedAt: now });
+
+    const parts: string[] = [];
+    if (args.clear) parts.push("Progress cleared");
+    if (args.start) parts.push("Work started");
+    if (args.step !== undefined || args.totalSteps !== undefined) {
+      parts.push(`Step ${step ?? 0}${totalSteps === undefined ? "" : "/" + totalSteps} done`);
+    }
+    if (args.minutesLeft !== undefined) parts.push(`~${args.minutesLeft} min left`);
+    if (args.note) parts.push(args.note);
+    const commentId = await insertComment(ctx, item._id, parts.join(" · "), now, args.agentName);
+    // Link to the comment instead of retaining its free text after deletion.
+    await ctx.db.insert("activities", {
+      type: "item_updated", listId: item.listId, itemId: item._id,
+      actorDid: ctx.actor.did, credential: ctx.actor.credential, createdAt: now,
+      metadata: { note: JSON.stringify({
+        kind: "progress", commentId, cleared: !!args.clear,
+        workStartedAt: progress.workStartedAt, step: progress.step,
+        totalSteps: progress.totalSteps, etaAt: progress.etaAt,
+      }) },
+    });
+    return { commentId };
+  },
+}).internal;
 
 /**
  * Add a comment to an item.
@@ -102,11 +166,7 @@ export const { public: addComment, internal: addCommentInternal } = actorMutatio
       });
     }
 
-    const commentId = await ctx.db.insert("comments", {
-      itemId: item._id, userDid: ctx.actor.did, credential: ctx.actor.credential,
-      text, createdAt: now,
-      ...(agentName ? { agentName, needsBrian: !!args.needsBrian } : {}),
-    });
+    const commentId = await insertComment(ctx, item._id, text, now, agentName, args.needsBrian);
     // The credential determines whether to emit, even for keys owned by Brian.
     if (agent || item.parentId) return commentId;
     const hook = await ctx.db.query("commentWebhooks").withIndex("by_list", q => q.eq("listId", list._id)).unique();

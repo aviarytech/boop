@@ -1,4 +1,4 @@
-import { enterColumn, preserveColumnTime } from "../shared/boardCard";
+import { clearProgress, enterColumn, preserveColumnTime } from "../shared/boardCard";
 import type { MutationCtx } from "./_generated/server";
 import { changeAssignments, deleteAssignments, inheritedAssignmentFields, insertInheritedAssignments, withAssignments, withAssignmentsBatch } from "./lib/assignments";
 
@@ -471,7 +471,7 @@ export const { public: checkItem, internal: checkItemInternal, replay: checkItem
     // Historical vcProofs stay as they are; new actions go to actionRecords.
     await ctx.db.patch(args.itemId, {
       checked: true,
-      ...(item.checked ? preserveColumnTime(item) : { needsBrianTo: undefined }),
+      ...(item.checked ? preserveColumnTime(item) : { ...clearProgress, needsBrianTo: undefined }),
       checkedByDid: ctx.actor.did,
       checkedAt: args.checkedAt,
       updatedAt: now,
@@ -792,7 +792,7 @@ export const { public: batchCheckItems, internal: batchCheckItemsInternal, repla
 
       await ctx.db.patch(itemId, {
         checked: true,
-        ...(item.checked ? preserveColumnTime(item) : { needsBrianTo: undefined }),
+        ...(item.checked ? preserveColumnTime(item) : { ...clearProgress, needsBrianTo: undefined }),
         checkedByDid: ctx.actor.did,
         checkedAt,
         updatedAt: checkedAt,
@@ -1139,7 +1139,7 @@ export const { public: demoteItem, internal: demoteItemInternal } = actorMutatio
     // Set the new parent
     await ctx.db.patch(args.itemId, {
       parentId: args.newParentId,
-      columnEnteredAt: undefined, columnEnteredAtEstimated: undefined, needsBrianTo: undefined,
+      ...clearProgress, columnEnteredAt: undefined, columnEnteredAtEstimated: undefined, needsBrianTo: undefined,
       updatedAt: Date.now(),
     });
   },
