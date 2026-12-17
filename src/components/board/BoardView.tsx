@@ -13,6 +13,7 @@ import { botLabel } from "../../../shared/boardBots";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorText } from "./errorText";
 import { useMutation, useQuery } from "../../lib/authenticatedConvex";
+import { MAX_ATTRIBUTION_DIDS } from "../../../shared/attribution";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { OptimisticItem } from "../../hooks/useOptimisticItems";
@@ -292,7 +293,9 @@ export function BoardView({
     }
     return [...set].sort();
   }, [items]);
-  const users = useQuery(api.users.getUsersByDids, dids.length ? { dids: dids.filter(d => !botLabel(d)) } : "skip");
+  // dids is sorted, so the same people get names on every render.
+  const people = useMemo(() => dids.filter(d => !botLabel(d)).slice(0, MAX_ATTRIBUTION_DIDS), [dids]);
+  const users = useQuery(api.users.getUsersByDids, people.length ? { dids: people } : "skip");
   const names = useMemo(() => {
     const out: Record<string, string> = {};
     for (const d of dids) out[d] = botLabel(d) ?? users?.[d]?.displayName ?? "someone";

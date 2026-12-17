@@ -249,6 +249,23 @@ test('a phone re-establishes its session when the app returns to the foreground'
   delete document.visibilityState;
 });
 
+test('a phone signed out while the app was away signs out here when it returns', async () => {
+  state.platform = 'ios'; seed();
+  const {result} = renderHook(() => useAuth(), {wrapper:AuthProvider});
+  await flush();
+  assert.equal(result.current.token, token);
+  state.establish = async () => { throw new ConvexError({kind:'auth',code:'INVALID_TOKEN',message:'Invalid or expired token'}); };
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  try {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await flush(); await flush();
+    assert.equal(result.current.token, null);
+    assert.equal(result.current.isAuthenticated, false);
+    assert.equal(state.storage.size, 0);
+    assert.ok(turnkeyCalls.some(c => c[0] === 'clear'));
+  } finally { delete document.visibilityState; }
+});
+
 test('a web session does not re-establish on foreground', async () => {
   seed();
   const calls = [];

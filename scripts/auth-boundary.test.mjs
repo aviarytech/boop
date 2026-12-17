@@ -467,7 +467,8 @@ test('a phone session unused for 90 days is signed out and cannot be established
 test('opening the app pushes the idle deadline back, at most once a day', async () => {
   const authToken = await signMobile({ exp: '365d' });
   const ctx = fixture();
-  ctx.scheduler.runAt = async () => {};
+  const scheduled = [];
+  ctx.scheduler.runAt = async (_at, ref) => { scheduled.push(getFunctionName(ref)); };
   await call('actorSession','establish',ctx,{authToken});
   const record = sessionRow(ctx, authToken);
   const first = record.idleExpiresAt;
@@ -475,6 +476,8 @@ test('opening the app pushes the idle deadline back, at most once a day', async 
   assert.equal(record.idleExpiresAt, first, 'No rewrite within a day');
   await atTime(60 * DAY, () => call('actorSession','establish',ctx,{authToken}));
   assert.ok(record.idleExpiresAt >= first + 59 * DAY);
+  // A moved deadline schedules nothing new: reads and the cleanup sweep enforce it.
+  assert.deepEqual(scheduled.sort(), ['actorSession:endIdle', 'actorSession:expire']);
   await atTime(100 * DAY, async () => {
     // The endIdle scheduled for the first deadline is now a no-op.
     await call('actorSession','endIdle',ctx,{id:record._id});
@@ -544,6 +547,14 @@ test('session cleanup signs out idle phone sessions whose callback was missed', 
   await atTime(91 * DAY, () => call('actorSession','cleanupExpiredSessions',ctx,{}));
   assert.ok(record.revokedAt !== undefined);
   assert.ok(ctx.rows.accessSessions.includes(record));
+  // Signed-out rows keep their old deadline for up to a year: the sweep's index
+  // range must exclude them rather than read and discard them every minute.
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync('convex/actorSession.ts', 'utf8');
+  const sweep = source.slice(source.indexOf('export const cleanupExpiredSessions'), source.indexOf('export const backfillMobileSessionLimits'));
+  assert.match(sweep, /withIndex\("by_live_idle_expires_at", q => q\.eq\("revokedAt", undefined\)/);
+  assert.doesNotMatch(sweep.slice(sweep.indexOf('by_live_idle_expires_at')), /\.filter\(/);
+  assert.match(readFileSync('convex/schema.ts', 'utf8'), /index\("by_live_idle_expires_at", \["revokedAt", "idleExpiresAt"\]\)/);
 });
 
 test('logout still ends a phone session at once', async () => {
@@ -855,12 +866,18 @@ test('/auth/verify refuses a plaintext OTP code without calling Turnkey', async 
 });
 
 test('the waitlist spends a shared budget before touching the table and bounds what it stores', async () => {
+  // Internal since R-019: no anonymous caller reaches it.
+  assert.equal(modules.waitlist.joinWaitlist.isInternal, true);
+  assert.equal(modules.waitlist.joinWaitlist.isPublic, undefined);
   const ctx = fixture();
   ctx.rows.waitlist = []; ctx.rows.rateLimits = [];
   const join = args => call('waitlist','joinWaitlist',ctx,args);
   await assert.rejects(() => join({ email: `${'a'.repeat(250)}@example.test` }), /Invalid email/);
   await assert.rejects(() => join({ email: 'no-at-sign.example' }), /Invalid email/);
   await assert.rejects(() => join({ email: 'ok@example.test', source: 'x'.repeat(65) }), /Invalid source/);
+  for (const hidden of ['a\u0000b@c.d', 'x\u200b@y.z', 'x@y\u007f.z', 'x\ufeff@y.z', 'x@y\u2060.z']) {
+    await assert.rejects(() => join({ email: hidden }), /Invalid email/);
+  }
   assert.equal(ctx.rows.rateLimits.length, 0, 'Malformed input spends nothing');
   const { RATE_LIMITS } = modules.rateLimits;
   for (let i = 0; i < RATE_LIMITS.waitlistJoin.maxAttempts; i++) assert.deepEqual(await join({ email: `p${i}@example.test` }), { alreadyJoined: false });

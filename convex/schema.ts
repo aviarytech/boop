@@ -78,7 +78,8 @@ export default defineSchema({
   })
     .index("by_hash", ["tokenHash"])
     .index("by_expires_at", ["expiresAt"])
-    .index("by_idle_expires_at", ["idleExpiresAt"])
+    // Live rows first: signed-out rows keep their old deadline until the token expires.
+    .index("by_live_idle_expires_at", ["revokedAt", "idleExpiresAt"])
     .index("by_onekeep_link", ["oneKeepLinkId"]),
   // What each account's builds last said they support (plans/002 D13, #286 P2b).
   // Report-only: read by clientCapabilities.adoption, never by an access check.

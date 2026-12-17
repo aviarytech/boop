@@ -138,8 +138,8 @@ async function deleteUserStep(ctx: MutationCtx, user: Doc<"users">): Promise<boo
   return true;
 }
 
-/** Enough for every person on a large board; a request for more is refused. */
-export const MAX_ATTRIBUTION_DIDS = 200;
+import { MAX_ATTRIBUTION_DIDS } from "../shared/attribution";
+export { MAX_ATTRIBUTION_DIDS };
 
 /**
  * Look up display names for a list of DIDs.

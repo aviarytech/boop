@@ -583,6 +583,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
     const keepAlive = () => {
       if (document.visibilityState !== "visible") return;
       convex.mutation(api.actorSession.establish, { authToken: token }).catch(err => {
+        const code = authErrorData(err)?.code;
+        if (code === "INVALID_TOKEN" || code === "UNAUTHORIZED") {
+          // Signed out while the app was away (idle limit, logout elsewhere,
+          // 1Keep unlinked): end it here too rather than fail every query.
+          setToken(current => (current === token ? null : current));
+          setUser(null);
+          void storageAdapter.remove(AUTH_STORAGE_KEY);
+          void storageAdapter.remove(JWT_STORAGE_KEY);
+          void clearTurnkeySession();
+          return;
+        }
+        // Offline or a server hiccup: the next launch or query decides.
         console.warn("[useAuth] Could not refresh this phone's session:", err);
       });
     };

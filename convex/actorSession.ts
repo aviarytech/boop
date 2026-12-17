@@ -53,6 +53,8 @@ export async function establishSessionRecord(
  * most once a day so a busy phone doesn't rewrite its row (and re-run every
  * query that reads it) on each launch. Rows from before phone sessions expired
  * also get their token expiry here, so they are cleaned up once it passes.
+ * No new endIdle is scheduled for a moved deadline: reads refuse the session
+ * once it passes, and cleanupExpiredSessions revokes it within a minute.
  */
 async function keepMobileSessionAlive(
   ctx: import("./_generated/server").MutationCtx,
@@ -67,7 +69,6 @@ async function keepMobileSessionAlive(
   if (patch.expiresAt === undefined && patch.idleExpiresAt === undefined) return;
   await ctx.db.patch(record._id, patch);
   if (patch.expiresAt !== undefined) await ctx.scheduler.runAt(patch.expiresAt, internal.actorSession.expire, { id: record._id });
-  if (patch.idleExpiresAt !== undefined) await ctx.scheduler.runAt(patch.idleExpiresAt, internal.actorSession.endIdle, { id: record._id });
 }
 const establishOperation = {
   args: { authToken: v.string() },
@@ -117,8 +118,7 @@ export const cleanupExpiredSessions = internalMutation({
     // Likewise for idle phone sessions whose endIdle callback did not complete.
     const idle = await ctx.db
       .query("accessSessions")
-      .withIndex("by_idle_expires_at", q => q.gte("idleExpiresAt", 0).lte("idleExpiresAt", Date.now()))
-      .filter(q => q.eq(q.field("revokedAt"), undefined))
+      .withIndex("by_live_idle_expires_at", q => q.eq("revokedAt", undefined).gte("idleExpiresAt", 0).lte("idleExpiresAt", Date.now()))
       .take(100);
     for (const session of idle) await endIdleSession(ctx, session, Date.now());
     return expired.length;

@@ -73,11 +73,12 @@ export const adoption = internalQuery({
     const now = Date.now();
     const reports = await ctx.db.query("clientCapabilityReports").withIndex("by_last_seen").order("desc").take(SCAN_LIMIT + 1);
     // Live phone sessions: rows from before they expired (until backfilled), and
-    // rows with an idle deadline still ahead. Revoked rows linger, so drop them first.
+    // live rows with an idle deadline still ahead.
     const legacySessions = await ctx.db.query("accessSessions").withIndex("by_expires_at", q => q.eq("expiresAt", undefined))
       .filter(q => q.eq(q.field("revokedAt"), undefined)).take(SCAN_LIMIT + 1);
-    const phoneSessions = await ctx.db.query("accessSessions").withIndex("by_idle_expires_at", q => q.gt("idleExpiresAt", now))
-      .filter(q => q.eq(q.field("revokedAt"), undefined)).take(SCAN_LIMIT + 1);
+    const phoneSessions = await ctx.db.query("accessSessions")
+      .withIndex("by_live_idle_expires_at", q => q.eq("revokedAt", undefined).gt("idleExpiresAt", now))
+      .take(SCAN_LIMIT + 1);
     const sessions = [...legacySessions, ...phoneSessions];
     const truncated = reports.length > SCAN_LIMIT || sessions.length > SCAN_LIMIT;
     const has = (row: { capabilities: string[] }) => row.capabilities.includes(capability);
