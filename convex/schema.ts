@@ -16,6 +16,12 @@ const actingCredential = v.optional(v.object({
 }));
 
 export default defineSchema({
+  // A receipt and its board edits commit together. Never retain webhook bodies.
+  githubDeliveries: defineTable({
+    delivery: v.string(),
+    digest: v.string(),
+  }).index("by_delivery", ["delivery"]).index("by_digest", ["digest"]),
+
   listInvitations: defineTable({
     listId: v.id("lists"), ownerId: v.id("users"), email: v.string(),
     role: v.union(v.literal("viewer"), v.literal("editor")),

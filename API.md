@@ -49,6 +49,52 @@ same `403` response to avoid disclosing private resource existence.
 
 ## Endpoints
 
+### GitHub board webhook
+
+`POST /api/github/webhook` accepts JSON from GitHub repository webhooks.
+Configure `GITHUB_WEBHOOK_LIST_ID` with the target board's list ID and
+`GITHUB_WEBHOOK_SECRET` with a dedicated random secret in Convex. Use the same
+secret in the GitHub webhook settings, keep SSL verification on, and select
+`pull_request`, `pull_request_review`, `issue_comment`,
+`pull_request_review_comment` and `issues`. The allowed repositories under
+`aviarytech` are `1keep`, `originals.build`, `originals-print`, `boop`,
+`didwebvh`, `cipps`, `hub`, `aviary.tech`, `i.am` and `originals-spec`.
+All senders count. Only connect repositories whose titles, review text and
+comments can be shared with everyone on the board.
+
+The endpoint uses [GitHub's signature scheme](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries).
+It verifies `X-Hub-Signature-256` over the original body bytes using HMAC-SHA256
+before parsing. A session or API key cannot replace the signature. It requires
+`X-GitHub-Event` and `X-GitHub-Delivery`. The delivery ID and SHA-256 body digest
+are stored with the board changes in one transaction. Either match suppresses
+a repeat. No webhook payload is stored in the receipt.
+
+The first matching rule wins among top-level cards, including completed ones.
+Look for the GitHub URL in the card URL, then in its description, then for
+`#N` in the name with the repository tag and no conflicting PR or issue URL.
+Ambiguous matches leave the board unchanged. Tags ignore case and the existing
+`Print` tag stands for `originals-print`.
+
+| GitHub event | Board effect |
+|---|---|
+| PR or issue opened | Create a missing card with URL and repo tag in `in-review` for a PR or `planning` for an issue. Skip PR creation for bodies containing `Generated with [Claude Code]` or `Co-Authored-By: Claude`. |
+| PR merged or closed without merging | Comment and check off a merge. Comment and move an unmerged closure to `held`. |
+| PR reopened | Uncheck and move to `in-review`. |
+| Review approved | Comment. Move only from `in-review` to `other` (Ready to merge). |
+| Changes requested | Comment with up to 600 characters of review text and move to `in-progress`. |
+| New issue, PR conversation, inline or review summary comment | Add up to 600 characters and the GitHub permalink. |
+| Issue closed or reopened | Check or uncheck in place. |
+
+Comments use the system author `GitHub`, name the sender and never fire the
+owner reply webhook. New commits (`synchronize`) and other unmapped events are silent.
+
+A signed ping, successful delivery, duplicate or ignored event returns `204`.
+Missing or invalid signatures return `401`. Malformed JSON or missing event or
+delivery headers return `400` after authentication. Check configuration or
+storage on a `5xx` and redeliver from GitHub after correcting it. To verify setup,
+check a ping and then a comment on a linked test card. Redelivering that comment
+should leave exactly one copy.
+
 ### Lists
 
 #### Get All Lists
