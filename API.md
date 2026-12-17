@@ -618,7 +618,12 @@ Do not supply acting DIDs. Ownership, attribution and legacy-account access are 
 
 See [authentication rollout](docs/authentication-rollout.md) for the required deployed-version confirmation and coordinated client/backend cutover.
 
-### Bitcoin anchor verification
+### Bitcoin list anchors
+
+Only the owner can request a Signet anchor with `bitcoinAnchors.anchorListState({ listId })`.
+An API key needs `lists:write` for the anchor record and `items:read` to compute the
+snapshot. The action currently records a pending request or simulates an inscription
+in development. It sends no Bitcoin transaction.
 
 `bitcoinAnchors.verifyAnchorState({ anchorId })` (scope `items:read`) returns:
 
