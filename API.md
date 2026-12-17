@@ -69,21 +69,45 @@ before parsing. A session or API key cannot replace the signature. It requires
 are stored with the board changes in one transaction. Either match suppresses
 a repeat. No webhook payload is stored in the receipt.
 
-The first matching rule wins among top-level cards, including completed ones.
-Look for the GitHub URL in the card URL, then in its description, then for
-`#N` in the name with the repository tag and no conflicting PR or issue URL.
-Ambiguous matches leave the board unchanged. Tags ignore case and the existing
-`Print` tag stands for `originals-print`.
+Only top-level cards on the board are matched, including completed ones. A card
+belongs to a PR or issue when its URL is that GitHub link; a link in a
+description never counts, so a card can mention a follow-up or the PR it
+replaces safely. When several cards carry the link, cards people or agents made
+win over cards GitHub filed, then open cards win over done ones. If more than
+one is still left, none of them changes and each gets the event's comment with a
+note to keep the link on one card. A card with no GitHub link also matches by
+`#N` in its name when it carries the repository's tag and it is the only such
+card. That fallback is off for a tag two repositories share.
+
+Each repository files under one board tag, matched without regard to case:
+
+| Repository | Tag |
+|---|---|
+| `1keep` | `1Keep` |
+| `originals.build`, `originals-spec` | `Originals` |
+| `originals-print` | `Print` |
+| `boop` | `Boop` |
+| `cipps` | `CIPPS` |
+| `hub` | `Hub` |
+| `aviary.tech`, `didwebvh`, `i.am` | same as the name |
 
 | GitHub event | Board effect |
 |---|---|
-| PR or issue opened | Create a missing card with URL and repo tag in `in-review` for a PR or `planning` for an issue. Skip PR creation for bodies containing `Generated with [Claude Code]` or `Co-Authored-By: Claude`. |
+| PR or issue opened | After 10 minutes, if no card links it yet, create one with URL and repo tag in `in-review` for a PR or `planning` for an issue. This leaves time for an agent to link its own card. Skip PR creation for bodies containing `Generated with [Claude Code]` or `Co-Authored-By: Claude`. |
 | PR merged or closed without merging | Comment and check off a merge. Comment and move an unmerged closure to `held`. |
-| PR reopened | Uncheck and move to `in-review`. |
+| PR reopened | Comment, uncheck and move to `in-review`. |
 | Review approved | Comment. Move only from `in-review` to `other` (Ready to merge). |
 | Changes requested | Comment with up to 600 characters of review text and move to `in-progress`. |
 | New issue, PR conversation, inline or review summary comment | Add up to 600 characters and the GitHub permalink. |
-| Issue closed or reopened | Check or uncheck in place. |
+| Issue closed or reopened | Comment and check or uncheck in place. |
+
+A done card keeps its column: only a reopen moves it, so a late review or
+closure on a merged PR adds a comment and nothing else. Events for a PR or
+issue that arrive before its card exists are not replayed onto the new card.
+
+Every move, check, uncheck and creation writes an unsigned action record like a
+person's edit, with author `boop:system:github`, credential
+`{ "kind": "webhook", "id": "github" }`, and the board owner as the account.
 
 Comments use the system author `GitHub`, name the sender and never fire the
 owner reply webhook. New commits (`synchronize`) and other unmapped events are silent.

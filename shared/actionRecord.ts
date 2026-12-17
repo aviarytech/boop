@@ -27,7 +27,8 @@ export const ACTION_SIGNING_KEY_FRAGMENT = "orig-1";
 const signingDomain = (version: number) => `${ACTION_RECORD_SCHEMA}/v${version}`;
 
 /** Row identity of the authenticated session or API key; never a token or hash. */
-export type ActionCredential = { kind: "session" | "apiKey"; id: string };
+// "webhook": a signed integration delivery (GitHub), not a person's session or key.
+export type ActionCredential = { kind: "session" | "apiKey" | "webhook"; id: string };
 
 /**
  * What happened, and to what, in the words the author can sign. The subject

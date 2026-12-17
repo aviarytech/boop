@@ -580,7 +580,9 @@ function ActionRecordRow({
   }
   const { status, detail, tone } = actionRecordPresentation(record, check);
   const credential = described.credential
-    ? `${described.credential.kind === "apiKey" ? "API key" : "signed-in session"} …${described.credential.id.slice(-6)}`
+    ? described.credential.kind === "webhook"
+      ? `${described.credential.id === "github" ? "GitHub" : described.credential.id} webhook`
+      : `${described.credential.kind === "apiKey" ? "API key" : "signed-in session"} …${described.credential.id.slice(-6)}`
     : null;
   const attested = [
     credential ? `Via ${credential}` : null,

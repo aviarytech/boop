@@ -51,6 +51,10 @@ function send(ctx, event, data, headers = {}) {
 async function deliver(...args) {
   assert.equal((await send(...args)).status, 204);
 }
+// New cards wait CREATE_DELAY_MS for someone to link the PR; run that step now.
+async function elapse(ctx) {
+  for (const { ref, args } of ctx.scheduled.splice(0)) await ctx.runMutation(ref, args);
+}
 
 test("verify the exact UTF-8 bytes before parsing or touching storage", async () => {
   const ctx = board();
@@ -170,6 +174,7 @@ test("new issues get a repo tag in planning, close and reopen preserve that colu
   ctx.rows.tags = [];
   for (const action of ["opened", "opened", "closed", "reopened"]) {
     await deliver(ctx, "issues", { action, issue, nonce: randomUUID() });
+    await elapse(ctx);
     assert.equal(ctx.rows.items.length, 4);
     const card = ctx.rows.items.at(-1);
     assert.equal(card.checked, action === "closed");
@@ -177,13 +182,16 @@ test("new issues get a repo tag in planning, close and reopen preserve that colu
     assert.equal(card.groceryAisle, "planning");
     assert.equal(card.listId, "L");
     assert.deepEqual(card.tags, [ctx.rows.tags[0]._id]);
-    assert.equal(ctx.rows.tags[0].name, "boop");
+    assert.equal(ctx.rows.tags[0].name, "Boop");
   }
 });
 
 test("PR opens once in review, skipping both Claude markers and existing cards", async () => {
   const ctx = board(null);
-  const open = body => deliver(ctx, "pull_request", { action: "opened", pull_request: { ...pr, body } });
+  const open = async body => {
+    await deliver(ctx, "pull_request", { action: "opened", pull_request: { ...pr, body } });
+    await elapse(ctx);
+  };
   await open("Generated with [Claude Code](https://example.test)");
   await open("Footer\nCo-Authored-By: Claude");
   assert.equal(ctx.rows.items.length, 3);
@@ -203,7 +211,7 @@ test("matching stays on top-level cards on the configured board and respects lin
   ctx.card.description = "See " + pr.html_url + "0";
   await deliver(ctx, "pull_request", merge);
   assert.ok(ctx.rows.items.every(c => !c.checked));
-  ctx.card.description = "Review [here](" + pr.html_url + "#discussion_r4)";
+  ctx.card.url = pr.html_url + "#discussion_r4";
   await deliver(ctx, "pull_request", { ...merge, nonce: 1 });
   assert.deepEqual(ctx.rows.items.map(c => c.checked), [true, false, false]);
 });
@@ -236,14 +244,18 @@ test("a misconfigured destination fails closed even if the payload names another
   assert.ok(ctx.rows.items.every(c => !c.checked));
 });
 
-test("a duplicate link is ambiguous even if a name matches, and cannot create a third card", async () => {
+test("two open cards with the same link change neither, note it on both, and create no third", async () => {
   const ctx = board();
   ctx.rows.items.push({ ...ctx.card, _id: "other", name: "#92" });
   await deliver(ctx, "pull_request", merge);
   await deliver(ctx, "pull_request", { action: "opened", pull_request: pr });
+  await elapse(ctx);
   assert.equal(ctx.rows.items.length, 4);
   assert.ok(ctx.rows.items.every(c => !c.checked));
-  assert.deepEqual(ctx.rows.comments, []);
+  assert.deepEqual(ctx.rows.comments.map(c => c.itemId), ["I", "other"]);
+  for (const { text } of ctx.rows.comments) {
+    assert.equal(text, "octo merged #92 on GitHub\nNot applied to the board: 2 cards link " + pr.html_url + ". Keep the link on one card.");
+  }
 });
 
 test("originals-print reuses the Print tag for matching and creating cards", async () => {
@@ -257,6 +269,124 @@ test("originals-print reuses the Print tag for matching and creating cards", asy
   assert.equal(ctx.card.checked, true);
   await deliver(ctx, "issues", { action: "opened", repository,
     issue: { ...issue, number: 93, html_url: "https://github.com/" + full_name + "/issues/93" } });
+  await elapse(ctx);
   assert.equal(ctx.rows.tags.length, 1);
   assert.deepEqual(ctx.rows.items.at(-1).tags, ["T"]);
+});
+
+const pull = (number, extra = {}) => ({ ...pr, number, html_url: repo + "/pull/" + number, ...extra });
+
+test("an unmarked PR waits for its agent to link a card instead of duplicating it (Loupe B)", async () => {
+  const ctx = board(null);
+  Object.assign(ctx.card, { name: "Boop: mirror GitHub activity", description: "Build the webhook." });
+  await deliver(ctx, "pull_request", { action: "opened", pull_request: pull(366, { body: "## What changed\n- stuff" }) });
+  assert.equal(ctx.rows.items.length, 3);
+  assert.equal(ctx.scheduled.length, 1);
+  ctx.card.url = repo + "/pull/366"; // the agent links its own card a moment later
+  await elapse(ctx);
+  assert.equal(ctx.rows.items.length, 3);
+  await deliver(ctx, "pull_request", { action: "closed", pull_request: pull(366, { merged: true }) });
+  assert.equal(ctx.card.checked, true);
+  assert.equal(ctx.rows.comments.length, 1);
+});
+
+test("a card GitHub filed yields to a person's or agent's card linked later", async () => {
+  const ctx = board(null);
+  await deliver(ctx, "pull_request", { action: "opened", pull_request: pull(366) });
+  await elapse(ctx);
+  const filed = ctx.rows.items.at(-1);
+  assert.equal(filed.url, repo + "/pull/366");
+  ctx.card.url = repo + "/pull/366";
+  await deliver(ctx, "pull_request_review", { action: "submitted", pull_request: pull(366), review: { state: "changes_requested", body: "fix" } });
+  assert.equal(ctx.card.groceryAisle, "in-progress");
+  assert.equal(filed.groceryAisle, "in-review");
+  assert.deepEqual(ctx.rows.comments.map(c => c.itemId), ["I"]);
+});
+
+test("a PR mentioned only in another card's description never moves that card (Loupe A, A2)", async () => {
+  const ctx = board(repo + "/pull/356");
+  ctx.card.description = "Bug sweep. Follow-up PR: " + repo + "/pull/357";
+  await deliver(ctx, "pull_request", { action: "closed", pull_request: pull(357, { merged: true }) });
+  assert.equal(ctx.card.checked, false);
+  ctx.card.url = repo + "/pull/94";
+  ctx.card.description = "Replaces [#92](" + pr.html_url + "), which froze the page.";
+  await deliver(ctx, "pull_request", { action: "closed", pull_request: { ...pr, merged: false } });
+  assert.equal(ctx.card.groceryAisle, "in-review");
+  assert.deepEqual(ctx.rows.comments, []);
+});
+
+test("when a link sits on a done card and an open one, the open card gets the event", async () => {
+  const ctx = board();
+  const done = { ...ctx.card, _id: "done", checked: true, groceryAisle: "other" };
+  ctx.rows.items.push(done);
+  await deliver(ctx, "pull_request_review", { action: "submitted", pull_request: pr, review: { state: "approved" } });
+  assert.equal(ctx.card.groceryAisle, "other");
+  assert.deepEqual(ctx.rows.comments.map(c => c.itemId), ["I"]);
+  ctx.card.checked = true;
+  await deliver(ctx, "pull_request", { ...merge, nonce: 1 });
+  assert.deepEqual(ctx.rows.comments.map(c => c.itemId), ["I", "I", "done"]);
+  assert.ok(ctx.rows.comments[1].text.includes("Not applied to the board: 2 cards"));
+});
+
+test("a late review on a merged card comments but leaves it done and in place (Loupe C)", async () => {
+  const ctx = board();
+  await deliver(ctx, "pull_request", merge);
+  await deliver(ctx, "pull_request_review", { action: "submitted", pull_request: pr, review: { state: "changes_requested", body: "late nit" } });
+  await deliver(ctx, "pull_request", { action: "closed", pull_request: { ...pr, merged: false } });
+  assert.equal(ctx.card.checked, true);
+  assert.equal(ctx.card.groceryAisle, "in-review");
+  assert.equal(ctx.rows.comments.length, 3);
+  await deliver(ctx, "pull_request", { action: "reopened", pull_request: pr });
+  assert.equal(ctx.card.checked, false);
+  assert.match(ctx.rows.comments.at(-1).text, /octo reopened #92 on GitHub/);
+});
+
+test("GitHub's board changes leave action records under GitHub's DID and a webhook credential", async () => {
+  const ctx = board();
+  ctx.rows.actionRecords = [];
+  ctx.card.needsBrianTo = "Decide";
+  await deliver(ctx, "pull_request", { action: "closed", pull_request: { ...pr, merged: false } });
+  await deliver(ctx, "pull_request", { action: "reopened", pull_request: pr });
+  await deliver(ctx, "pull_request", merge);
+  await deliver(ctx, "pull_request", { action: "reopened", pull_request: pr, nonce: 1 });
+  await deliver(ctx, "issues", { action: "opened", issue: { ...issue, number: 93, html_url: repo + "/issues/93" } });
+  await elapse(ctx);
+  const records = ctx.rows.actionRecords.map(r => ({ ...JSON.parse(r.payload), attested: JSON.parse(r.attested), r }));
+  assert.deepEqual(records.map(r => r.action),
+    ["item.updated", "item.updated", "item.completed", "item.reopened", "item.created"]);
+  assert.deepEqual(records[0].after, { column: "held", needsBrianTo: null });
+  assert.deepEqual(records[0].attested.before, { column: "in-review", needsBrianTo: "Decide" });
+  for (const { author, attested, r } of records) {
+    assert.equal(author.did, "boop:system:github");
+    assert.deepEqual(attested.credential, { kind: "webhook", id: "github" });
+    assert.equal(r.ownerUserId, ctx.rows.users.find(u => u.did === "did:owner")._id);
+    assert.equal(r.status, "unsigned");
+  }
+});
+
+test("repositories file under the board's own project tags", async () => {
+  const ctx = board(null);
+  ctx.rows.tags = [{ _id: "O", listId: "L", name: "Originals" }, { _id: "K", listId: "L", name: "1keep" }];
+  const open = async (full_name, number) => {
+    await deliver(ctx, "issues", { action: "opened", repository: { full_name },
+      issue: { ...issue, number, html_url: "https://github.com/" + full_name + "/issues/" + number } });
+    await elapse(ctx);
+    return ctx.rows.items.at(-1).tags.map(id => ctx.rows.tags.find(t => t._id === id).name);
+  };
+  assert.deepEqual(await open("aviarytech/originals.build", 1), ["Originals"]);
+  assert.deepEqual(await open("aviarytech/originals-spec", 2), ["Originals"]);
+  assert.deepEqual(await open("aviarytech/1keep", 3), ["1keep"]);
+  assert.deepEqual(await open("aviarytech/hub", 4), ["Hub"]);
+  assert.deepEqual(await open("aviarytech/cipps", 5), ["CIPPS"]);
+});
+
+test("a tag two repositories share never matches a card by number alone", async () => {
+  const ctx = board(null);
+  ctx.rows.tags[0].name = "Originals";
+  ctx.card.name = "Originals · #92 gallery";
+  const full_name = "aviarytech/originals-spec";
+  await deliver(ctx, "pull_request", { repository: { full_name }, action: "closed",
+    pull_request: { ...pr, merged: true, html_url: "https://github.com/" + full_name + "/pull/92" } });
+  assert.equal(ctx.card.checked, false);
+  assert.deepEqual(ctx.rows.comments, []);
 });

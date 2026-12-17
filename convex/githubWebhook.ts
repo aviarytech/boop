@@ -1,8 +1,12 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { httpAction, internalMutation } from "./_generated/server";
-import { githubEvent, mapGitHubEvent, type GitHubEvent } from "./lib/githubEvent";
+import { httpAction, internalMutation, type MutationCtx } from "./_generated/server";
+import { githubEvent, mapGitHubEvent, repoTags, type GitHubEvent } from "./lib/githubEvent";
+import { itemCompleted, itemCreated, itemReopened, itemUpdated, recordActions, type RecordedAction } from "./lib/actionRecords";
+import type { ActorCtx } from "./lib/authenticated";
+import type { ResolvedActor } from "./lib/actor";
+import type { ActionCredential } from "../shared/actionRecord";
 import { boardColumnOf, hasOwnCategories, requireColumn, resolveCategories } from "./lib/itemCategories";
 import { resolveTagNames, tagNameKey } from "./lib/itemTags";
 import { enterColumn } from "../shared/boardCard";
@@ -45,20 +49,72 @@ export const githubWebhook = httpAction(async (ctx, request) => {
   return new Response(null, { status: 204 });
 });
 
-function matchingCards(cards: Doc<"items">[], tags: Doc<"tags">[], change: GitHubEvent) {
+// A new PR or issue waits this long for someone to link it to their own card
+// before GitHub files one. Agents link their card right after opening a PR, and
+// most agent PR bodies carry no marker, so filing at once duplicated their cards.
+export const CREATE_DELAY_MS = 10 * 60 * 1000;
+
+const linkPattern = (url: string) =>
   // The URL is constructed from a fixed host, allowlisted repo and integer.
   // Allow normal Markdown punctuation, but never match #92 to #920.
-  const link = new RegExp(`(?:^|[\\s(<\\["'])${change.url.replaceAll(".", "\\.")}(?=$|[\\s/)#?.,;:>\\]"'])`, "i");
-  const direct = cards.filter(c => c.url && link.test(c.url));
-  if (direct.length) return direct;
-  const described = cards.filter(c => c.description && link.test(c.description));
-  if (described.length) return described;
+  new RegExp(`(?:^|[\\s(<\\["'])${url.replaceAll(".", "\\.")}(?=$|[\\s/)#?.,;:>\\]"'])`, "i");
 
+/** Prefer cards people or agents made over GitHub's own, then open cards over done ones. */
+function narrow(cards: Doc<"items">[]) {
+  const own = cards.filter(c => c.createdByDid !== github);
+  const pool = own.length ? own : cards;
+  const open = pool.filter(c => !c.checked);
+  return open.length ? open : pool;
+}
+
+function matchingCards(cards: Doc<"items">[], tags: Doc<"tags">[], change: GitHubEvent) {
+  // Only a card's own URL links it. A description may mention follow-ups or the
+  // PR a card replaces, so it never decides which card an event belongs to.
+  const link = linkPattern(change.url);
+  const direct = cards.filter(c => c.url && link.test(c.url));
+  if (direct.length) return narrow(direct);
+
+  // A shared tag (Originals covers two repos) can't tell them apart by number.
+  const tagName = repoTags[change.repo];
+  const unique = Object.values(repoTags).filter(t => t === tagName).length === 1;
+  const keys = new Set([change.repo, ...(unique ? [tagNameKey(tagName)] : [])]);
+  const repoTagIds = new Set(tags.filter(t => keys.has(tagNameKey(t.name))).map(t => t._id));
   const number = new RegExp(`#${change.number}\\b`);
-  const repoTags = new Set(tags.filter(t => tagNameKey(t.name) === change.repo ||
-    (change.repo === "originals-print" && tagNameKey(t.name) === "print")).map(t => t._id));
-  return cards.filter(c => number.test(c.name) && c.tags?.some(id => repoTags.has(id))
+  const named = cards.filter(c => number.test(c.name) && c.tags?.some(id => repoTagIds.has(id))
     && !/^https:\/\/github\.com\/[^/]+\/[^/]+\/(pull|issues)\/\d+/i.test(c.url ?? ""));
+  // A number alone is weak evidence: two candidates mean none.
+  return named.length === 1 ? named : [];
+}
+
+async function loadBoard(ctx: MutationCtx, listId: string) {
+  const id = ctx.db.normalizeId("lists", listId);
+  const list = id && await ctx.db.get(id);
+  if (!list || list.kind === "note" || !hasOwnCategories(list.itemCategories) ||
+    (list.boardSetUpAt === undefined && list.itemViewMode !== "board")) {
+    throw new Error("GitHub webhook target must be a board");
+  }
+  const columns = resolveCategories(list.itemCategories);
+  const items = await ctx.db.query("items").withIndex("by_list", q => q.eq("listId", list._id)).collect();
+  const tags = await ctx.db.query("tags").withIndex("by_list", q => q.eq("listId", list._id)).collect();
+  return { list, columns, cards: items.filter(item => !item.parentId), tags };
+}
+
+/** Board changes from GitHub are recorded like anyone else's, under GitHub's own
+ * DID and a webhook credential, on behalf of the board owner who connected it. */
+async function asGitHub(ctx: MutationCtx, list: Doc<"lists">): Promise<ActorCtx<MutationCtx> | null> {
+  const owner = await ctx.db.query("users").withIndex("by_did", q => q.eq("did", list.ownerDid)).first();
+  if (!owner) return null;
+  // Only recordActions sees this actor. Session and API-key paths never receive
+  // the webhook kind, so ResolvedActor keeps its narrower credential type.
+  const credential = { kind: "webhook", id: "github" } satisfies ActionCredential;
+  const actor = { did: github, userId: owner._id, scopes: [], viaApiKey: false,
+    credential: credential as unknown as ResolvedActor["credential"] } satisfies ResolvedActor;
+  return Object.assign({}, ctx, { actor, credentials: {} });
+}
+
+async function record(ctx: MutationCtx, list: Doc<"lists">, actions: RecordedAction[]) {
+  const system = actions.length ? await asGitHub(ctx, list) : null;
+  if (system) await recordActions(system, actions);
 }
 
 // Keep the receipt, lookup and all effects in a single Convex transaction.
@@ -66,40 +122,42 @@ function matchingCards(cards: Doc<"items">[], tags: Doc<"tags">[], change: GitHu
 export const applyDelivery = internalMutation({
   args: { listId: v.string(), delivery: v.string(), digest: v.string(), change: githubEvent },
   handler: async (ctx, { listId, delivery, digest, change }) => {
-    const id = ctx.db.normalizeId("lists", listId);
-    const list = id && await ctx.db.get(id);
-    if (!list || list.kind === "note" || !hasOwnCategories(list.itemCategories) ||
-      (list.boardSetUpAt === undefined && list.itemViewMode !== "board")) {
-      throw new Error("GitHub webhook target must be a board");
-    }
+    const { list, columns, cards, tags } = await loadBoard(ctx, listId);
     if (await ctx.db.query("githubDeliveries").withIndex("by_delivery", q => q.eq("delivery", delivery)).first() ||
         await ctx.db.query("githubDeliveries").withIndex("by_digest", q => q.eq("digest", digest)).first()) return;
     await ctx.db.insert("githubDeliveries", { delivery, digest });
-    const columns = resolveCategories(list.itemCategories);
-    const items = await ctx.db.query("items").withIndex("by_list", q => q.eq("listId", list._id)).collect();
-    const cards = items.filter(item => !item.parentId);
-    const tags = await ctx.db.query("tags").withIndex("by_list", q => q.eq("listId", list._id)).collect();
     const matches = matchingCards(cards, tags, change);
     const now = Date.now();
-    if (change.create && matches.length === 0) {
-      const tag = change.repo === "originals-print" && tags.some(t => tagNameKey(t.name) === "print")
-        ? "Print" : change.repo;
-      await ctx.db.insert("items", {
-        listId: list._id, name: change.create.name, url: change.url, checked: false,
-        groceryAisle: requireColumn(change.create.column, columns), columnEnteredAt: now,
-        createdByDid: github, createdAt: now, updatedAt: now, assignmentsVersion: 1,
-        order: cards.reduce((min, c) => Math.min(min, c.order ?? 0), 0) - 1,
-        tags: await resolveTagNames(ctx, list._id, [tag], github),
-      });
+    if (change.create) {
+      if (matches.length === 0) {
+        await ctx.scheduler.runAfter(CREATE_DELAY_MS, internal.githubWebhook.createCard, { listId, change });
+      }
       return;
     }
-    if (matches.length !== 1 || change.create) return;
+    if (matches.length === 0) return;
+    if (matches.length > 1) {
+      // Several cards link this URL and none is clearly the one. Change none of them, but say so on each.
+      for (const card of matches) await comment(ctx, card, now, (change.comment ?? `GitHub updated #${change.number}`) +
+        `\nNot applied to the board: ${matches.length} cards link ${change.url}. Keep the link on one card.`);
+      return;
+    }
     const [card] = matches;
     const before = boardColumnOf(card.groceryAisle, columns);
-    const target = change.approve && before === "in-review" ? "other" : change.column;
+    // A done card keeps its column unless the event reopens it, so a late review
+    // on a merged PR can't drag a checked card back into progress.
+    const settled = card.checked && change.checked !== false;
+    const target = settled ? undefined : change.approve ? (before === "in-review" ? "other" : undefined) : change.column;
     const moved = target !== undefined && before !== target;
     const toggled = change.checked !== undefined && card.checked !== change.checked;
     if (moved || toggled) {
+      // Build the records from the card as it was, before the patch below.
+      const cleared = card.needsBrianTo !== undefined;
+      const actions: RecordedAction[] = [
+        ...(moved || cleared ? [itemUpdated(list, card, {
+          ...(moved ? { column: target } : {}), ...(cleared ? { needsBrianTo: null } : {}),
+        }, { column: before })] : []),
+        ...(toggled ? [change.checked ? itemCompleted(list, card, now) : itemReopened(list, card)] : []),
+      ];
       await ctx.db.patch(card._id, {
         updatedAt: now, needsBrianTo: undefined,
         ...(moved || (toggled && !change.checked) ? enterColumn(now) : {}),
@@ -107,14 +165,35 @@ export const applyDelivery = internalMutation({
         ...(toggled ? { checked: change.checked, checkedAt: change.checked ? now : undefined,
           checkedByDid: change.checked ? github : undefined } : {}),
       });
+      await record(ctx, list, actions);
     }
-    if (change.comment) {
-      // A system row has no session/API key. It cannot emit a reply webhook
-      // or displace the last assigned agent for a subsequent owner reply.
-      await ctx.db.insert("comments", {
-        itemId: card._id, userDid: github, agentName: "GitHub",
-        text: change.comment, createdAt: now, needsBrian: false,
-      });
-    }
+    if (change.comment) await comment(ctx, card, now, change.comment);
+  },
+});
+
+async function comment(ctx: MutationCtx, card: Doc<"items">, now: number, text: string) {
+  // A system row has no session/API key. It cannot emit a reply webhook
+  // or displace the last assigned agent for a subsequent owner reply.
+  await ctx.db.insert("comments", {
+    itemId: card._id, userDid: github, agentName: "GitHub", text, createdAt: now, needsBrian: false,
+  });
+}
+
+/** Files a card for a PR or issue nobody linked within CREATE_DELAY_MS. */
+export const createCard = internalMutation({
+  args: { listId: v.string(), change: githubEvent },
+  handler: async (ctx, { listId, change }) => {
+    if (!change.create) return;
+    const { list, columns, cards, tags } = await loadBoard(ctx, listId);
+    if (matchingCards(cards, tags, change).length) return;
+    const now = Date.now();
+    const itemId = await ctx.db.insert("items", {
+      listId: list._id, name: change.create.name, url: change.url, checked: false,
+      groceryAisle: requireColumn(change.create.column, columns), columnEnteredAt: now,
+      createdByDid: github, createdAt: now, updatedAt: now, assignmentsVersion: 1,
+      order: cards.reduce((min, c) => Math.min(min, c.order ?? 0), 0) - 1,
+      tags: await resolveTagNames(ctx, list._id, [repoTags[change.repo] ?? change.repo], github),
+    });
+    await record(ctx, list, [itemCreated(list, itemId, change.create.name)]);
   },
 });

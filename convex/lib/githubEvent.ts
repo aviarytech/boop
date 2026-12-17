@@ -1,9 +1,13 @@
 import { v, type Infer } from "convex/values";
 
-const repositories = new Set([
-  "1keep", "originals.build", "originals-print", "boop", "didwebvh",
-  "cipps", "hub", "aviary.tech", "i.am", "originals-spec",
-]);
+// Allowed aviarytech repositories and the board tag each one files under.
+// Tags match case-insensitively, so an existing "boop" tag is reused for "Boop".
+export const repoTags: Readonly<Record<string, string>> = {
+  "1keep": "1Keep", "originals.build": "Originals", "originals-print": "Print", "boop": "Boop",
+  "didwebvh": "didwebvh", "cipps": "CIPPS", "hub": "Hub", "aviary.tech": "aviary.tech",
+  "i.am": "i.am", "originals-spec": "Originals",
+};
+const repositories = new Set(Object.keys(repoTags));
 
 // Only this projection of a verified payload crosses into the mutation.
 export const githubEvent = v.object({
@@ -65,10 +69,10 @@ export function mapGitHubEvent(event: string, payload: unknown): GitHubEvent | n
         return { ...target, create: { name, column: pr ? "in-review" : "planning" } };
       }
       if (action === "reopened") {
-        return { ...target, checked: false, ...(pr ? { column: "in-review" } : {}) };
+        return { ...target, checked: false, comment: message("reopened"), ...(pr ? { column: "in-review" } : {}) };
       }
       if (action !== "closed") return null;
-      if (!pr) return { ...target, checked: true };
+      if (!pr) return { ...target, checked: true, comment: message("closed") };
       if (subject.merged === true) return { ...target, checked: true, comment: message("merged") };
       if (subject.merged === false) return { ...target, column: "held", comment: message("closed without merging") };
       return null;
