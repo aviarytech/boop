@@ -785,10 +785,7 @@ export function BoardView({
         now={now}
         stampFresh={!!item.checkedAt && item.checkedAt > mountedAt}
         onPointerDown={item.checked ? undefined : (e) => drag.onPointerDown(item._id, e)}
-        onOpen={() => {
-          if (drag.consumeClick()) return;
-          onOpenDetails(item._id);
-        }}
+        onOpen={() => onOpenDetails(item._id)}
         onToggleDone={() => void (item.checked ? markNotDone(item._id) : markDone(item._id))}
         onMenu={item.checked ? undefined : (anchor) => setMenu({ itemId: item._id, anchor: anchor.getBoundingClientRect() })}
         onKeyDown={(e) => onCardKey(item, columnId, e)}
@@ -885,7 +882,13 @@ export function BoardView({
   };
 
   return (
-    <div ref={boardRef} className="relative" onKeyDown={onUndoKey}>
+    <div
+      ref={boardRef}
+      className="relative"
+      onKeyDown={onUndoKey}
+      onPointerDownCapture={drag.onPointerDownCapture}
+      onClickCapture={drag.onClickCapture}
+    >
       <div aria-live="polite" aria-atomic="true" className="sr-only">{message}</div>
 
       {/* Toolbar: filters, progress, density */}

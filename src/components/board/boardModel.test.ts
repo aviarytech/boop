@@ -122,6 +122,10 @@ describe("chips", () => {
     expect(linkChip("https://www.1keep.com/x")).toMatchObject({ kind: "link", label: "1keep.com" });
     expect(linkChip("javascript:alert(1)")).toBeNull();
     expect(linkChip("not a url")).toBeNull();
+    expect(linkChip("http://example.org/page")?.href).toBe("http://example.org/page");
+    for (const href of ["data:text/html,hello", "mailto:a@example.org", "ftp://example.org", "//example.org", "/path"]) {
+      expect(linkChip(href)).toBeNull();
+    }
   });
 
   test("due reads Today, Overdue · date, or the date", () => {

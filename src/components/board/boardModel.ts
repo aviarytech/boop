@@ -185,17 +185,21 @@ export type LinkChip =
   | { kind: "pr"; label: string; repo: string; number: string; href: string }
   | { kind: "link"; label: string; href: string };
 
-/** github.com/<org>/<repo>/pull/<n> reads "repo #n"; anything else reads its bare domain. */
-export function linkChip(url: string | undefined): LinkChip | null {
-  if (!url) return null;
-  let parsed: URL;
+/** Only absolute HTTP(S) URLs can leave the board or an issue. */
+export function webUrl(value: string | undefined): URL | null {
+  if (!value) return null;
   try {
-    parsed = new URL(url);
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url : null;
   } catch {
     return null;
   }
-  // Only web links become clickable chips; javascript:, data: etc. never render.
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+}
+
+/** github.com/<org>/<repo>/pull/<n> reads "repo #n"; anything else reads its bare domain. */
+export function linkChip(url: string | undefined): LinkChip | null {
+  const parsed = webUrl(url);
+  if (!parsed) return null;
   const host = parsed.hostname.replace(/^www\./, "");
   const pr = host === "github.com" ? parsed.pathname.match(/^\/[^/]+\/([^/]+)\/pull\/(\d+)/) : null;
   if (pr) return { kind: "pr", repo: pr[1], number: pr[2], label: `${pr[1]} #${pr[2]}`, href: parsed.href };

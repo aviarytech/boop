@@ -464,8 +464,8 @@ html {
   outline: none;
 }
 
-/* Improved button press effect */
-button:active:not(:disabled), 
+/* Keep the full card hit area stable even when pressed at its edge. */
+button:active:not(:disabled):not(.board-card-body),
 [role="button"]:active:not(:disabled) {
   transform: scale(0.98);
 }
@@ -531,7 +531,6 @@ button:active:not(:disabled),
 }
 .board-card { box-shadow: var(--board-card-shadow); }
 .board-card-body { outline: none; }
-.board-card-body::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 /* Raised above the body's stretched hit area. Absolute children keep their own position
    (this rule is unlayered, so it would otherwise beat Tailwind's `absolute`). */
 .board-card-raised { z-index: 1; }

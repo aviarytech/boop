@@ -9,7 +9,7 @@ export interface ScenarioOptions {
   /** Role reported by the access query, for testing view-only controls. */
   listRole?: 'owner' | 'editor' | 'viewer';
   /** Each item's tags, by name from `tags`. */
-  items?: { name: string; checked?: boolean; groceryAisle?: string; order?: number; tags?: string[]; updatedAt?: number; columnEnteredAt?: number; needsBrianTo?: string }[];
+  items?: { name: string; description?: string; url?: string; checked?: boolean; groceryAisle?: string; order?: number; tags?: string[]; updatedAt?: number; columnEnteredAt?: number; needsBrianTo?: string }[];
   comments?: { itemId: string; text: string; agentName?: string }[];
   /** Extra localStorage entries seeded before the app loads. */
   storage?: Record<string, string>;

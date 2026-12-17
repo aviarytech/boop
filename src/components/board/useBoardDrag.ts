@@ -238,6 +238,7 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
     clone.removeAttribute("data-card-id");
     clone.removeAttribute("id");
     clone.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+    clone.inert = true; // Raised links in the copy must never receive the release.
     clone.setAttribute("aria-hidden", "true");
     clone.classList.add("board-lift");
     clone.classList.remove("is-source");
@@ -267,8 +268,16 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
     live.current.raf = requestAnimationFrame(autoScroll);
   }, [boardRef, hitTest, autoScroll]);
 
-  const releaseClick = useCallback(() => {
-    setTimeout(() => { suppressClick.current = false; }, 0);
+  // After Escape or a touch hold, a click can arrive well after the drag ends.
+  // Only a new press starts a new gesture. Keyboard activation has no click count.
+  const onPointerDownCapture = useCallback(() => {
+    if (!live.current) suppressClick.current = false;
+  }, []);
+  const onClickCapture = useCallback((event: React.MouseEvent) => {
+    if (suppressClick.current && event.detail > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   }, []);
 
   const cancel = useCallback(() => {
@@ -288,7 +297,11 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
       if (p && e.pointerId === p.pointerId) {
         const dist = Math.hypot(e.clientX - p.startX, e.clientY - p.startY);
         if (p.touch) {
-          if (dist > TOUCH_SLOP) { clearTimeout(p.timer); pending.current = null; }
+          if (dist > TOUCH_SLOP) {
+            clearTimeout(p.timer);
+            pending.current = null;
+            suppressClick.current = true;
+          }
         } else if (dist >= MOUSE_THRESHOLD) {
           begin(p, e.clientX, e.clientY);
         }
@@ -298,7 +311,6 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
         // No button held means the pointerup went somewhere we never heard it.
         if (e.buttons === 0) {
           cancel();
-          releaseClick();
           return;
         }
         e.preventDefault();
@@ -327,8 +339,6 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
       if (longPress) callbacks.current.onLongPress!(itemId, source);
       else if (target) callbacks.current.onDrop(itemId, target);
       else callbacks.current.onCancel(itemId);
-      // The click that follows pointerup must not open the card.
-      releaseClick();
     };
     // The browser took the gesture (a pan, a system swipe, a call): never a drop.
     const onCancelPointer = (e: PointerEvent) => {
@@ -340,22 +350,20 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
       const drag = live.current;
       if (!drag || e.pointerId !== drag.pointerId) return;
       cancel();
-      releaseClick();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && live.current) {
         e.preventDefault();
         e.stopPropagation();
         cancel();
-        releaseClick();
       }
     };
     const onLoseFocus = () => {
       if (document.visibilityState === "visible" && document.hasFocus()) return;
-      if (cancel()) releaseClick();
+      cancel();
     };
     const onBlur = () => {
-      if (cancel()) releaseClick();
+      cancel();
     };
     // Once a touch drag is live the page must not scroll under it.
     const onTouchMove = (e: TouchEvent) => { if (live.current) e.preventDefault(); };
@@ -375,11 +383,11 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onLoseFocus);
     };
-  }, [enabled, begin, hitTest, teardown, cancel, releaseClick]);
+  }, [enabled, begin, hitTest, teardown, cancel]);
 
   useEffect(() => () => { teardown(); }, [teardown]);
 
-  /** Attach to a card's onPointerDown. Ignores presses on its buttons, links and checkbox. */
+  /** Attach to a card's onPointerDown. The checkbox and menu opt out. */
   const onPointerDown = useCallback((itemId: string, e: React.PointerEvent<HTMLElement>) => {
     if (!enabled || live.current) return;
     if (e.button !== 0) return;
@@ -391,8 +399,5 @@ export function useBoardDrag({ boardRef, enabled, onDrop, onCancel, onStart, onL
     pending.current = p;
   }, [enabled, begin]);
 
-  /** Call from a card's onClick: true when the click is the tail of a drag. */
-  const consumeClick = useCallback(() => suppressClick.current, []);
-
-  return { state, onPointerDown, consumeClick, cancel };
+  return { state, onPointerDown, onPointerDownCapture, onClickCapture, cancel };
 }

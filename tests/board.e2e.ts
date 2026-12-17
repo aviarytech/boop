@@ -49,7 +49,7 @@ function centreOf(browser: Browser, selector: string) {
 async function cardSelector(browser: Browser, name: string) {
   const id = await browser.evaluate((n: string) => {
     for (const li of Array.from(document.querySelectorAll<HTMLElement>('[data-card-id]'))) {
-      if (li.querySelector('.board-card-body')?.textContent?.includes(n)) return li.dataset.cardId ?? null;
+      if (li.querySelector('.board-card-body')?.getAttribute('title') === n) return li.dataset.cardId ?? null;
     }
     return null;
   }, name);
@@ -276,6 +276,7 @@ test.describe('Board view', () => {
     const from = await centreOf(browser, await cardSelector(browser, 'Book the venue'));
     const to = await centreOf(browser, '[data-board-column="doing"] [data-board-cards]');
     await drag(browser, from, { x: to.x, y: to.y + 40 });
+    await expect(screen.getByRole('dialog')).not.toBeVisible();
 
     await expect.poll(async () => (await itemIn(scenario, 'Book the venue')).groceryAisle).toBe('doing');
     await expect(screen.getByRole('region', 'Doing').getByRole('button', /^Book the venue\./)).toBeVisible();
@@ -601,7 +602,7 @@ test('a board card has a reloadable URL and saves inline edits on Enter and Back
   await browser.evaluate(() => { history.forward(); return null; });
   await expect(title).toHaveValue('Choose the venue');
   await browser.reload();
-  await expect(screen.getByRole('textbox', 'Description')).toHaveValue('Check capacity first');
+  await expect(screen.getByText('Check capacity first')).toBeVisible();
   await browser.keyboard.press('Escape');
   await expect(screen.getByRole('button', /^Choose the venue\./)).toBeVisible();
   expect(await browser.evaluate(() => new URL(location.href).searchParams.has('card'))).toBe(false);
@@ -655,9 +656,187 @@ test('card activity shows only this thread and appends an editor reply after the
 test('viewers can read card activity without reply or delete controls', async ({ screen, scenario }) => {
   await scenario.open('/list/lists:mocklist0?card=items%3Amockitem0', {
     ...BOARD, lists: 1, listRole: 'viewer',
-    comments: [{ itemId: 'items:mockitem0', text: 'Review complete' }],
+    items: [{ ...BOARD.items[0], description: '## Viewer notes' }],
+    comments: [{ itemId: 'items:mockitem0', text: '**Review complete**' }],
   });
+  await expect(screen.getByRole('heading', 'Viewer notes')).toBeVisible();
+  await expect(screen.getByRole('button', 'Edit description')).toHaveCount(0);
   await expect(screen.getByText('Review complete')).toBeVisible();
   await expect(screen.getByRole('textbox', 'Add a comment')).not.toBeVisible();
   await expect(screen.getByRole('button', 'Delete comment')).not.toBeVisible();
+});
+
+test('press and release in card padding opens the issue panel', async ({ browser, screen, scenario }) => {
+  await openBoard(scenario, screen, browser);
+  const point = await browser.evaluate((selector: string) => {
+    const card = document.querySelector(selector)!.closest('li')!.getBoundingClientRect();
+    return { x: card.left + card.width / 2, y: card.top + 5 };
+  }, await cardSelector(browser, 'Write the brief'));
+  // A short drag that ends on the very same button still produces a click.
+  await drag(browser, point, { x: point.x + 12, y: point.y });
+  expect(await browser.evaluate(() => new URL(location.href).searchParams.has('card'))).toBe(false);
+  await browser.mouse.move(point.x, point.y);
+  await browser.mouse.down();
+  await browser.mouse.up();
+  await expect(screen.getByRole('dialog', 'Board card: Write the brief')).toBeVisible();
+});
+
+test('a card opens with Enter and still moves with Space and arrows', async ({ browser, screen, scenario }) => {
+  await openBoard(scenario, screen, browser);
+  const card = await cardSelector(browser, 'Book the venue');
+  await browser.locator(card).focus();
+  await browser.keyboard.press('Space');
+  await browser.keyboard.press('ArrowRight');
+  await browser.keyboard.press('Space');
+  await expect.poll(async () => (await itemIn(scenario, 'Book the venue')).groceryAisle).toBe('doing');
+  await expect(screen.getByRole('dialog')).not.toBeVisible();
+  await browser.keyboard.press('Enter');
+  await expect(screen.getByRole('dialog', 'Board card: Book the venue')).toBeVisible();
+});
+
+test('a touch tap on metadata opens the card, while a link keeps its own action', async ({ browser, screen, scenario }) => {
+  await browser.setViewport({ width: 390, height: 844 });
+  await openList(scenario, screen, {
+    ...BOARD, tags: [{ name: 'Event', color: '#fedcba' }],
+    items: [{ ...BOARD.items[0], url: 'https://example.test/brief', tags: ['Event'] }],
+  });
+  const link = screen.getByRole('link', /Link to example.test/);
+  await expect(link).toHaveAttribute('href', 'https://example.test/brief');
+  // Prevent the test from leaving the fixture.
+  await browser.evaluate(() => {
+    document.querySelector('.board-card a')!.addEventListener('click', e => e.preventDefault(), { once: true });
+    return null;
+  });
+  await link.click();
+  await expect(screen.getByRole('dialog')).not.toBeVisible();
+  // The web engine's tap uses a mouse. Exercise the touch pointer path explicitly.
+  const point = await centreOf(browser, '[data-card-tag]');
+  await browser.evaluate(({ x, y }) => {
+    const target = document.elementFromPoint(x, y)!;
+    for (const type of ['pointerdown', 'pointerup', 'click']) {
+      target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, pointerType: 'touch', pointerId: 2, isPrimary: true, clientX: x, clientY: y,
+      }));
+    }
+    return null;
+  }, point);
+  await expect(screen.getByRole('dialog', 'Board card: Write the brief')).toBeVisible();
+});
+
+test('description and bot activity render safe GFM and edit the original source', async ({ browser, screen, scenario }) => {
+  const description = [
+    '## Release', '', '- [x] Build', '- [ ] Review', '', '[Docs](https://example.test/docs)',
+    '', '<img src=x onerror="alert(1)">', '', '[unsafe](javascript:alert)', '',
+    '```sh', 'echo ' + 'a'.repeat(100), '```',
+  ].join('\n');
+  await browser.setViewport({ width: 320, height: 740 });
+  await scenario.open('/list/lists:mocklist0?card=items%3Amockitem0', {
+    ...BOARD, lists: 1, items: [{ ...BOARD.items[0], description }],
+    comments: [{ itemId: 'items:mockitem0', agentName: 'Loupe',
+      text: '**Passed** [report](https://example.test/report)\n\n| Test | Result |\n| --- | --- |\n| `build` | OK |' }],
+  });
+  await expect(screen.getByRole('heading', 'Release')).toBeVisible();
+  const activity = screen.getByRole('region', 'Activity');
+  await expect(activity.getByRole('table')).toBeVisible();
+  await expect(activity.getByRole('cell', 'build')).toBeVisible();
+  for (const name of ['Docs', 'report']) {
+    const link = screen.getByRole('link', name);
+    await expect(link).toHaveAttribute('target', '_blank');
+    await expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  }
+  await expect(screen.getByRole('link', 'unsafe')).toHaveCount(0);
+  expect(await browser.evaluate(() => {
+    const panel = document.querySelector('dialog[open]')!;
+    return {
+      boxes: Array.from(panel.querySelectorAll<HTMLInputElement>('li input:disabled'), box => box.checked),
+      rawImages: panel.querySelectorAll('img[src="x"]').length,
+      overflow: panel.scrollWidth > panel.clientWidth,
+      code: panel.querySelector('pre code')?.textContent?.startsWith('echo ') ?? false,
+    };
+  })).toEqual({ boxes: [true, false], rawImages: 0, overflow: false, code: true });
+
+  await screen.getByRole('button', 'Edit description').click();
+  const editor = screen.getByRole('textbox', 'Description');
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue(description);
+  await editor.fill('## Updated');
+  await browser.keyboard.press('Control+Enter');
+  await expect(screen.getByRole('heading', 'Updated')).toBeVisible();
+  await browser.reload();
+  await expect(screen.getByRole('heading', 'Updated')).toBeVisible();
+});
+
+// Observe actual clicks after the app's handlers, then cancel external navigation.
+async function captureWebLinks(browser: Browser, scope: 'dialog' | '.board-card') {
+  await browser.evaluate(() => {
+    document.addEventListener('click', event => {
+      const link = (event.target as Element).closest('a');
+      if (!link || event.defaultPrevented) return;
+      event.preventDefault();
+      document.body.dataset.followed = JSON.stringify([link.href, link.target, link.rel]);
+    });
+    return null;
+  });
+  return async (href: string) => {
+    await browser.evaluate(() => { delete document.body.dataset.followed; return null; });
+    await browser.locator(`${scope} a[href="${href}"]`).click();
+    expect(await browser.evaluate(() => document.body.dataset.followed ?? null))
+      .toBe(JSON.stringify([href, '_blank', 'noopener noreferrer']));
+  };
+}
+
+test('bare URLs, GitHub PRs and Markdown links work throughout an issue, only over HTTP(S)', async ({ browser, screen, scenario }) => {
+  const pr = 'https://github.com/aviarytech/boop/pull/123';
+  const docs = 'http://example.test/docs';
+  const card = 'https://example.test/card';
+  const report = 'https://example.test/report';
+  await scenario.open('/list/lists:mocklist0?card=items%3Amockitem0', {
+    ...BOARD, lists: 1,
+    items: [{ ...BOARD.items[0], url: card, description: `Read ${docs}. [mail](mailto:a@example.test) [data](data:text/plain,x)` }],
+    comments: [{ itemId: 'items:mockitem0', agentName: 'Loupe',
+      text: `See ${pr} and [report](${report}). [local](/settings) [script](javascript:alert) [ftp](ftp://example.test)` }],
+  });
+  await expect(screen.getByRole('region', 'Activity').getByRole('link', pr)).toBeVisible();
+  const follow = await captureWebLinks(browser, 'dialog');
+  for (const href of [docs, card, pr, report]) await follow(href);
+  await expect(browser.locator('dialog a')).toHaveCount(4);
+  await expect(screen.getByRole('button', 'Edit description')).toBeVisible();
+});
+
+test('card URLs and PR chips work in both densities and ignore the click after a drag', async ({ browser, screen, scenario }) => {
+  const pr = 'https://github.com/aviarytech/boop/pull/123';
+  const title = 'https://a.test/';
+  const request = 'http://b.test/info';
+  const site = 'https://example.test/card';
+  const groceryAisle = 'waiting-on-me';
+  await browser.setViewport({ width: 1280, height: 860 });
+  await openList(scenario, screen, {
+    itemViewMode: 'board',
+    itemCategories: [{ id: groceryAisle, name: 'Waiting on me', order: 0, emoji: '👋' }, COLUMNS[2]],
+    items: [
+      { name: `See ${title}.`, url: pr, groceryAisle, needsBrianTo: `Read (${request}).` },
+      { name: 'More info', url: site, groceryAisle },
+      { name: 'No link', url: 'data:text/plain,x', groceryAisle },
+    ],
+  });
+  const follow = await captureWebLinks(browser, '.board-card');
+  await expect(screen.getByRole('link', 'Pull request boop #123')).toBeVisible();
+  const point = await centreOf(browser, '.board-card a[aria-label^="Pull request"]');
+  await drag(browser, point, { x: point.x + 12, y: point.y });
+  expect(await browser.evaluate(() => document.body.dataset.followed ?? null)).toBe(null);
+  // Escape cancels the drag while the pointer is still held over the link.
+  await browser.mouse.move(point.x, point.y);
+  await browser.mouse.down();
+  await browser.mouse.move(point.x + 12, point.y);
+  await expect(browser.locator('.board-lift')).toHaveCount(1);
+  await browser.keyboard.press('Escape');
+  await expect(browser.locator('.board-lift')).toHaveCount(0);
+  await browser.mouse.up();
+  expect(await browser.evaluate(() => document.body.dataset.followed ?? null)).toBe(null);
+  for (const compact of [false, true]) {
+    if (compact) await screen.getByRole('button', /Density: Comfortable/).click();
+    await expect(browser.locator('.board-card a')).toHaveCount(4);
+    for (const href of [pr, title, request, site]) await follow(href);
+    await expect(screen.getByRole('dialog')).not.toBeVisible();
+  }
 });
