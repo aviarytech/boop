@@ -101,9 +101,15 @@ Each repository files under one board tag, matched without regard to case:
 | New issue, PR conversation, inline or review summary comment | Add up to 600 characters and the GitHub permalink. |
 | Issue closed or reopened | Comment and check or uncheck in place. |
 
-A done card keeps its column: only a reopen moves it, so a late review or
-closure on a merged PR adds a comment and nothing else. Events for a PR or
-issue that arrive before its card exists are not replayed onto the new card.
+Only a reopen can move a completed card. A late review or closure on a
+merged PR adds a comment and leaves the card in place.
+
+During the ten-minute wait, Boop queues mapped changes for that board and
+GitHub URL in delivery order. If someone links a card, the next update or
+the timer applies those changes to it. Otherwise the timer files the card
+and applies the changes, including comments, reviews, merges and closures.
+Boop removes each queued change as it applies it. Without a matching card
+or a pending opening, events are ignored.
 
 Every move, check, uncheck and creation writes an unsigned action record like a
 person's edit, with author `boop:system:github`, credential

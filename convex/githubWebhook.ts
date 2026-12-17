@@ -100,7 +100,7 @@ async function loadBoard(ctx: MutationCtx, listId: string) {
 }
 
 /** Board changes from GitHub are recorded like anyone else's, under GitHub's own
- * DID and a webhook credential, on behalf of the board owner who connected it. */
+ * system identifier and a webhook credential, on behalf of the board owner who connected it. */
 async function asGitHub(ctx: MutationCtx, list: Doc<"lists">): Promise<ActorCtx<MutationCtx> | null> {
   const owner = await ctx.db.query("users").withIndex("by_did", q => q.eq("did", list.ownerDid)).first();
   if (!owner) return null;
@@ -122,54 +122,73 @@ async function record(ctx: MutationCtx, list: Doc<"lists">, actions: RecordedAct
 export const applyDelivery = internalMutation({
   args: { listId: v.string(), delivery: v.string(), digest: v.string(), change: githubEvent },
   handler: async (ctx, { listId, delivery, digest, change }) => {
-    const { list, columns, cards, tags } = await loadBoard(ctx, listId);
+    const board = await loadBoard(ctx, listId);
     if (await ctx.db.query("githubDeliveries").withIndex("by_delivery", q => q.eq("delivery", delivery)).first() ||
         await ctx.db.query("githubDeliveries").withIndex("by_digest", q => q.eq("digest", digest)).first()) return;
     await ctx.db.insert("githubDeliveries", { delivery, digest });
-    const matches = matchingCards(cards, tags, change);
-    const now = Date.now();
+    const matches = matchingCards(board.cards, board.tags, change);
+    const pending = await pendingFor(ctx, board.list._id, change.url).first();
     if (change.create) {
-      if (matches.length === 0) {
-        await ctx.scheduler.runAfter(CREATE_DELAY_MS, internal.githubWebhook.createCard, { listId, change });
+      if (!matches.length && !pending) {
+        const pendingId = await ctx.db.insert("githubPendingEvents", { listId: board.list._id, change });
+        await ctx.scheduler.runAfter(CREATE_DELAY_MS, internal.githubWebhook.createCard, { pendingId });
       }
       return;
     }
-    if (matches.length === 0) return;
-    if (matches.length > 1) {
-      // Several cards link this URL and none is clearly the one. Change none of them, but say so on each.
-      for (const card of matches) await comment(ctx, card, now, (change.comment ?? `GitHub updated #${change.number}`) +
-        `\nNot applied to the board: ${matches.length} cards link ${change.url}. Keep the link on one card.`);
-      return;
+    if (pending) {
+      // A card linked since opening must see earlier changes before this one.
+      await ctx.db.insert("githubPendingEvents", { listId: board.list._id, change });
+      if (matches.length) await flushPending(ctx, board, matches, change.url);
+    } else if (matches.length) {
+      await applyChange(ctx, board, matches, change);
     }
-    const [card] = matches;
-    const before = boardColumnOf(card.groceryAisle, columns);
-    // A done card keeps its column unless the event reopens it, so a late review
-    // on a merged PR can't drag a checked card back into progress.
-    const settled = card.checked && change.checked !== false;
-    const target = settled ? undefined : change.approve ? (before === "in-review" ? "other" : undefined) : change.column;
-    const moved = target !== undefined && before !== target;
-    const toggled = change.checked !== undefined && card.checked !== change.checked;
-    if (moved || toggled) {
-      // Build the records from the card as it was, before the patch below.
-      const cleared = card.needsBrianTo !== undefined;
-      const actions: RecordedAction[] = [
-        ...(moved || cleared ? [itemUpdated(list, card, {
-          ...(moved ? { column: target } : {}), ...(cleared ? { needsBrianTo: null } : {}),
-        }, { column: before })] : []),
-        ...(toggled ? [change.checked ? itemCompleted(list, card, now) : itemReopened(list, card)] : []),
-      ];
-      await ctx.db.patch(card._id, {
-        updatedAt: now, needsBrianTo: undefined,
-        ...(moved || (toggled && !change.checked) ? enterColumn(now) : {}),
-        ...(moved ? { groceryAisle: requireColumn(target, columns) } : {}),
-        ...(toggled ? { checked: change.checked, checkedAt: change.checked ? now : undefined,
-          checkedByDid: change.checked ? github : undefined } : {}),
-      });
-      await record(ctx, list, actions);
-    }
-    if (change.comment) await comment(ctx, card, now, change.comment);
   },
 });
+
+type Board = Awaited<ReturnType<typeof loadBoard>>;
+
+function pendingFor(ctx: MutationCtx, listId: Doc<"lists">["_id"], url: string) {
+  return ctx.db.query("githubPendingEvents")
+    .withIndex("by_list_url", q => q.eq("listId", listId).eq("change.url", url));
+}
+
+async function applyChange(ctx: MutationCtx, { list, columns }: Board, matches: Doc<"items">[], change: GitHubEvent) {
+  const now = Date.now();
+  if (matches.length > 1) {
+    // Several cards link this URL and none is clearly the one. Change none of them, but say so on each.
+    for (const card of matches) await comment(ctx, card, now, (change.comment ?? `GitHub updated #${change.number}`) +
+      `\nNot applied to the board: ${matches.length} cards link ${change.url}. Keep the link on one card.`);
+    return;
+  }
+  const [card] = matches;
+  if (!card) return; // The card was removed between batches.
+  const before = boardColumnOf(card.groceryAisle, columns);
+  // A done card keeps its column unless the event reopens it, so a late review
+  // on a merged PR can't drag a checked card back into progress.
+  const settled = card.checked && change.checked !== false;
+  const target = settled ? undefined : change.approve ? (before === "in-review" ? "other" : undefined) : change.column;
+  const moved = target !== undefined && before !== target;
+  const toggled = change.checked !== undefined && card.checked !== change.checked;
+  if (moved || toggled) {
+    // Build the records from the card as it was, before the patch below.
+    const cleared = card.needsBrianTo !== undefined;
+    const actions: RecordedAction[] = [
+      ...(moved || cleared ? [itemUpdated(list, card, {
+        ...(moved ? { column: target } : {}), ...(cleared ? { needsBrianTo: null } : {}),
+      }, { column: before })] : []),
+      ...(toggled ? [change.checked ? itemCompleted(list, card, now) : itemReopened(list, card)] : []),
+    ];
+    await ctx.db.patch(card._id, {
+      updatedAt: now, needsBrianTo: undefined,
+      ...(moved || (toggled && !change.checked) ? enterColumn(now) : {}),
+      ...(moved ? { groceryAisle: requireColumn(target, columns) } : {}),
+      ...(toggled ? { checked: change.checked, checkedAt: change.checked ? now : undefined,
+        checkedByDid: change.checked ? github : undefined } : {}),
+    });
+    await record(ctx, list, actions);
+  }
+  if (change.comment) await comment(ctx, card, now, change.comment);
+}
 
 async function comment(ctx: MutationCtx, card: Doc<"items">, now: number, text: string) {
   // A system row has no session/API key. It cannot emit a reply webhook
@@ -179,21 +198,48 @@ async function comment(ctx: MutationCtx, card: Doc<"items">, now: number, text: 
   });
 }
 
-/** Files a card for a PR or issue nobody linked within CREATE_DELAY_MS. */
+// Bound each transaction, including action records, for busy conversations.
+// The scheduled job identifies its first row so a stale timer cannot consume
+// a later opening after a manual link has already drained this queue.
+const BATCH_SIZE = 50;
+
+async function flushPending(ctx: MutationCtx, board: Board, matches: Doc<"items">[], url: string) {
+  const rows = await pendingFor(ctx, board.list._id, url).take(BATCH_SIZE + 1);
+  for (const row of rows.slice(0, BATCH_SIZE)) {
+    if (!row.change.create) {
+      await applyChange(ctx, board, matches, row.change);
+      // Reopens, approvals and late reviews depend on the preceding writes.
+      if (matches.length === 1) matches = [(await ctx.db.get(matches[0]._id))!];
+    }
+    await ctx.db.delete(row._id);
+  }
+  if (rows.length > BATCH_SIZE) {
+    await ctx.scheduler.runAfter(0, internal.githubWebhook.createCard, { pendingId: rows[BATCH_SIZE]._id });
+  }
+}
+
+/** Resolve the destination at filing time, including cards linked during the wait. */
 export const createCard = internalMutation({
-  args: { listId: v.string(), change: githubEvent },
-  handler: async (ctx, { listId, change }) => {
-    if (!change.create) return;
-    const { list, columns, cards, tags } = await loadBoard(ctx, listId);
-    if (matchingCards(cards, tags, change).length) return;
-    const now = Date.now();
-    const itemId = await ctx.db.insert("items", {
-      listId: list._id, name: change.create.name, url: change.url, checked: false,
-      groceryAisle: requireColumn(change.create.column, columns), columnEnteredAt: now,
-      createdByDid: github, createdAt: now, updatedAt: now, assignmentsVersion: 1,
-      order: cards.reduce((min, c) => Math.min(min, c.order ?? 0), 0) - 1,
-      tags: await resolveTagNames(ctx, list._id, [repoTags[change.repo] ?? change.repo], github),
-    });
-    await record(ctx, list, [itemCreated(list, itemId, change.create.name)]);
+  args: { pendingId: v.id("githubPendingEvents") },
+  handler: async (ctx, { pendingId }) => {
+    const pending = await ctx.db.get(pendingId);
+    if (!pending) return;
+    const { listId, change } = pending;
+    const board = await loadBoard(ctx, listId);
+    const { list, columns, cards, tags } = board;
+    const matches = matchingCards(cards, tags, change);
+    if (!matches.length && change.create) {
+      const now = Date.now();
+      const itemId = await ctx.db.insert("items", {
+        listId, name: change.create.name, url: change.url, checked: false,
+        groceryAisle: requireColumn(change.create.column, columns), columnEnteredAt: now,
+        createdByDid: github, createdAt: now, updatedAt: now, assignmentsVersion: 1,
+        order: cards.reduce((min, c) => Math.min(min, c.order ?? 0), 0) - 1,
+        tags: await resolveTagNames(ctx, listId, [repoTags[change.repo] ?? change.repo], github),
+      });
+      await record(ctx, list, [itemCreated(list, itemId, change.create.name)]);
+      matches.push((await ctx.db.get(itemId))!);
+    }
+    await flushPending(ctx, board, matches, change.url);
   },
 });

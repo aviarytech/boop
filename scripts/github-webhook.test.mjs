@@ -390,3 +390,97 @@ test("a tag two repositories share never matches a card by number alone", async 
   assert.equal(ctx.card.checked, false);
   assert.deepEqual(ctx.rows.comments, []);
 });
+
+const openPR = { action: "opened", pull_request: pr };
+const earlyComment = {
+  action: "created", pull_request: pr, comment: { body: "Before the merge", html_url: pr.html_url + "#discussion_r1" },
+};
+
+test("a fast merge files one completed card with its earlier comments (Loupe D)", async () => {
+  const ctx = board(null);
+  ctx.rows.actionRecords = [];
+  await deliver(ctx, "pull_request", openPR);
+  await deliver(ctx, "pull_request", { ...openPR, nonce: 1 });
+  await deliver(ctx, "pull_request_review_comment", earlyComment);
+  await deliver(ctx, "pull_request_review_comment", earlyComment);
+  await deliver(ctx, "pull_request", merge);
+  assert.equal(ctx.rows.items.length, 3);
+  assert.equal(ctx.scheduled.length, 1);
+  await elapse(ctx);
+  const card = ctx.rows.items.at(-1);
+  assert.equal(ctx.rows.items.length, 4);
+  assert.equal(card.checked, true);
+  assert.equal(card.checkedByDid, "boop:system:github");
+  assert.deepEqual(ctx.rows.comments.map(c => c.itemId), [card._id, card._id]);
+  assert.match(ctx.rows.comments[0].text, /Before the merge/);
+  assert.match(ctx.rows.comments[1].text, /merged #92/);
+  assert.deepEqual(ctx.rows.actionRecords.map(r => JSON.parse(r.payload).action), ["item.created", "item.completed"]);
+  assert.deepEqual(ctx.rows.githubPendingEvents, []);
+});
+
+test("a fast issue closure is reflected on filing, and a later reopen wins (Loupe E)", async () => {
+  for (const reopen of [false, true]) {
+    const ctx = board(null);
+    await deliver(ctx, "issues", { action: "opened", issue });
+    await deliver(ctx, "issues", { action: "closed", issue });
+    if (reopen) await deliver(ctx, "issues", { action: "reopened", issue });
+    await elapse(ctx);
+    const card = ctx.rows.items.at(-1);
+    assert.equal(card.checked, !reopen);
+    assert.equal(card.groceryAisle, "planning");
+    assert.equal(ctx.rows.comments.length, reopen ? 2 : 1);
+    assert.equal(ctx.rows.actionRecords.length, reopen ? 3 : 2);
+  }
+});
+
+test("events before a mid-wait link precede live events and the timer does not replay them", async () => {
+  const ctx = board(null);
+  await deliver(ctx, "pull_request", openPR);
+  await deliver(ctx, "pull_request", { action: "closed", pull_request: { ...pr, merged: false } });
+  ctx.card.url = pr.html_url;
+  await deliver(ctx, "pull_request", { action: "reopened", pull_request: pr });
+  assert.equal(ctx.card.groceryAisle, "in-review");
+  assert.equal(ctx.rows.comments.length, 2);
+  await elapse(ctx);
+  assert.equal(ctx.rows.items.length, 3);
+  assert.deepEqual(ctx.rows.comments.map(c => c.itemId), ["I", "I"]);
+  assert.match(ctx.rows.comments[0].text, /closed without merging/);
+  assert.match(ctx.rows.comments[1].text, /reopened/);
+});
+
+test("the timer applies reviews to a newly linked card and keeps unrelated URLs separate", async () => {
+  const ctx = board(null);
+  await deliver(ctx, "pull_request", openPR);
+  await deliver(ctx, "issues", { action: "opened", issue });
+  await deliver(ctx, "pull_request_review", { action: "submitted", pull_request: pr,
+    review: { state: "changes_requested", body: "Please revise" } });
+  await deliver(ctx, "issues", { action: "closed", issue });
+  ctx.card.url = pr.html_url;
+  await elapse(ctx);
+  assert.equal(ctx.rows.items.length, 4);
+  assert.equal(ctx.card.groceryAisle, "in-progress");
+  assert.equal(ctx.card.checked, false);
+  assert.equal(ctx.rows.items.at(-1).checked, true);
+  assert.deepEqual(ctx.rows.comments.map(c => c.itemId), ["I", ctx.rows.items.at(-1)._id]);
+  assert.match(ctx.rows.comments[0].text, /Please revise/);
+});
+
+test("long conversations drain in order, including a merge arriving between batches", async () => {
+  const ctx = board(null);
+  await deliver(ctx, "pull_request", openPR);
+  for (let i = 0; i < 55; i++) {
+    await deliver(ctx, "pull_request_review_comment", { ...earlyComment,
+      comment: { body: "Message " + i, html_url: pr.html_url + "#discussion_r" + i } });
+  }
+  await elapse(ctx);
+  assert.equal(ctx.scheduled.length, 1);
+  await deliver(ctx, "pull_request", merge);
+  await elapse(ctx);
+  assert.equal(ctx.rows.items.length, 4);
+  assert.equal(ctx.rows.items.at(-1).checked, true);
+  assert.deepEqual(ctx.rows.comments.slice(0, 55).map(c => c.text.split("\n")[1]),
+    Array.from({ length: 55 }, (_, i) => "Message " + i));
+  assert.equal(ctx.rows.comments.length, 56);
+  assert.match(ctx.rows.comments.at(-1).text, /merged #92/);
+  assert.deepEqual(ctx.rows.githubPendingEvents, []);
+});
