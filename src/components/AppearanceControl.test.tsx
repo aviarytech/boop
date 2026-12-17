@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { SettingsProvider } from "../hooks/useSettings";
-import { AppearanceControl, LlmModeBanner } from "./AppearanceControl";
+import { SettingsProvider, useSettings } from "../hooks/useSettings";
+import { LlmModeBanner, LlmModeSetting } from "./AppearanceControl";
 import { applyAppearance, initDarkMode, setDarkMode } from "../lib/storage";
 
 const root = () => document.documentElement;
@@ -66,13 +66,11 @@ describe("appearance storage", () => {
   });
 });
 
-describe("AppearanceControl", () => {
+describe("LLM mode switch and banner", () => {
   let container: HTMLDivElement;
   let reactRoot: Root;
 
-  beforeEach(async () => {
-    reset();
-    localStorage.setItem("boop:darkMode", "false");
+  async function mount() {
     container = document.createElement("div");
     document.body.appendChild(container);
     reactRoot = createRoot(container);
@@ -80,11 +78,23 @@ describe("AppearanceControl", () => {
       reactRoot.render(
         <SettingsProvider>
           <LlmModeBanner />
-          <AppearanceControl />
+          <DarkSwitch />
+          <LlmModeSetting />
         </SettingsProvider>,
       );
     });
     await flush();
+  }
+
+  // Minimal stand-in for the unchanged Settings dark switch.
+  function DarkSwitch() {
+    const { darkMode, toggleDarkMode } = useSettings();
+    return <button role="switch" aria-checked={darkMode} aria-label="Toggle dark mode" onClick={toggleDarkMode} />;
+  }
+
+  beforeEach(() => {
+    reset();
+    localStorage.setItem("boop:darkMode", "false");
   });
 
   afterEach(() => {
@@ -92,28 +102,31 @@ describe("AppearanceControl", () => {
     container.remove();
   });
 
-  const radio = (value: string) =>
-    container.querySelector<HTMLButtonElement>(`[role="radio"][data-appearance="${value}"]`)!;
+  const llmSwitch = () => container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Toggle LLM mode"]')!;
+  const darkSwitch = () => container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Toggle dark mode"]')!;
   const banner = () => container.querySelector('[data-testid="llm-mode-banner"]');
 
-  test("offers three labelled options with exactly one checked", () => {
-    const radios = [...container.querySelectorAll('[role="radio"]')];
-    expect(radios.map(r => r.textContent?.replace(" (selected)", ""))).toEqual(["Light", "Dark", "LLM"]);
-    expect(radios.filter(r => r.getAttribute("aria-checked") === "true").length).toBe(1);
-    expect(radio("light").getAttribute("aria-checked")).toBe("true");
+  test("is an off switch with a description, and no banner, by default", async () => {
+    await mount();
+    expect(llmSwitch().getAttribute("aria-checked")).toBe("false");
+    const describedBy = llmSwitch().getAttribute("aria-describedby")!;
+    expect(container.querySelector(`#${describedBy}`)?.textContent).toContain("display only");
     expect(banner()).toBeNull();
   });
 
-  test("LLM on shows the banner; exit restores the previous theme", async () => {
-    await act(async () => radio("dark").click());
+  test("on shows a labelled banner; exit restores the previous dark theme", async () => {
+    await mount();
+    await act(async () => darkSwitch().click());
     await flush();
     expect(root().classList.contains("dark")).toBe(true);
 
-    await act(async () => radio("llm").click());
+    await act(async () => llmSwitch().click());
     await flush();
-    expect(radio("llm").getAttribute("aria-checked")).toBe("true");
+    expect(llmSwitch().getAttribute("aria-checked")).toBe("true");
     expect(root().classList.contains("llm")).toBe(true);
     expect(root().classList.contains("dark")).toBe(false);
+    expect(banner()?.getAttribute("role")).toBe("region");
+    expect(banner()?.getAttribute("aria-label")).toBe("LLM mode");
     expect(banner()?.textContent).toContain("Display only");
     expect(localStorage.getItem("boop:llmMode")).toBe("true");
 
@@ -123,17 +136,28 @@ describe("AppearanceControl", () => {
     expect(banner()).toBeNull();
     expect(root().classList.contains("llm")).toBe(false);
     expect(root().classList.contains("dark")).toBe(true);
-    expect(radio("dark").getAttribute("aria-checked")).toBe("true");
+    expect(darkSwitch().getAttribute("aria-checked")).toBe("true");
   });
 
-  test("choosing Light from LLM leaves both LLM and dark off", async () => {
-    await act(async () => radio("dark").click());
-    await act(async () => radio("llm").click());
-    await act(async () => radio("light").click());
+  test("dark switch still saves while LLM mode is on and applies on exit", async () => {
+    await mount();
+    await act(async () => llmSwitch().click());
+    await act(async () => darkSwitch().click());
     await flush();
-    expect(root().classList.contains("llm")).toBe(false);
+    expect(localStorage.getItem("boop:darkMode")).toBe("true");
     expect(root().classList.contains("dark")).toBe(false);
-    expect(localStorage.getItem("boop:llmMode")).toBe("false");
-    expect(localStorage.getItem("boop:darkMode")).toBe("false");
+    await act(async () => llmSwitch().click());
+    await flush();
+    expect(root().classList.contains("dark")).toBe(true);
+    expect(root().classList.contains("llm")).toBe(false);
+  });
+
+  test("a stored preference the startup script missed is applied after load", async () => {
+    // As on native, where Preferences (not localStorage) is the source of truth.
+    localStorage.setItem("boop:llmMode", "true");
+    expect(root().classList.contains("llm")).toBe(false);
+    await mount();
+    expect(root().classList.contains("llm")).toBe(true);
+    expect(llmSwitch().getAttribute("aria-checked")).toBe("true");
   });
 });

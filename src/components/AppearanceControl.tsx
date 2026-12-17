@@ -1,81 +1,62 @@
 /**
- * Appearance picker: Light, Dark or LLM mode.
+ * LLM mode controls: the Settings switch and the banner shown while it is on.
  *
  * LLM mode is for computer-use agents reading the screen. It changes only how
  * the page looks (contrast, density, visible labels, no motion). It loads no
- * other data, grants nothing and performs nothing on its own.
+ * other data, grants nothing and performs nothing on its own. It sits beside
+ * the existing dark mode switch, which keeps its saved value underneath.
  */
 
 import { useSettings } from '../hooks/useSettings';
 
-export type Appearance = 'light' | 'dark' | 'llm';
-
-const OPTIONS: { value: Appearance; label: string; hint: string }[] = [
-  { value: 'light', label: 'Light', hint: 'Standard light theme' },
-  { value: 'dark', label: 'Dark', hint: 'Standard dark theme' },
-  { value: 'llm', label: 'LLM', hint: 'High contrast, dense and labelled, for AI agents using the screen' },
-];
-
-export function AppearanceControl() {
-  const { darkMode, setDarkMode, llmMode, setLlmMode, haptic } = useSettings();
-  const current: Appearance = llmMode ? 'llm' : darkMode ? 'dark' : 'light';
-
-  const choose = (next: Appearance) => {
-    if (next === current) return;
-    haptic('light');
-    if (next === 'llm') {
-      setLlmMode(true);
-      return;
-    }
-    // Order matters: leave LLM mode first so the dark class lands correctly.
-    if (llmMode) setLlmMode(false);
-    if (darkMode !== (next === 'dark')) setDarkMode(next === 'dark');
-  };
-
-  const description = OPTIONS.find(o => o.value === current)!.hint;
-
+/** Settings → Appearance row, styled like the dark mode switch above it. */
+export function LlmModeSetting() {
+  const { llmMode, setLlmMode, haptic } = useSettings();
   return (
-    <div className="py-3" data-testid="appearance-control">
-      <p id="appearance-label" className="font-medium text-[var(--boop-ink)]">Theme</p>
-      <p className="text-sm text-[var(--boop-muted)] mb-2" id="appearance-description">
-        Current: {OPTIONS.find(o => o.value === current)!.label}. {description}.
-      </p>
-      <div
-        role="radiogroup"
-        aria-labelledby="appearance-label"
-        aria-describedby="appearance-description"
-        className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--boop-panel)] p-1"
-      >
-        {OPTIONS.map(option => {
-          const selected = option.value === current;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              title={option.hint}
-              data-appearance={option.value}
-              onClick={() => choose(option.value)}
-              className={[
-                'rounded-lg px-3 py-2 text-[14px] font-semibold transition-colors',
-                selected
-                  ? 'bg-[var(--boop-card)] text-[var(--boop-ink)] shadow-[0_0_0_1px_var(--boop-line)]'
-                  : 'text-[var(--boop-muted)] hover:text-[var(--boop-ink)]',
-              ].join(' ')}
-            >
-              {option.label}
-              {selected && <span className="sr-only"> (selected)</span>}
-            </button>
-          );
-        })}
+    <div className="flex items-center justify-between py-3" data-testid="llm-mode-setting">
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden="true"
+          className="w-9 h-9 flex-none rounded-[10px] flex items-center justify-center bg-[var(--boop-panel)] text-[11px] font-bold text-[var(--boop-ink)]"
+        >
+          AI
+        </span>
+        <div>
+          <p className="font-medium text-[var(--boop-ink)]">LLM Mode</p>
+          <p className="text-sm text-[var(--boop-muted)]" id="llm-mode-description">
+            {llmMode
+              ? 'On: high contrast, labelled and dense for AI agents using the screen'
+              : 'Off. For AI agents using the screen; display only'}
+          </p>
+        </div>
       </div>
+      <button
+        type="button"
+        onClick={() => {
+          haptic('light');
+          setLlmMode(!llmMode);
+        }}
+        className={`relative w-14 h-8 flex-none rounded-full transition-colors ${
+          llmMode ? 'bg-amber-500' : 'bg-[color-mix(in_oklch,var(--boop-ink)_20%,transparent)]'
+        }`}
+        role="switch"
+        aria-checked={llmMode}
+        aria-label="Toggle LLM mode"
+        aria-describedby="llm-mode-description"
+        data-llm-label="off"
+      >
+        <div
+          className={`absolute top-1 w-6 h-6 bg-white rounded-full shadow-md transition-transform ${
+            llmMode ? 'translate-x-7' : 'translate-x-1'
+          }`}
+        />
+      </button>
     </div>
   );
 }
 
 /**
- * Shown under the header while LLM mode is on: says what the mode is and is
+ * Shown in the header while LLM mode is on: says what the mode is and is
  * not, and gives a one-click way back. Never acts on its own.
  */
 export function LlmModeBanner() {
@@ -83,9 +64,10 @@ export function LlmModeBanner() {
   if (!llmMode) return null;
   return (
     <div
-      role="status"
+      role="region"
+      aria-label="LLM mode"
       data-testid="llm-mode-banner"
-      className="llm-banner border-b border-[var(--boop-line)] bg-[var(--boop-panel)] text-[var(--boop-ink)]"
+      className="border-t border-[var(--boop-line)] bg-[var(--boop-panel)] text-[var(--boop-ink)]"
     >
       <div className="container mx-auto px-4 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
         <strong>LLM mode: on.</strong>

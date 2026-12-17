@@ -19,6 +19,7 @@ import {
   type SortOption,
 } from '../lib/storage';
 import { haptic as triggerHaptic } from '../lib/haptics';
+import { useLlmIconLabels } from '../lib/llmIconLabels';
 
 interface SettingsContextValue {
   darkMode: boolean;
@@ -46,6 +47,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       : false
   );
   const [llmMode, setLlmModeState] = useState(() => isLlmModeActive());
+  useLlmIconLabels(llmMode);
   const [listSort, setListSortState] = useState<SortOption>('newest');
   const [hapticsEnabled, setHapticsEnabledState] = useState(true);
   const [biometricLockEnabled, setBiometricLockEnabledState] = useState(false);
@@ -53,7 +55,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   // Load persisted settings from async storage on mount.
   useEffect(() => {
     getDarkMode().then(setDarkModeState);
-    getLlmMode().then(setLlmModeState);
+    // initDarkMode() applied classes from localStorage before render; native keeps
+    // settings in Preferences, so line the LLM class up with the stored value.
+    Promise.all([getDarkMode(), getLlmMode()]).then(([dark, llm]) => {
+      setLlmModeState(llm);
+      if (llm !== isLlmModeActive()) applyAppearance(dark, llm);
+    });
     getListSort().then(setListSortState);
     getHapticsEnabled().then(setHapticsEnabledState);
     getBiometricLockEnabled().then(setBiometricLockEnabledState);
