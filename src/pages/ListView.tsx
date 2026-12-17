@@ -7,6 +7,7 @@
  */
 
 import { matchesItemId } from "../lib/optimisticItems";
+import { isLlmModeActive } from '../lib/storage';
 import React, { useState, useCallback, useRef, lazy, Suspense, useEffect, useMemo } from "react";
 import { useParams, useNavigate, useLocation, Link, Navigate } from "react-router-dom";
 import { useQuery, useMutation } from "../lib/authenticatedConvex";
@@ -80,7 +81,8 @@ export function ListView() {
   const [draggedItemId, setDraggedItemId] = useState<Id<"items"> | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<Id<"items"> | null>(null);
   const [selectedView, setViewMode] = useState<ViewMode>(() => new URLSearchParams(location.search).has("card") ? "board" : "list");
-  const [doneCollapsed, setDoneCollapsed] = useState(true);
+  // LLM mode opens with Done expanded so every item is on screen; the toggle still works.
+  const [doneCollapsed, setDoneCollapsed] = useState(() => !isLlmModeActive());
   // Store only IDs to avoid stale snapshots - we'll look up live items from the reactive items array
   const [selectedCalendarItemId, setSelectedCalendarItemId] = useState<Id<"items"> | null>(null);
   const itemsContainerRef = useRef<HTMLDivElement>(null);
@@ -1227,6 +1229,7 @@ export function ListView() {
                       haptic('light');
                       setDoneCollapsed(!doneCollapsed);
                     }}
+                    aria-expanded={!doneCollapsed}
                     className="w-full flex items-center gap-2 px-4 py-2.5 text-[15px] font-semibold text-[var(--boop-ink)] hover:bg-[var(--boop-panel)] rounded-xl transition-colors"
                   >
                     <svg

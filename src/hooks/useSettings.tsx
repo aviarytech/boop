@@ -6,6 +6,10 @@ import { useState, useEffect, useCallback, createContext, useContext, type React
 import {
   getDarkMode,
   setDarkMode as storeDarkMode,
+  getLlmMode,
+  setLlmMode as storeLlmMode,
+  applyAppearance,
+  isLlmModeActive,
   getListSort,
   setListSort as storeListSort,
   getHapticsEnabled,
@@ -20,6 +24,9 @@ interface SettingsContextValue {
   darkMode: boolean;
   setDarkMode: (enabled: boolean) => void;
   toggleDarkMode: () => void;
+  /** Display-only LLM appearance; see lib/storage.ts. */
+  llmMode: boolean;
+  setLlmMode: (enabled: boolean) => void;
   listSort: SortOption;
   setListSort: (sort: SortOption) => void;
   hapticsEnabled: boolean;
@@ -38,6 +45,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
       : false
   );
+  const [llmMode, setLlmModeState] = useState(() => isLlmModeActive());
   const [listSort, setListSortState] = useState<SortOption>('newest');
   const [hapticsEnabled, setHapticsEnabledState] = useState(true);
   const [biometricLockEnabled, setBiometricLockEnabledState] = useState(false);
@@ -45,6 +53,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   // Load persisted settings from async storage on mount.
   useEffect(() => {
     getDarkMode().then(setDarkModeState);
+    getLlmMode().then(setLlmModeState);
     getListSort().then(setListSortState);
     getHapticsEnabled().then(setHapticsEnabledState);
     getBiometricLockEnabled().then(setBiometricLockEnabledState);
@@ -57,11 +66,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       // Only follow system if no explicit preference is set
       if (localStorage.getItem('boop:darkMode') === null) {
         setDarkModeState(e.matches);
-        if (e.matches) {
-          document.documentElement.classList.add('dark');
-        } else {
-          document.documentElement.classList.remove('dark');
-        }
+        applyAppearance(e.matches, isLlmModeActive());
       }
     };
     mediaQuery.addEventListener('change', handler);
@@ -76,6 +81,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const toggleDarkMode = useCallback(() => {
     setDarkMode(!darkMode);
   }, [darkMode, setDarkMode]);
+
+  const setLlmMode = useCallback((enabled: boolean) => {
+    setLlmModeState(enabled);
+    storeLlmMode(enabled, darkMode);
+  }, [darkMode]);
 
   const setListSort = useCallback((sort: SortOption) => {
     setListSortState(sort);
@@ -107,6 +117,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         darkMode,
         setDarkMode,
         toggleDarkMode,
+        llmMode,
+        setLlmMode,
         listSort,
         setListSort,
         hapticsEnabled,

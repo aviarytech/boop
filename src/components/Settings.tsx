@@ -14,6 +14,7 @@ import { ApiKeysSection } from './ApiKeysSection';
 import type { SettingsSection } from '../lib/settingsSections';
 import { AGENT_ENROLLMENT_CODES_ENABLED, ONEKEEP_SIGNIN_ENABLED } from '../lib/featureFlags';
 import { OneKeepLink } from './OneKeepLink';
+import { AppearanceControl } from './AppearanceControl';
 import { supportsHaptics } from '../lib/haptics';
 import { supportsPushNotifications } from '../lib/notifications';
 import { biometrics } from '../lib/biometrics';
@@ -86,7 +87,7 @@ function UnsavedKeyPrompt({ onStay, onLeave }: { onStay: () => void; onLeave: ()
 }
 
 export function Settings({ onClose, initialSection = null }: SettingsProps) {
-  const { darkMode, toggleDarkMode, hapticsEnabled, setHapticsEnabled, biometricLockEnabled, setBiometricLockEnabled, haptic } = useSettings();
+  const { hapticsEnabled, setHapticsEnabled, biometricLockEnabled, setBiometricLockEnabled, haptic } = useSettings();
   const { user, logout } = useAuth();
   const { addToast } = useToast();
   const {
@@ -389,33 +390,7 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
             Appearance
           </h3>
           
-          {/* Dark Mode Toggle */}
-          <div className="flex items-center justify-between py-3">
-            <div className="flex items-center gap-3">
-              <RowIcon name={darkMode ? 'moon' : 'sun'} />
-              <div>
-                <p className="font-medium text-[var(--boop-ink)]">Dark Mode</p>
-                <p className="text-sm text-[var(--boop-muted)]">
-                  {darkMode ? 'Currently in dark mode' : 'Currently in light mode'}
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => handleToggle(darkMode, toggleDarkMode)}
-              className={`relative w-14 h-8 rounded-full transition-colors ${
-                darkMode ? 'bg-amber-500' : 'bg-[color-mix(in_oklch,var(--boop-ink)_20%,transparent)]'
-              }`}
-              role="switch"
-              aria-checked={darkMode}
-              aria-label="Toggle dark mode"
-            >
-              <div
-                className={`absolute top-1 w-6 h-6 bg-white rounded-full shadow-md transition-transform ${
-                  darkMode ? 'translate-x-7' : 'translate-x-1'
-                }`}
-              />
-            </button>
-          </div>
+          <AppearanceControl />
         </section>
 
         {/* Accessibility Section */}
