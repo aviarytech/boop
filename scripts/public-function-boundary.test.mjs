@@ -32,7 +32,6 @@ const { identityAssertionFields } = await import(pathToFileURL(`${process.cwd()}
 const PUBLIC = {
   'publication:getPublicList': 'active publications only; masked attribution (#251)',
   'templates:getPublicTemplates': 'templates explicitly marked public',
-  'users:getUsersByDids': 'public attribution display names only, emails masked (#251)',
   'waitlist:joinWaitlist': 'anonymous landing-page signup; records only the submitted email',
 };
 /** Custom (non-wrapper) public functions that authenticate themselves. They must still

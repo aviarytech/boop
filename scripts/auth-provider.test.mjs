@@ -205,7 +205,7 @@ for (const platform of ['ios', 'android', 'web']) {
 
 test('a persistent mobile session restores without immediately expiring and clears on logout', async () => {
   state.platform = 'ios';
-  const persistent = `header.${btoa(JSON.stringify({sessionType:'mobile_persistent',iat:1,jti:'device'}))}.signature`;
+  const persistent = `header.${btoa(JSON.stringify({sessionType:'mobile_persistent',iat:Math.floor(Date.now()/1000) - 60,jti:'device'}))}.signature`;
   state.storage.set('lisa-auth-state', JSON.stringify({user,token:persistent}));
   const {result} = renderHook(() => useAuth(), {wrapper:AuthProvider});
   await flush();
@@ -215,6 +215,49 @@ test('a persistent mobile session restores without immediately expiring and clea
   await act(async () => result.current.logout());
   assert.equal(result.current.isAuthenticated, false);
   assert.equal(state.storage.size, 0);
+});
+
+test('a legacy phone session older than a year is cleared at restore', async () => {
+  state.platform = 'ios';
+  const old = `header.${btoa(JSON.stringify({sessionType:'mobile_persistent',iat:Math.floor(Date.now()/1000) - 366*86400,jti:'device'}))}.signature`;
+  state.storage.set('lisa-auth-state', JSON.stringify({user,token:old})); state.storage.set('lisa-jwt-token', old);
+  const {result} = renderHook(() => useAuth(), {wrapper:AuthProvider});
+  await flush();
+  assert.equal(result.current.isAuthenticated, false);
+  assert.equal(state.storage.size, 0);
+});
+
+test('a phone re-establishes its session when the app returns to the foreground', async () => {
+  state.platform = 'android'; seed();
+  const calls = [];
+  state.establish = async (_ref, args) => { calls.push(args); };
+  const {result} = renderHook(() => useAuth(), {wrapper:AuthProvider});
+  await flush();
+  assert.equal(result.current.token, token);
+  calls.length = 0;
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(calls.length, 0);
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.deepEqual(calls, [{ authToken: token }]);
+  // A failed refresh does not sign the phone out; the server decides on the next call.
+  state.establish = async () => { throw new Error('offline'); };
+  document.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  assert.equal(result.current.token, token);
+  delete document.visibilityState;
+});
+
+test('a web session does not re-establish on foreground', async () => {
+  seed();
+  const calls = [];
+  state.establish = async (_ref, args) => { calls.push(args); };
+  renderHook(() => useAuth(), {wrapper:AuthProvider});
+  await flush();
+  calls.length = 0;
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(calls.length, 0);
 });
 
 test('mobile restore keeps credentials on connection failure and retries before exposing them', async () => {

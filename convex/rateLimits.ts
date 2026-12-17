@@ -28,6 +28,12 @@ export const RATE_LIMITS = {
     maxAttempts: 20,
     windowMs: 60 * 1000,
   },
+  // The anonymous waitlist form (waitlist.ts). A Convex mutation sees no IP,
+  // so this is one budget for everyone: it bounds the rows a script can add.
+  waitlistJoin: {
+    maxAttempts: 20,
+    windowMs: 60 * 1000,
+  },
   // Minting agent enrollment codes (agentEnrollment.ts), keyed by account.
   enrollmentCodeMint: {
     maxAttempts: 10,

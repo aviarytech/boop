@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { authErrorData } from "../../convex/lib/authError";
 import { onSessionExpiry } from "../lib/sessionExpiry";
+import { legacyMobileExpiresAt } from "../../shared/sessionLimits";
 import { TimeoutError, withAuthTimeout, withTimeout } from "../lib/authTimeout";
 import { useConvex } from "convex/react";
 import { api } from "../../convex/_generated/api";
@@ -73,6 +74,14 @@ const AUTHOR_DID_SETUP_MS = 60_000;
  */
 
 const JWT_STORAGE_KEY = "lisa-jwt-token";
+
+/** When a session token stops working (ms), if its claims say. */
+function tokenExpiresAt(claims: { exp?: unknown; iat?: unknown; sessionType?: unknown }): number | undefined {
+  if (typeof claims.exp === "number") return claims.exp * 1000;
+  // Phone sessions signed before they expired: a year from issue (convex/lib/jwt.ts).
+  if (claims.sessionType === "mobile_persistent" && typeof claims.iat === "number") return legacyMobileExpiresAt(claims.iat);
+  return undefined;
+}
 
 /**
  * Authenticated user data returned after successful OTP verification.
@@ -191,7 +200,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
         // Validate JWT is not expired before restoring
         try {
           const payload = JSON.parse(atob(parsed.token.split('.')[1]));
-          if (payload.exp && payload.exp * 1000 < Date.now()) {
+          const expiresAt = tokenExpiresAt(payload);
+          if (expiresAt !== undefined && expiresAt < Date.now()) {
             console.log("[useAuth] Stored token expired, clearing session");
             await storageAdapter.remove(AUTH_STORAGE_KEY);
             await storageAdapter.remove(JWT_STORAGE_KEY);
@@ -551,9 +561,9 @@ export function AuthProvider({ children }: AuthProviderProps) {
     if (!token) return;
     let expiresAt: number;
     try {
-      const { exp } = JSON.parse(atob(token.split(".")[1]));
-      if (exp === undefined) return; // Persistent mobile session, validated by the server.
-      expiresAt = exp * 1000;
+      const known = tokenExpiresAt(JSON.parse(atob(token.split(".")[1])));
+      if (known === undefined) return; // Unreadable claims: the server still decides.
+      expiresAt = known;
     }
     catch { return; }
     return onSessionExpiry(expiresAt, () => {
@@ -564,6 +574,21 @@ export function AuthProvider({ children }: AuthProviderProps) {
       void clearTurnkeySession();
     });
   }, [token]);
+
+  // A phone session is signed out after 90 days unused (shared/sessionLimits.ts).
+  // Re-establishing it when the app comes back to the foreground keeps a phone
+  // that is in use signed in; the server moves the deadline at most once a day.
+  useEffect(() => {
+    if (!token || !Capacitor.isNativePlatform()) return;
+    const keepAlive = () => {
+      if (document.visibilityState !== "visible") return;
+      convex.mutation(api.actorSession.establish, { authToken: token }).catch(err => {
+        console.warn("[useAuth] Could not refresh this phone's session:", err);
+      });
+    };
+    document.addEventListener("visibilitychange", keepAlive);
+    return () => document.removeEventListener("visibilitychange", keepAlive);
+  }, [token, convex]);
 
   // Keep this device's Turnkey session alive (7 days, refreshed silently).
   const subOrgId = user?.turnkeySubOrgId;

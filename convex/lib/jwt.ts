@@ -5,12 +5,16 @@
  */
 
 import * as jose from "jose";
+import { legacyMobileExpiresAt, MOBILE_SESSION_TYPES } from "../../shared/sessionLimits";
 
 /**
  * Result of a successful token verification.
  */
 export interface AuthTokenPayload {
-  expiresAt?: number;
+  /** When the token stops being accepted (ms). Every session has one. */
+  expiresAt: number;
+  /** A phone session: it is also signed out after a stretch without use. */
+  mobile: boolean;
   /** Turnkey sub-organization ID (stable user identifier) */
   turnkeySubOrgId: string;
   /** User's email address */
@@ -72,7 +76,7 @@ export async function verifyAuthToken(token: string): Promise<AuthTokenPayload> 
     // Encode secret as Uint8Array for jose
     const secret = new TextEncoder().encode(jwtSecret);
 
-    // Pin issuer/audience. Only explicitly signed mobile sessions may omit exp.
+    // Pin issuer/audience. Only legacy phone sessions may omit exp.
     const { payload } = await jose.jwtVerify(token, secret, {
       algorithms: ["HS256"],
       issuer: "originals-auth",
@@ -80,13 +84,22 @@ export async function verifyAuthToken(token: string): Promise<AuthTokenPayload> 
     });
 
     const jwtPayload = payload as unknown as JWTPayload;
+    const mobile = (MOBILE_SESSION_TYPES as readonly string[]).includes(jwtPayload.sessionType ?? "");
 
-    if (jwtPayload.exp === undefined && (
-      jwtPayload.sessionType !== "mobile_persistent" ||
-      typeof jwtPayload.jti !== "string" || !jwtPayload.jti ||
-      typeof jwtPayload.iat !== "number"
-    )) {
-      throw new Error('Token missing "exp" claim');
+    let expiresAt: number;
+    if (jwtPayload.exp !== undefined) {
+      expiresAt = jwtPayload.exp * 1000;
+    } else {
+      // Phone sessions signed before they had a limit: the same limit, from iat.
+      if (
+        jwtPayload.sessionType !== "mobile_persistent" ||
+        typeof jwtPayload.jti !== "string" || !jwtPayload.jti ||
+        typeof jwtPayload.iat !== "number"
+      ) {
+        throw new Error('Token missing "exp" claim');
+      }
+      expiresAt = legacyMobileExpiresAt(jwtPayload.iat);
+      if (expiresAt <= Date.now()) throw new Error("Token has expired");
     }
 
     // Validate required fields
@@ -98,7 +111,8 @@ export async function verifyAuthToken(token: string): Promise<AuthTokenPayload> 
     }
 
     return {
-      expiresAt: jwtPayload.exp === undefined ? undefined : jwtPayload.exp * 1000,
+      expiresAt,
+      mobile,
       turnkeySubOrgId: jwtPayload.sub,
       email: jwtPayload.email,
       sessionToken: jwtPayload.sessionToken,
