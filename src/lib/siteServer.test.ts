@@ -6,8 +6,9 @@
  * would not let us set Host.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import { join } from "node:path";
 const SECRET = "test-edge-secret-0123456789abcdef0123";
 const HARNESS = join(import.meta.dir, "../__tests__/siteServerHarness.ts");
 
-type Reply = { status: number; location?: string; cacheControl?: string; body: string };
+type Reply = { headers: IncomingHttpHeaders; status: number; location?: string; cacheControl?: string; body: string };
 type Server = { port: number; stop: () => Promise<string> };
 
 const cwd = mkdtempSync(join(tmpdir(), "boop-site-server-"));
@@ -59,6 +60,7 @@ function get(server: Server, headers: Record<string, string | string[]>, path = 
       res.on("data", (chunk) => (body += chunk));
       res.on("end", () =>
         resolve({
+          headers: res.headers,
           status: res.statusCode ?? 0,
           location: res.headers.location,
           cacheControl: res.headers["cache-control"],
@@ -106,6 +108,31 @@ describe("ORIGIN_EDGE_SECRET set", () => {
   test("normal visits still work", async () => {
     expect(await get(server, { host: "boop.ad" })).toMatchObject(APP);
     expect(await get(server, { host: "alice.boop.ad" })).toMatchObject(site("alice.boop.ad"));
+  });
+
+  test("app pages and the 1Keep return enforce the CSP and host-only HSTS", async () => {
+    const html = readFileSync(join(import.meta.dir, "../../index.html"), "utf8");
+    const theme = html.match(/<script>([\s\S]*?)<\/script>/)![1];
+    const hash = createHash("sha256").update(theme).digest("base64");
+    for (const path of ["/", "/login", "/auth/1keep/done"]) {
+      const { headers } = await get(server, { host: "boop.ad" }, path);
+      expect(headers["strict-transport-security"]).toBe("max-age=31536000");
+      expect(headers["x-frame-options"]).toBe("DENY");
+      const directives = headers["content-security-policy"]?.split("; ");
+      expect(directives).toContain("frame-ancestors 'none'");
+      expect(directives).toContain(`script-src 'self' 'sha256-${hash}'`);
+      const connect = directives?.find(d => d.startsWith("connect-src "))?.split(" ");
+      for (const origin of ["https://*.convex.site", "wss://*.convex.cloud", "https://api.turnkey.com"]) {
+        expect(connect).toContain(origin);
+      }
+    }
+  });
+
+  test("customer sites do not inherit the app's policies", async () => {
+    const { headers } = await get(server, { host: "alice.boop.ad" });
+    expect(headers["content-security-policy"]).toBeUndefined();
+    expect(headers["strict-transport-security"]).toBeUndefined();
+    expect(headers["x-frame-options"]).toBeUndefined();
   });
 
   test("a spoofed X-Original-Host does not put another site on boop.ad (attack 2)", async () => {
