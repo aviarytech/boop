@@ -10,7 +10,7 @@ const MAX_SOURCE_LENGTH = 64;
 function hasHiddenCharacters(text: string): boolean {
   for (const ch of text) {
     const code = ch.codePointAt(0)!;
-    if (code < 0x20 || code === 0x7f || (code >= 0x200b && code <= 0x200d) || code === 0x2060 || code === 0xfeff) return true;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code >= 0x200b && code <= 0x200d) || code === 0x2060 || code === 0xfeff) return true;
   }
   return false;
 }

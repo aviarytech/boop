@@ -266,6 +266,28 @@ test('a phone signed out while the app was away signs out here when it returns',
   } finally { delete document.visibilityState; }
 });
 
+test('a refusal that arrives after the session changed leaves the new one alone', async () => {
+  state.platform = 'ios'; seed();
+  const {result} = renderHook(() => useAuth(), {wrapper:AuthProvider});
+  await flush();
+  assert.equal(result.current.token, token);
+  const pending = deferred();
+  state.establish = () => pending.promise;
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  try {
+    document.dispatchEvent(new Event('visibilitychange'));
+    globalThis.fetch = async () => new Response(null, {status:204});
+    await act(async () => result.current.logout());
+    // Someone else signs in on this phone before the slow answer lands.
+    seed();
+    const clearsBefore = turnkeyCalls.filter(c => c[0] === 'clear').length;
+    pending.resolve(Promise.reject(new ConvexError({kind:'auth',code:'INVALID_TOKEN',message:'Invalid or expired token'})));
+    await flush(); await flush();
+    assert.equal(state.storage.size, 2, 'The next account stays stored');
+    assert.equal(turnkeyCalls.filter(c => c[0] === 'clear').length, clearsBefore, 'and keeps its Turnkey session');
+  } finally { delete document.visibilityState; }
+});
+
 test('a web session does not re-establish on foreground', async () => {
   seed();
   const calls = [];

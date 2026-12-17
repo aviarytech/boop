@@ -875,7 +875,7 @@ test('the waitlist spends a shared budget before touching the table and bounds w
   await assert.rejects(() => join({ email: `${'a'.repeat(250)}@example.test` }), /Invalid email/);
   await assert.rejects(() => join({ email: 'no-at-sign.example' }), /Invalid email/);
   await assert.rejects(() => join({ email: 'ok@example.test', source: 'x'.repeat(65) }), /Invalid source/);
-  for (const hidden of ['a\u0000b@c.d', 'x\u200b@y.z', 'x@y\u007f.z', 'x\ufeff@y.z', 'x@y\u2060.z']) {
+  for (const hidden of ['a\u0000b@c.d', 'x\u200b@y.z', 'x@y\u007f.z', 'x\ufeff@y.z', 'x@y\u2060.z', 'x\u0085@y.z']) {
     await assert.rejects(() => join({ email: hidden }), /Invalid email/);
   }
   assert.equal(ctx.rows.rateLimits.length, 0, 'Malformed input spends nothing');

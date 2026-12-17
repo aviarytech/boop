@@ -580,14 +580,18 @@ export function AuthProvider({ children }: AuthProviderProps) {
   // that is in use signed in; the server moves the deadline at most once a day.
   useEffect(() => {
     if (!token || !Capacitor.isNativePlatform()) return;
+    // False once this token is no longer the session (logout, another sign-in):
+    // a late answer about it must not touch whoever is signed in now.
+    let live = true;
     const keepAlive = () => {
       if (document.visibilityState !== "visible") return;
       convex.mutation(api.actorSession.establish, { authToken: token }).catch(err => {
+        if (!live) return;
         const code = authErrorData(err)?.code;
         if (code === "INVALID_TOKEN" || code === "UNAUTHORIZED") {
           // Signed out while the app was away (idle limit, logout elsewhere,
           // 1Keep unlinked): end it here too rather than fail every query.
-          setToken(current => (current === token ? null : current));
+          setToken(null);
           setUser(null);
           void storageAdapter.remove(AUTH_STORAGE_KEY);
           void storageAdapter.remove(JWT_STORAGE_KEY);
@@ -599,7 +603,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       });
     };
     document.addEventListener("visibilitychange", keepAlive);
-    return () => document.removeEventListener("visibilitychange", keepAlive);
+    return () => { live = false; document.removeEventListener("visibilitychange", keepAlive); };
   }, [token, convex]);
 
   // Keep this device's Turnkey session alive (7 days, refreshed silently).
