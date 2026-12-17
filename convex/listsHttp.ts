@@ -18,7 +18,7 @@ import { MAX_BOARD_COLUMNS, MAX_CATEGORY_NAME_LENGTH } from "./lib/itemCategorie
  */
 export const createList = httpAction(async (ctx, request) => {
   try {
-    // Accept a JWT session or an agent API key with items:write scope.
+    // Accept a JWT session or an agent API key with lists:write scope.
 
     // Parse request body
     const body = await request.json();
@@ -60,7 +60,7 @@ export const createList = httpAction(async (ctx, request) => {
  */
 export const deleteList = httpAction(async (ctx, request) => {
   try {
-    // Accept a JWT session or an agent API key with items:write scope.
+    // Accept a JWT session or an agent API key with lists:write scope.
 
     // Parse request body
     const body = await request.json();
@@ -94,7 +94,7 @@ const COLUMN_EMOJI_MAX = 32;
  * POST /api/lists/board/setup
  *
  * Turn a list into a Board with these columns, in this order (the app's
- * "Set up board" card). Requires items:write and edit access; the list's view
+ * "Set up board" card). Requires lists:write and edit access; the list's view
  * becomes Board only when the caller owns the list.
  *
  * The same rules as the app (convex/itemCategories.ts setUpBoard): refused with
@@ -106,13 +106,14 @@ const COLUMN_EMOJI_MAX = 32;
  * Request: { "listId": "...", "columns": [{ "name": "Planned", "emoji"?: "🗓️" }, ...] }
  * Response: { "columns": [{ "id", "name", "emoji", "order" }, ...], "filed": n, "kept": n }
  * `columns` is the list's whole set after setup, "other" ("No column") last.
+ * Without items:read the response is only { "isBoard": true }.
  */
 export const setUpBoard = httpAction(async (ctx, request) => {
   try {
     // Credentials and scope first, so an anonymous or under-scoped caller gets
     // 401/403 rather than a 400 that describes the body this route expects.
     const credentials = await authenticatedRequest(ctx, request);
-    requireScope(await ctx.runQuery(internal.actorSession.resolve, credentials), "items:write");
+    requireScope(await ctx.runQuery(internal.actorSession.resolve, credentials), "lists:write");
 
     let body: unknown;
     try { body = await request.json(); } catch { body = null; }

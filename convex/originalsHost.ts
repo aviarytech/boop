@@ -98,7 +98,7 @@ export const commitEntry = internalMutation({
 export const { public: submitEntry, internal: submitEntryInternal } = actorAction({
   authority: "owner",
   resources: (args) => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     original: v.string(),

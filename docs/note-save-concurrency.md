@@ -28,7 +28,7 @@ and merge algorithms are not provided.
   `expectedBody: ""`. Reads need no migration; no codegen or schema change is needed.
 - A mismatch or missing base returns `ConvexError.data.code === "NOTE_CONFLICT"`
   without any source text. The body and card summary remain unchanged.
-- Authentication, API scope (`items:write`) and current editor permission are
+- Authentication, API scopes (`lists:read` and `lists:write`) and current editor permission are
   checked before reading/comparing the body. Revoked/viewer/unauthorized writes
   remain permission errors, not conflicts; no current body is disclosed.
 - API keys use the same mutation handler and inherit current account permissions.

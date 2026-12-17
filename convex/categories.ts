@@ -39,7 +39,7 @@ export const { public: getUserCategories, internal: getUserCategoriesInternal } 
  */
 export const { public: createCategory, internal: createCategoryInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     name: v.string(),
     createdAt: v.number(),
@@ -83,7 +83,7 @@ export const { public: createCategory, internal: createCategoryInternal } = acto
  */
 export const { public: renameCategory, internal: renameCategoryInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     categoryId: v.id("categories"),
     name: v.string(),
@@ -126,7 +126,7 @@ export const { public: renameCategory, internal: renameCategoryInternal } = acto
  */
 export const { public: deleteCategory, internal: deleteCategoryInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     categoryId: v.id("categories"),
   },
@@ -161,7 +161,7 @@ export const { public: deleteCategory, internal: deleteCategoryInternal } = acto
  */
 export const { public: reorderCategory, internal: reorderCategoryInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     categoryId: v.id("categories"),
     newOrder: v.number(),
@@ -189,7 +189,7 @@ export const { public: reorderCategory, internal: reorderCategoryInternal } = ac
 export const { public: setListCategory, internal: setListCategoryInternal } = actorMutation({
   authority: "owner",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     categoryId: v.optional(v.id("categories")),

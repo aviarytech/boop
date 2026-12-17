@@ -34,7 +34,7 @@ const BITCOIN_NETWORK = "signet" as const;
 export const { internal: createAnchorRecordInternal } = actorMutation({
   authority: "owner",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     stateHash: v.string(),
@@ -63,7 +63,7 @@ export const { internal: createAnchorRecordInternal } = actorMutation({
 export const { internal: updateAnchorStatusInternal } = actorMutation({
   authority: "owner",
   resources: args => ({ anchors: [args.anchorId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     anchorId: v.id("bitcoinAnchors"),
     status: v.union(
@@ -139,7 +139,7 @@ export const { public: getListDataForAnchor, internal: getListDataForAnchorInter
 export const { public: anchorListState, internal: anchorListStateInternal } = actorAction({
   authority: "owner",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
   },

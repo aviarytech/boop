@@ -49,7 +49,7 @@ export function fixture(modules, { published = false } = {}) {
     bitcoinAnchors: [{ _id: "ANCHOR", listId: "L", itemId: "I", txid: "tx", contentHash: "hash", status: "pending", createdAt: 1 }],
     categories: [{ _id: "CAT", name: "Owner's category", ownerDid: "did:owner" }],
     bookmarks: [], subscriptions: [], referrals: [], pushTokens: [],
-    agentApiKeys: ["owner", "editor", "viewer", "outsider"].map(name => ({ _id: `KEY-${name}`, ownerDid: `did:${name}`, keyHash: digest(`key-${name}`), scopes: ["lists:read", "items:read", "items:write"] })),
+    agentApiKeys: ["owner", "editor", "viewer", "outsider"].map(name => ({ _id: `KEY-${name}`, ownerDid: `did:${name}`, keyHash: digest(`key-${name}`), scopes: ["lists:read", "items:read", "items:write", "lists:write"] })),
   };
   const find = id => Object.values(rows).flat().find(row => row._id === id) ?? null;
   let next = 0;

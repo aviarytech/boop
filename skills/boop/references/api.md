@@ -74,7 +74,9 @@ recurrence); leave them alone.
 
 ## Writes
 
-All writes need `items:write`.
+The item requests below need `items:write`. The three list requests
+(create, delete and board setup) need `lists:write`. Deleting a list requires
+ownership. Setting up a board requires edit access.
 
 | Request | Body | Response |
 |---|---|---|
@@ -135,7 +137,7 @@ All writes need `items:write`.
   list has its own columns, so it never overwrites columns someone edited.
   Also refused on a note. Any editor may call it, and the list is a board
   (`isBoard: true`) straight away. Response `columns` is the whole set after
-  setup.
+  setup. Without `items:read`, the response is only `{ "isBoard": true }`.
 - **reorder**: `itemIds` sets the order top to bottom (`order` 0, 1, 2 …). Send
   every item in the list in the order you want: items you leave out keep their
   old `order` and can end up interleaved.
@@ -205,5 +207,5 @@ People normally use **Settings → API keys** in the app instead.
 | `GET /api/v1/keys` | | `{ "keys": [{ id, prefix, label, scopes, createdAt }] }` |
 | `DELETE /api/v1/keys?keyId=<id>` | | `{ "success": true }` |
 
-All three take `Authorization: Bearer <session token>`. `scopes` defaults to
-all three.
+All three take `Authorization: Bearer <session token>`. Omitting `scopes` grants
+`lists:read` and `items:read`. Request each write scope explicitly.

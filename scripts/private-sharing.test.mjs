@@ -483,6 +483,38 @@ test("anchor ID substitution and malformed anchor associations fail closed", asy
   }
 });
 
+test("list anchoring requires the owner's lists:write and items:read, including at write time", async () => {
+  const ctx = make();
+  const key = ctx.rows.agentApiKeys.find(k => k._id === "KEY-owner");
+  const auth = { apiKey: "key-owner" };
+  const anchor = (op = "anchorListState") => call("bitcoinAnchors", op, ctx.action, { listId: "L", ...auth });
+  const before = structuredClone(ctx.rows.bitcoinAnchors);
+  key.scopes = ["items:read", "items:write"];
+  for (const op of ["anchorListState", "anchorListStateInternal"]) {
+    await assert.rejects(() => anchor(op), /Missing scope: lists:write/);
+  }
+  await assert.rejects(() => call("bitcoinAnchors", "createAnchorRecordInternal", ctx, {
+    ...auth, listId: "L", stateHash: "hash", stateSnapshot: "fixture",
+  }), /Missing scope: lists:write/);
+  await assert.rejects(() => call("bitcoinAnchors", "updateAnchorStatusInternal", ctx, {
+    ...auth, anchorId: "ANCHOR", status: "failed",
+  }), /Missing scope: lists:write/);
+  key.scopes = ["lists:write"];
+  await assert.rejects(() => anchor(), /Missing scope: items:read/);
+  await assert.rejects(() => call("bitcoinAnchors", "anchorListState", ctx.action, {
+    listId: "L", apiKey: "key-editor",
+  }), denied);
+  assert.deepEqual(ctx.rows.bitcoinAnchors, before);
+
+  key.scopes = ["items:read", "lists:write"];
+  const { anchorId, status } = await anchor();
+  const row = ctx.rows.bitcoinAnchors.find(a => a._id === anchorId);
+  assert.equal(status, process.env.SIMULATE_BITCOIN_ANCHOR === "true" ? "inscribed" : "pending");
+  assert.equal(row.network, "signet");
+  assert.equal(row.status, status);
+  assert.equal(row.requestedByDid, "did:owner");
+});
+
 test("anchor verification is read-only for viewers/public readers and read-scoped keys without granting signing or anchor writes", async () => {
   for (const published of [false, true]) for (const role of ["owner", "editor", "viewer", "outsider", "anonymous"]) {
     const ctx = make({ published });
