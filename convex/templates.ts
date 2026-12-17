@@ -1,3 +1,4 @@
+import { requireScope } from "./lib/actor";
 import { actorMutation, actorQuery } from "./lib/authenticated";
 /**
  * List templates - save and reuse list structures.
@@ -22,7 +23,7 @@ const templateItemValidator = v.object({
  */
 export const { public: createFromList, internal: createFromListInternal } = actorMutation({
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     templateName: v.string(),
@@ -30,6 +31,7 @@ export const { public: createFromList, internal: createFromListInternal } = acto
     isPublic: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    requireScope(ctx.actor, "items:read"); // A template copies item contents and can be public.
     const list = await ctx.db.get(args.listId);
     if (!list) throw new Error("List not found");
 
@@ -66,7 +68,7 @@ export const { public: createFromList, internal: createFromListInternal } = acto
  */
 export const { public: createTemplate, internal: createTemplateInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     name: v.string(),
     description: v.optional(v.string()),
@@ -90,7 +92,7 @@ export const { public: createTemplate, internal: createTemplateInternal } = acto
  */
 export const { public: updateTemplate, internal: updateTemplateInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     templateId: v.id("listTemplates"),
     name: v.optional(v.string()),
@@ -99,6 +101,8 @@ export const { public: updateTemplate, internal: updateTemplateInternal } = acto
     isPublic: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    // Publishing an existing template makes its saved contents readable.
+    if (args.isPublic) requireScope(ctx.actor, "lists:read");
     const template = await ctx.db.get(args.templateId);
     if (!template) throw new Error("Template not found");
     if (![ctx.actor.did, ctx.actor.legacyDid].includes(template.ownerDid)) {
@@ -121,7 +125,7 @@ export const { public: updateTemplate, internal: updateTemplateInternal } = acto
  */
 export const { public: deleteTemplate, internal: deleteTemplateInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     templateId: v.id("listTemplates"),
   },
@@ -182,7 +186,7 @@ export const { public: getTemplate, internal: getTemplateInternal } = actorQuery
  */
 export const { public: createListFromTemplate, internal: createListFromTemplateInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     templateId: v.optional(v.id("listTemplates")),
     builtinId: v.optional(v.string()),
@@ -193,6 +197,7 @@ export const { public: createListFromTemplate, internal: createListFromTemplateI
     creationKey: v.string(),
   },
   handler: async (ctx, args) => {
+    requireScope(ctx.actor, "items:write"); // This operation also creates the template’s items.
     if (args.expectedOwnerDid && args.expectedOwnerDid !== ctx.actor.did) throw new Error("Account changed; select the template again");
     const templateSource = args.builtinId ? `builtin:${args.builtinId}` : `saved:${args.templateId}`;
     if (!!args.templateId === !!args.builtinId) throw new Error("Choose exactly one template");

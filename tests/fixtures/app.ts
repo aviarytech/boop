@@ -54,7 +54,8 @@ export interface ApiKeyCall {
 /** A fixture key row. `key` is a fake pa_live_ value made by the fixture, never a real key. */
 interface FixtureApiKey { id: string; prefix: string; label: string; scopes: string[]; createdAt: number; key: string; revoked: boolean }
 
-const AGENT_SCOPES = ['lists:read', 'items:read', 'items:write'];
+const DEFAULT_AGENT_SCOPES = ['lists:read', 'items:read'];
+const AGENT_SCOPES = [...DEFAULT_AGENT_SCOPES, 'items:write', 'lists:write'];
 const fakeApiKey = (n: number) => `pa_live_E2EFIXTURE${String(n).padStart(4, '0')}`.padEnd(48, 'x');
 
 interface FixtureState {
@@ -110,7 +111,7 @@ export const test = webTest.extend<{ scenario: Scenario }>({
       if (method === 'POST') {
         const label = typeof body?.label === 'string' ? body.label.trim() : '';
         if (!label) return { status: 400, json: { error: 'label is required' } };
-        const requested = Array.isArray(body?.scopes) && body.scopes.length > 0 ? body.scopes as string[] : AGENT_SCOPES;
+        const requested = body?.scopes === undefined ? DEFAULT_AGENT_SCOPES : Array.isArray(body.scopes) ? body.scopes as string[] : [];
         const scopes = requested.filter(scope => AGENT_SCOPES.includes(scope));
         if (scopes.length === 0) return { status: 400, json: { error: `scopes must be a non-empty subset of: ${AGENT_SCOPES.join(', ')}` } };
         const key = fakeApiKey(apiKeys.length + 1);
@@ -175,7 +176,7 @@ export const test = webTest.extend<{ scenario: Scenario }>({
           for (const [i, seeded] of (options.apiKeys ?? []).entries()) {
             const key = fakeApiKey(i + 1);
             apiKeys.push({ id: `agentApiKeys:e2e${i + 1}`, prefix: key.slice(0, 12), label: seeded.label, key, revoked: false,
-              scopes: seeded.scopes ?? AGENT_SCOPES, createdAt: seeded.createdAt ?? Date.UTC(2026, 0, 15 + i, 12) });
+              scopes: seeded.scopes ?? DEFAULT_AGENT_SCOPES, createdAt: seeded.createdAt ?? Date.UTC(2026, 0, 15 + i, 12) });
           }
           await browser.route('**/*', async route => {
             const url = new URL(route.request.url);

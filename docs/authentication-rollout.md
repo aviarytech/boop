@@ -191,7 +191,8 @@ Coordinate release with #257–#262 and the deployed-client inventory above.
   a revoked comment author cannot delete comments using the old author exemption.
 - API scopes remain necessary in addition to resource authority, including
   internal HTTP registrations and the action authorization checkpoint.
-  `canEdit` responses also reflect the credential's `items:write` scope.
+  `canEdit` reflects `lists:write` for lists and notes and `items:write` for items.
+  List deletion requires both ownership and `lists:write`.
   An editor grant never permits owner publication/envelope replacement or access
   to the owner's signing keys. Key custody and provenance signatures are unchanged.
 - `getListGrants`, `updateListGrant`, and `revokeListGrant` are owner-only and
@@ -475,8 +476,6 @@ rewrite them.
 - `users.getUsersByDids` has no input cap and scans users per DID.
 - Anonymous `publication.getPublicList` does not apply the owner-deletion barrier that
   `canUserViewList` applies.
-- An `items:write` key can delete lists it owns (owner authority, write scope). Confirm
-  this is intended.
 - `/api/attachments/download` does not register a never-used cookie JWT (fails closed).
 
 ### Verification for this change

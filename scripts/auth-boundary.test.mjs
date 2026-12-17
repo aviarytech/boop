@@ -8,7 +8,7 @@ import { ConvexError, convexToJson, jsonToConvex } from 'convex/values';
 import { createHash } from 'node:crypto';
 
 process.env.JWT_SECRET = 'boundary-test-secret-not-a-deployed-credential';
-const names = ['items','lists','originalsHost','publication','attachments','activity','assignees','presence','comments','tags','itemCategories','auth','authSessions','actorSession','didResources','itemsHttp','listsHttp','agentReadHttp','users','bitcoinAnchors','siteActions','siteInternals','sites','siteAssets','billing','referrals','feedback','notificationActions','categories','templates','notifications','lib/httpResponses','http','rateLimits','clientCapabilities'];
+const names = ['apiKeys','apiKeysHttp','notes','items','lists','originalsHost','publication','attachments','activity','assignees','presence','comments','tags','itemCategories','auth','authSessions','actorSession','didResources','itemsHttp','listsHttp','agentReadHttp','users','bitcoinAnchors','siteActions','siteInternals','sites','siteAssets','billing','referrals','feedback','notificationActions','categories','templates','notifications','lib/httpResponses','http','rateLimits','clientCapabilities'];
 await build({ entryPoints: names.map(n => `convex/${n}.ts`), outdir: 'tmp/auth-boundary-test', define: { 'process.env.NODE_ENV': '"production"' }, bundle: true, platform: 'node', format: 'esm', outExtension: { '.js': '.mjs' }, external: ['convex/*','@originals/*','@turnkey/*','didwebvh-ts','@noble/*'] });
 const modules = Object.fromEntries(await Promise.all(names.map(async n => [n, await import(pathToFileURL(`${process.cwd()}/tmp/auth-boundary-test/${n}.mjs`))])));
 const call = (module, name, ctx, args) => modules[module][name]._handler(ctx, args);
@@ -97,6 +97,57 @@ test('scopes apply equally to direct and internal operations, and revocation is 
   ctx.rows.agentApiKeys[0].revokedAt=Date.now();
   await assert.rejects(() => call('lists','getUserListsInternal',ctx,{apiKey:'valid-key'}),/API key/);
 });
+test('key creation defaults to reads and only grants explicitly requested writes', async () => {
+  const ctx = fixture();
+  const mint = scopes => call('apiKeysHttp', 'createApiKey', ctx, new Request('https://fixture.invalid/api/v1/keys', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + ownerToken },
+    body: JSON.stringify({label: 'Agent', scopes}),
+  }));
+  for (const scopes of [[], null, 'lists:write', ['*'], ['unknown']]) {
+    assert.equal((await mint(scopes)).status, 400);
+  }
+  assert.equal(ctx.rows.agentApiKeys.length, 1);
+  for (const [requested, expected] of [
+    [undefined, ['lists:read','items:read']],
+    [['lists:write','*','unknown'], ['lists:write']],
+    [['items:write'], ['items:write']],
+  ]) {
+    const response = await mint(requested);
+    assert.equal(response.status, 200);
+    const {id} = await response.json();
+    assert.deepEqual(ctx.rows.agentApiKeys.find(row => row._id === id).scopes, expected);
+  }
+});
+
+test('legacy item keys cannot change list structure through direct, internal or replay calls', async () => {
+  const ctx = fixture({keyScopes: ['lists:read','items:read','items:write']});
+  const auth = {apiKey: 'valid-key'};
+  assert.equal((await call('lists','getList',ctx,{...auth,listId:'L1'})).canEdit, false);
+  for (const [mod, fn, args] of [
+    ['lists','createList',{name:'Copy',createdAt:1}],
+    ['lists','renameList',{listId:'L1',name:'Changed'}],
+    ['lists','deleteList',{listId:'L1'}],
+    ['categories','setListCategory',{listId:'L1'}],
+    ['notes','updateNoteBody',{listId:'L1',body:'Changed'}],
+    ['itemCategories','setUpBoard',{listId:'L1',columns:[{name:'Ready',emoji:''}]}],
+    ['templates','createListFromTemplate',{builtinId:'packing',listName:'Copy',creationKey:'test'}],
+  ]) {
+    for (const suffix of mod === 'lists' ? ['', 'Internal', 'Replay'] : ['', 'Internal']) {
+      await assert.rejects(() => call(mod,fn+suffix,ctx,{...auth,...args}), /Missing scope: lists:write/);
+    }
+  }
+  assert.equal(ctx.rows.lists.length, 2);
+  assert.equal(ctx.rows.lists[0].name, 'Private');
+  ctx.rows.agentApiKeys[0].scopes = ['lists:write'];
+  await assert.rejects(() => call('templates','updateTemplate',ctx,{...auth,templateId:'T',isPublic:true}), /Missing scope: lists:read/);
+  await assert.rejects(() => call('notes','updateNoteBody',ctx,{...auth,listId:'L1',body:'new',expectedBody:''}), /Missing scope: lists:read/);
+  ctx.rows.agentApiKeys[0].scopes = ['lists:write','lists:read'];
+  assert.equal((await call('lists','getList',ctx,{...auth,listId:'L1'})).canEdit, true);
+  await assert.rejects(() => call('templates','createListFromTemplate',ctx,auth), /Missing scope: items:write/);
+  await assert.rejects(() => call('templates','createFromList',ctx,{...auth,listId:'L1'}), /Missing scope: items:read/);
+  await assert.rejects(() => call('publication','publishList',ctx,{...auth,listId:'L1'}), /Missing scope: [*]/);
+});
+
 test('published reads remain public, outsider editing is denied, and unpublishing removes public access', async () => {
   const ctx=fixture({published:true});
   assert.ok(await call('publication','getPublicList',ctx,{webvhDid:'did:webvh:public'}));

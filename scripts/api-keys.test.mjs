@@ -59,10 +59,12 @@ const apiKeys = await loadApiKeysModule();
 
 // AGENT_SCOPES
 {
+  assert.deepEqual(apiKeys.DEFAULT_AGENT_SCOPES, ["lists:read", "items:read"]);
   assert.deepEqual(apiKeys.AGENT_SCOPES, [
     "lists:read",
     "items:read",
     "items:write",
+    "lists:write",
   ]);
 }
 
@@ -76,7 +78,7 @@ const apiKeys = await loadApiKeysModule();
   assert.deepEqual(apiKeys.sanitizeScopes(["*"]), [], "wildcard alone yields nothing");
   assert.deepEqual(
     apiKeys.sanitizeScopes([...apiKeys.AGENT_SCOPES]),
-    ["lists:read", "items:read", "items:write"]
+    ["lists:read", "items:read", "items:write", "lists:write"]
   );
 }
 

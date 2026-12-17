@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "../hooks/useAuth";
 import { getConvexHttpUrl } from "../lib/convexUrls";
-import { AGENT_SCOPES } from "../lib/apiKeys";
+import { AGENT_SCOPES, DEFAULT_AGENT_SCOPES } from "../lib/apiKeys";
 import {
   API_KEY_LABEL_MAX,
   ApiKeysError,
@@ -67,7 +67,7 @@ export function ApiKeysSection({ onUnsavedKeyChange }: ApiKeysSectionProps = {})
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [label, setLabel] = useState("");
-  const [scopes, setScopes] = useState<AgentScope[]>([...AGENT_SCOPES]);
+  const [scopes, setScopes] = useState<AgentScope[]>([...DEFAULT_AGENT_SCOPES]);
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<(CreatedApiKey & { label: string }) | null>(null);
   const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
@@ -140,7 +140,7 @@ export function ApiKeysSection({ onUnsavedKeyChange }: ApiKeysSectionProps = {})
       const result = await createApiKey({ baseUrl: getConvexHttpUrl(), token }, { label: trimmed, scopes });
       setCreated({ ...result, label: trimmed });
       setLabel("");
-      setScopes([...AGENT_SCOPES]);
+      setScopes([...DEFAULT_AGENT_SCOPES]);
       void load();
     } catch (e) {
       setError(messageFor(e, "Couldn't create the key. Try again."));
@@ -310,6 +310,7 @@ export function ApiKeysSection({ onUnsavedKeyChange }: ApiKeysSectionProps = {})
                     <p className="text-xs text-[var(--boop-muted)]">
                       <code className="font-mono">{key.prefix}…</code> · Created {formatCreated(key.createdAt)}
                     </p>
+                    <p className="text-xs text-[var(--boop-muted)] break-words">{key.scopes.join(" · ")}</p>
                   </div>
                   {revokingIds.has(key.id) && confirmingId !== key.id ? (
                     <span className="shrink-0 text-xs text-[var(--boop-muted)]">Revoking…</span>

@@ -102,13 +102,16 @@ test.describe("Settings → API keys", () => {
     expect(scenario.apiKeyCalls.every(call => call.method === "GET")).toBe(true);
   });
 
-  test("10. creates a key with all three scopes by default and shows it once", async ({ screen, scenario }) => {
+  test("10. creates a key with read-only scopes by default and shows it once", async ({ screen, scenario }) => {
     await openSettings(scenario, screen);
     const section = keysSection(screen);
     await expect(section.getByText("No API keys yet.")).toBeVisible();
 
-    for (const name of [/Read your lists/, /Read items/, /Add and update items/]) {
+    for (const name of [/Read your lists/, /Read items/]) {
       await expect(section.getByRole("checkbox", name)).toBeChecked();
+    }
+    for (const name of [/Add, edit and delete items/, /Create, edit and delete lists/]) {
+      await expect(section.getByRole("checkbox", name)).not.toBeChecked();
     }
     const create = section.getByRole("button", "Create key");
     await expect(create).toBeDisabled();
@@ -124,7 +127,7 @@ test.describe("Settings → API keys", () => {
     await expect(shown.getByText(/You won't see this key again/)).toBeVisible();
 
     const post = scenario.apiKeyCalls.find(call => call.method === "POST");
-    expect(post?.body).toEqual({ label: "CI agent", scopes: ["lists:read", "items:read", "items:write"] });
+    expect(post?.body).toEqual({ label: "CI agent", scopes: ["lists:read", "items:read"] });
     // Key management is JWT-only: the session token, as a bearer header.
     expect(post?.authorization).toMatch(/^Bearer e2e\./);
 
@@ -153,7 +156,6 @@ test.describe("Settings → API keys", () => {
     const section = keysSection(screen);
     await section.getByLabel("Key label").fill("Read only");
 
-    await section.getByRole("checkbox", /Add and update items/).uncheck();
     await section.getByRole("checkbox", /Read items/).uncheck();
     await section.getByRole("checkbox", /Read your lists/).uncheck();
     await expect(section.getByText("Pick at least one permission.")).toBeVisible();
@@ -163,6 +165,21 @@ test.describe("Settings → API keys", () => {
     await section.getByRole("button", "Create key").tap();
     await expect(section.getByRole("region", "Your new API key")).toBeVisible();
     expect(scenario.apiKeyCalls.find(call => call.method === "POST")?.body).toEqual({ label: "Read only", scopes: ["lists:read"] });
+  });
+
+  test("opts into list writes independently and resets after creation", async ({ screen, scenario }) => {
+    await openSettings(scenario, screen);
+    const section = keysSection(screen);
+    await section.getByLabel("Key label").fill("Board setup");
+    const listWrite = section.getByRole("checkbox", /Create, edit and delete lists/);
+    await listWrite.check();
+    await section.getByRole("button", "Create key").tap();
+    await section.getByRole("button", /Done, I've saved it/).tap();
+    expect(scenario.apiKeyCalls.find(call => call.method === "POST")?.body).toEqual({
+      label: "Board setup", scopes: ["lists:read", "items:read", "lists:write"],
+    });
+    await expect(listWrite).not.toBeChecked();
+    await expect(section.getByRole("listitem").getByText(/lists:write/)).toBeVisible();
   });
 
   test("13. revoking asks first, and Keep key leaves it alone", async ({ screen, scenario }) => {

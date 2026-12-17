@@ -15,10 +15,12 @@ In the boop app: **Settings → API keys → Create key**.
   |---|---|
   | `lists:read` | see which lists it can use (`GET /api/v1/lists`) |
   | `items:read` | read a list's items and the action records |
-  | `items:write` | add, edit, check off, reorder and remove items; create and delete lists |
+  | `items:write` | add, edit, check off, move, reorder and remove items |
+  | `lists:write` | create, edit and delete lists and notes, and set up boards |
 
-  The task loop needs all three. A read-only reporting agent needs only the two
-  `read` scopes.
+  New keys default to both read scopes. Add `items:write` for the task loop.
+  Reserve `lists:write` for list management. Older keys need replacing only
+  if the agent needs this new permission.
 
 The full key (`pa_live_` followed by 40 letters and digits) is shown **once**.
 Copy it straight into the place in step 2. boop only stores a hash of it, so it

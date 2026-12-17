@@ -80,9 +80,10 @@ export function AgentSkill() {
           <h2>2 · Give it a key</h2>
           <p>
             In the app, open <strong>Settings → API keys</strong> and create a key with a label you'll
-            recognise and the scopes it needs: <code>lists:read</code>, <code>items:read</code> and{' '}
-            <code>items:write</code> to work tasks. The key is shown once. Put it where your agent
-            reads its environment:
+            recognise. New keys have <code>lists:read</code> and <code>items:read</code> by default.
+            Add <code>items:write</code> to work on tasks. Choose <code>lists:write</code> only if
+            the agent needs to manage lists or set up boards. Copy the key when it appears and
+            store it in your agent’s environment.
           </p>
           <Code>{`export BOOP_API_BASE="${API_BASE}"
 export BOOP_API_KEY="pa_live_…"

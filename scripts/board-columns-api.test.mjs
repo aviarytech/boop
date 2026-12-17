@@ -45,6 +45,44 @@ const boarded = async () => {
   return ctx;
 };
 
+test("HTTP list and item writes are independent, including for existing task keys", async () => {
+  const ctx = make();
+  const create = () => http(ctx, "listsHttp.createList", "/api/lists/create", { key: "key-owner", body: { name: "Inbox" } });
+  const remove = listId => http(ctx, "listsHttp.deleteList", "/api/lists/delete", { key: "key-owner", body: { listId } });
+  const board = () => setup(ctx, { listId: "L", columns: TEAM });
+  const addCard = () => add(ctx, { listId: "L", name: "New card" });
+  const denied = async (request, scope) => {
+    const response = await request;
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error: "Not authorized", code: "missing_scope", requiredScope: scope });
+  };
+
+  for (const scopes of [["lists:read", "items:read"], ["lists:read", "items:read", "items:write"]]) {
+    setScopes(ctx, "owner", scopes);
+    const before = structuredClone(ctx.rows);
+    await denied(create(), "lists:write");
+    await denied(remove("L"), "lists:write");
+    await denied(board(), "lists:write");
+    assert.deepEqual(ctx.rows, before);
+    if (scopes.includes("items:write")) assert.equal((await addCard()).status, 200);
+    else await denied(addCard(), "items:write");
+  }
+
+  setScopes(ctx, "owner", ["lists:write"]);
+  await denied(read(ctx), "items:read");
+  await denied(http(ctx, "agentReadHttp.getLists", "/api/v1/lists", { key: "key-owner", method: "GET" }), "lists:read");
+  await denied(addCard(), "items:write");
+  const created = await create();
+  assert.equal(created.status, 200);
+  const { listId } = await created.json();
+  assert.equal((await remove(listId)).status, 200);
+  const result = await board();
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), { isBoard: true }, "no columns in use or item counts without items:read");
+  setScopes(ctx, "owner", ["items:write"]);
+  assert.equal((await update(ctx, { itemId: "I", column: "planned" })).status, 200);
+});
+
 test("setup turns a list into a board and returns its whole column set", async () => {
   const ctx = make();
   const response = await setup(ctx, { listId: "L", columns: TEAM });
@@ -117,7 +155,7 @@ test("setup is authorised like the other API-key routes", async () => {
   setScopes(ctx, "owner", ["lists:read", "items:read"]);
   const scoped = await setup(ctx, { listId: "L", columns: TEAM });
   assert.equal(scoped.status, 403);
-  assert.deepEqual(await scoped.json(), { error: "Not authorized", code: "missing_scope", requiredScope: "items:write" });
+  assert.deepEqual(await scoped.json(), { error: "Not authorized", code: "missing_scope", requiredScope: "lists:write" });
 
   const editor = make();
   const byEditor = await setup(editor, { listId: "L", columns: TEAM }, { key: "key-editor" });
@@ -133,7 +171,7 @@ test("setup checks credentials and scope before it looks at the body", async () 
   setScopes(ctx, "owner", ["items:read"]);
   const scoped = await setup(ctx, "not json");
   assert.equal(scoped.status, 403);
-  assert.equal((await scoped.json()).requiredScope, "items:write");
+  assert.equal((await scoped.json()).requiredScope, "lists:write");
 });
 
 test("add files a card in a column by id; an unknown column is 400 and adds nothing", async () => {

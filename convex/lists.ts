@@ -92,7 +92,7 @@ export async function grantFirstListReferral(ctx: MutationCtx, owner: Doc<"users
 export const { public: createList, internal: createListInternal, replay: createListReplay } = actorMutation({
   offlineOperation: "createList",
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     name: v.string(),
     categoryId: v.optional(v.id("categories")),
@@ -147,7 +147,7 @@ export const { public: renameList, internal: renameListInternal, replay: renameL
   authority: "owner",
   offlineOperation: "renameList",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     name: v.string(),
@@ -176,7 +176,7 @@ export const { public: renameList, internal: renameListInternal, replay: renameL
 export const { public: updateListCategory, internal: updateListCategoryInternal } = actorMutation({
   authority: "owner",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     categoryId: v.optional(v.id("categories")),
@@ -208,7 +208,7 @@ export const { public: getList, internal: getListInternal } = actorQuery({
   handler: async (ctx, args) => {
     const list = await ctx.db.get(args.listId);
     if (!list || !await canUserViewList(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid)) return null;
-    return { ...list, canEdit: hasScope(ctx.actor.scopes, "items:write") && await canUserEditList(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid) };
+    return { ...list, canEdit: hasScope(ctx.actor.scopes, "lists:write") && await canUserEditList(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid) };
   },
 });
 
@@ -367,7 +367,7 @@ export const { public: deleteList, internal: deleteListInternal, replay: deleteL
   authority: "owner",
   offlineOperation: "deleteList",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
   },
@@ -447,7 +447,7 @@ export const { public: deleteList, internal: deleteListInternal, replay: deleteL
 export const { public: addCustomAisle, internal: addCustomAisleInternal } = actorMutation({
   authority: "owner",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     name: v.string(),
@@ -482,7 +482,7 @@ export const { public: addCustomAisle, internal: addCustomAisleInternal } = acto
 export const { public: updateItemViewMode, internal: updateItemViewModeInternal } = actorMutation({
   authority: "owner",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     itemViewMode: v.union(v.literal("alphabetical"), v.literal("categorized"), v.literal("board")),
@@ -508,7 +508,7 @@ export const { public: updateItemViewMode, internal: updateItemViewModeInternal 
 export const { public: removeCustomAisle, internal: removeCustomAisleInternal } = actorMutation({
   authority: "owner",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     aisleId: v.string(),
