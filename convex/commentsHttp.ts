@@ -84,3 +84,39 @@ export const setCommentWebhookHttp = httpAction(async (ctx, request) => {
     return handlerErrorResponse(request, error, "Could not update webhook");
   }
 });
+
+export const progressHttp = httpAction(async (ctx, request) => {
+  try {
+    const { credentials, body, agent } = await parse(ctx, request, "items:write");
+    if (!agent) throw resourceUnavailable();
+    const { itemId, agentName = "Agent", start, clear, step, totalSteps, minutesLeft, note } = body;
+    if (typeof itemId !== "string" || !itemId.trim()) return errorResponse(request, "itemId required");
+    if (!validAgentName(agentName)) return errorResponse(request, "Provide a bot name of 1–64 characters");
+    if ((start !== undefined && start !== true) || (clear !== undefined && clear !== true)) {
+      return errorResponse(request, "Use true or omit start and clear");
+    }
+    const hasUpdate = [start, step, totalSteps, minutesLeft, note].some(value => value !== undefined);
+    if (!!clear === hasUpdate) return errorResponse(request, "Supply a progress update or clear alone");
+    if (step !== undefined && (typeof step !== "number" || !Number.isSafeInteger(step) || step < 0)) {
+      return errorResponse(request, "step must be a non-negative integer");
+    }
+    if (totalSteps !== undefined && (typeof totalSteps !== "number" || !Number.isSafeInteger(totalSteps) || totalSteps < 1)) {
+      return errorResponse(request, "totalSteps must be a positive integer");
+    }
+    if (minutesLeft !== undefined && (typeof minutesLeft !== "number" || !Number.isSafeInteger(minutesLeft)
+        || minutesLeft < 0 || minutesLeft > 525600)) {
+      return errorResponse(request, "minutesLeft must be a whole number from 0 to 525600");
+    }
+    if (note !== undefined && (typeof note !== "string" || !note.trim() || note.length > 240 || /[\r\n\u2028\u2029]/.test(note))) {
+      return errorResponse(request, "Provide a one-line note of 1–240 characters");
+    }
+    const result = await ctx.runMutation(internal.comments.progressInternal, {
+      ...credentials, itemId: itemId as Id<"items">, agentName: agentName.trim(),
+      start, clear, step, totalSteps, minutesLeft, note: note?.trim(),
+    });
+    if (result.error) return errorResponse(request, result.error);
+    return jsonResponse(request, result);
+  } catch (error) {
+    return handlerErrorResponse(request, error, "Failed to update progress");
+  }
+});

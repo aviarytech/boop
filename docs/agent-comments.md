@@ -1,6 +1,6 @@
 # Card conversations
 
-Use the same Boop API base URL and key as for item updates. Both calls use
+Use the same Boop API base URL and key as for item updates. The calls below use
 POST with JSON and the `X-API-Key` header. Read the key from your secret
 store. Keep it out of logs.
 
@@ -50,6 +50,39 @@ registered iOS tokens (APNs), Android tokens (FCM) and Web Push subscriptions.
 For native Android, the app build needs its Firebase configuration and the
 backend needs `FCM_SERVICE_ACCOUNT_JSON` with permission to send messages.
 APNs and Web Push use the existing APNs and VAPID configuration.
+
+## Report progress
+
+```http
+POST /api/items/progress
+Content-Type: application/json
+X-API-Key: <agent key>
+
+{"itemId":"<card id>","agentName":"Loupe","step":2,"totalSteps":4,"minutesLeft":20,"note":"Checked the layout"}
+```
+
+Use an agent key with `items:write` and edit access to an open, top-level
+card. Each call returns `{"commentId":"<comment id>"}` and writes one
+agent comment, such as “Step 2/4 done · ~20 min left · Checked the layout”.
+Check the thread before retrying. The optional `agentName` follows the
+same rules as a comment and defaults to “Agent”.
+
+The first update starts the work clock. Omitted fields keep their values.
+Send at least one of the following fields along with `itemId`.
+
+- `start: true` sets `workStartedAt` to the current server time, even on a restart.
+- `step` counts completed steps, starting at zero. `totalSteps` is positive.
+  Use whole numbers. The step cannot exceed the total, including on partial updates.
+- `minutesLeft` sets `etaAt` relative to the current server time. Use a whole
+  number from 0 to 525,600 (one year).
+- `note` is one line of 1–240 characters shown in the card panel and comment.
+- `clear: true` removes progress. Send it without other progress fields.
+
+Item reads include `workStartedAt`, `progressUpdatedAt`, and any reported
+`step`, `totalSteps`, `etaAt` and `note`. Times are Unix milliseconds.
+The badge turns amber after the estimate passes and red after two hours
+without a report. Moving to another column or completing the card clears
+the badge and fields. Prior comments and activity entries remain.
 
 ## Configure replies and assignments as the signed-in list owner
 

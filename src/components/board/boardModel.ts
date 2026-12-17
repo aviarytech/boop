@@ -1,4 +1,4 @@
-import { columnTiming, isWaitingColumn, type ColumnTiming } from "../../../shared/boardCard";
+import { columnTiming, isWaitingColumn, type ColumnTiming, type WorkProgress } from "../../../shared/boardCard";
 /**
  * Pure Board rules: which column a card is in, card order, the order value a
  * move should write, and how chips read. No React, no Convex, so it is tested
@@ -12,7 +12,7 @@ import {
   resolveCategories,
 } from "../../lib/categories";
 
-export interface BoardItem extends ColumnTiming {
+export interface BoardItem extends ColumnTiming, WorkProgress {
   _id: string;
   name: string;
   checked: boolean;
@@ -226,6 +226,31 @@ export function dueChip(dueDate: number | undefined, now: number = Date.now()): 
   return { tone: "plain", label: date, spoken: `Due ${date}` };
 }
 
+function elapsedWork(ms: number) {
+  const minutes = Math.max(0, Math.floor(ms / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const remainder = minutes % 60;
+  return `${Math.floor(minutes / 60)}h${remainder ? ` ${remainder}m` : ""}`;
+}
+
+function workBadge(item: WorkProgress, now: number) {
+  if (item.workStartedAt === undefined) return null;
+  const parts = [`working ${elapsedWork(now - item.workStartedAt)}`];
+  if (item.step !== undefined || item.totalSteps !== undefined) {
+    parts.push(`step ${item.step ?? 0}${item.totalSteps === undefined ? "" : " of " + item.totalSteps}`);
+  }
+  const overdue = item.etaAt !== undefined && now > item.etaAt;
+  if (item.etaAt !== undefined) {
+    const minutes = overdue ? Math.max(1, Math.floor((now - item.etaAt) / 60_000))
+      : Math.ceil((item.etaAt - now) / 60_000);
+    parts.push(overdue ? `over by ${minutes} min` : `~${minutes} min left`);
+  }
+  const sinceUpdate = now - (item.progressUpdatedAt ?? item.workStartedAt);
+  const stale = sinceUpdate >= 2 * 60 * 60_000;
+  if (stale) parts.push(`no update ${elapsedWork(sinceUpdate)}`);
+  return { parts, label: parts.join(" · "), tone: stale ? "red" : overdue ? "amber" : "active" };
+}
+
 export function cardStatus(item: BoardItem, columnName: string, now: number) {
   if (item.checked || item.parentId) return null;
   const { columnEnteredAt, columnEnteredAtEstimated } = columnTiming(item);
@@ -234,6 +259,7 @@ export function cardStatus(item: BoardItem, columnName: string, now: number) {
   const days = Math.floor(minutes / 1440);
   const age = days ? `${days}d` : minutes >= 60 ? `${Math.floor(minutes / 60)}h` : minutes ? `${minutes}m` : `${seconds}s`;
   return {
+    work: workBadge(item, Math.max(now, item.progressUpdatedAt ?? 0)),
     tone: days >= 7 ? "red" : days >= 2 ? "amber" : "neutral",
     label: `${columnEnteredAtEstimated ? "at least " : ""}${age} ${/^in\s/i.test(columnName) ? "·" : "in"} ${columnName}`,
     needs: isWaitingColumn(item.groceryAisle) && columnName !== NO_COLUMN_LABEL ? item.needsBrianTo : undefined,

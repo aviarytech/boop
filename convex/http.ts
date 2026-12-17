@@ -33,7 +33,7 @@ import { getListActivity as getListActivityHttp } from "./activityHttp";
 import { stripeWebhook, createCheckout, createPortal, getSubscription } from "./billingHttp";
 import { resolveSiteHost, resolveSiteAsset } from "./sitesHttp";
 import { createApiKey, listApiKeys, revokeApiKey } from "./apiKeysHttp";
-import { addCommentHttp, listCommentsHttp, setCommentWebhookHttp } from "./commentsHttp";
+import { addCommentHttp, progressHttp, listCommentsHttp, setCommentWebhookHttp } from "./commentsHttp";
 import { getActionRecords, getLists, getListWithItems, getItem } from "./agentReadHttp";
 import { clientPlatform, declaredCapabilities } from "../shared/clientCapabilities";
 import { oneKeepBegin, oneKeepCallback, oneKeepGo, oneKeepPreflight, oneKeepRedeem } from "./oneKeepHttp";
@@ -420,6 +420,8 @@ http.route({ path: "/api/comments/list", method: "POST", handler: listCommentsHt
 http.route({ path: "/api/comments/list", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/comments/add", method: "POST", handler: addCommentHttp });
 http.route({ path: "/api/comments/add", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/items/progress", method: "POST", handler: progressHttp });
+http.route({ path: "/api/items/progress", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/comments/webhook", method: "POST", handler: setCommentWebhookHttp });
 http.route({ path: "/api/comments/webhook", method: "OPTIONS", handler: corsHandler });
 

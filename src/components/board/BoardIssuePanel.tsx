@@ -11,7 +11,7 @@ import { Comments } from "../Comments";
 import { TagSelector } from "../TagSelector";
 import { Icon, type IconName } from "../ui/Icon";
 import { useCardStatus } from "./useCardStatus";
-import { AssigneeMark, ColumnAge } from "./BoardCard";
+import { AssigneeMark, CardBadges } from "./BoardCard";
 import { assigneesOf, groupBoard, linkChip, orderAt, NO_COLUMN_LABEL } from "./boardModel";
 import { IssueDueDate } from "./IssueDueDate";
 import { IssueText } from "./IssueText";
@@ -183,7 +183,12 @@ export default function BoardIssuePanel({
                 {columns.map(({ category }) => <option key={category.id} value={category.id}>{category.name}</option>)}
               </select>
             </Property>
-            {status && <div className="mb-4 [overflow-wrap:anywhere]"><ColumnAge status={status} /></div>}
+            {status && (
+              <div className="mb-4 [overflow-wrap:anywhere]">
+                <CardBadges status={status} />
+                {status.work && item.note && <p className="mt-2 text-sm text-[var(--boop-ink)]">{item.note}</p>}
+              </div>
+            )}
             {isWaitingColumn(column?.id) && (
               <div className="my-4 rounded-xl bg-[var(--boop-accent-soft)] p-4 text-sm leading-5 text-[var(--boop-accent-ink)]">
                 <div className="mb-2 font-bold">{requestLabel}</div>

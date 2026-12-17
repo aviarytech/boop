@@ -284,6 +284,10 @@ The existing mutation endpoints now also accept an `X-API-Key`. All require the
 - `POST /api/items/add`, `POST /api/items/update`, `POST /api/items/check`,
   `POST /api/items/uncheck`, `POST /api/items/remove`, `POST /api/items/reorder`
 
+Agents can [post a comment or report progress](docs/agent-comments.md#report-progress)
+with `POST /api/comments/add` or `POST /api/items/progress`. Progress
+requires an agent key with `items:write` and creates its own comment.
+
 `POST /api/items/add` takes `{ listId, name }` and, optionally, `description`
 (up to 2000 characters), `priority` (`"high"`, `"medium"` or `"low"`), `url`
 (an `http` or `https` link, up to 2000 characters) and `dueDate` (a whole Unix

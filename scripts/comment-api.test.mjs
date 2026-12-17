@@ -6,7 +6,7 @@ import { build } from "esbuild";
 import { getFunctionName } from "convex/server";
 import { fixture, credentials, PRIVATE_SHARING_JWT_SECRET } from "./helpers/private-sharing-fixture.mjs";
 
-const names = ["assignees", "items", "comments", "commentsHttp", "commentDelivery", "actorSession", "notifications", "lists"];
+const names = ["assignees", "items", "didResources", "comments", "commentsHttp", "commentDelivery", "actorSession", "notifications", "lists"];
 const outdir = "tmp/comment-api";
 await build({
   entryPoints: names.map(n => "convex/" + n + ".ts"), outdir, bundle: true,
@@ -322,4 +322,104 @@ test("assignment deliveries sign the row ID and stop on unassignment, rotation o
     assert.equal(sends.length, 1);
     assert.equal(retries.length, 1);
   } finally { delete globalThis.mockCommentRequest; }
+});
+
+const report = (ctx, update, key = "key-editor") =>
+  modules.commentsHttp.progressHttp._handler(ctx.action, new Request("https://fixture.invalid/api/items/progress", {
+    method: "POST", headers: key.startsWith("key-") ? { "X-API-Key": key } : { Authorization: "Bearer " + credentials(key).authToken },
+    body: JSON.stringify({ itemId: "I", ...update }),
+  }));
+const progress = { step: 2, totalSteps: 4, minutesLeft: 20, note: "Tests passed" };
+const cleared = card => {
+  for (const key of ["workStartedAt", "step", "totalSteps", "etaAt", "note", "progressUpdatedAt"]) {
+    assert.equal(card[key], undefined, key);
+  }
+};
+
+test("agent progress is a single attributed update, preserves column time, and records each call without webhooks", async () => {
+  const ctx = board();
+  await configure(ctx);
+  const card = ctx.rows.items[0];
+  card.updatedAt = 42;
+  const response = await report(ctx, { agentName: "Loupe", ...progress });
+  assert.equal(response.status, 200);
+  const { commentId } = await response.json();
+  const comment = ctx.rows.comments.at(-1);
+  assert.equal(comment._id, commentId);
+  assert.equal(comment.text, "Step 2/4 done · ~20 min left · Tests passed");
+  assert.equal(comment.agentName, "Loupe");
+  assert.equal(comment.credential.id, "KEY-editor");
+  assert.equal(card.workStartedAt, comment.createdAt);
+  assert.equal(card.progressUpdatedAt, comment.createdAt);
+  assert.equal(card.etaAt, comment.createdAt + 20 * 60000);
+  assert.equal(card.columnEnteredAt, 42);
+  const event = ctx.rows.activities.at(-1);
+  assert.equal(event.itemId, "I");
+  assert.equal(JSON.parse(event.metadata.note).commentId, commentId);
+  assert.ok(!event.metadata.note.includes(progress.note));
+  const read = await modules.lists.getItemForViewer._handler(ctx, { itemId: "I", apiKey: "key-owner" });
+  assert.equal(read.note, progress.note);
+  assert.equal(read.step, 2);
+  assert.equal(read.totalSteps, 4);
+  card.workStartedAt = 100;
+  assert.equal((await report(ctx, { step: 3 })).status, 200);
+  assert.equal(card.workStartedAt, 100);
+  assert.equal(card.etaAt, comment.createdAt + 20 * 60000);
+  assert.equal(card.note, progress.note);
+  assert.equal(ctx.rows.comments.at(-1).text, "Step 3/4 done");
+  assert.equal((await report(ctx, { start: true, minutesLeft: 0 })).status, 200);
+  assert.ok(card.workStartedAt > 100);
+  assert.equal(card.etaAt, card.progressUpdatedAt);
+  assert.equal((await report(ctx, { clear: true })).status, 200);
+  cleared(card);
+  assert.equal(ctx.rows.comments.at(-1).text, "Progress cleared");
+  assert.equal(ctx.rows.comments.length, 5);
+  assert.equal(ctx.rows.activities.length, 5);
+  assert.equal(ctx.scheduled.length, 0);
+});
+
+test("progress rejects sessions, missing scope, non-editors, invalid steps and contradictory reports before writes", async () => {
+  const ctx = board();
+  for (const key of ["owner", "key-viewer", "key-outsider"]) assert.equal((await report(ctx, progress, key)).status, 403);
+  ctx.rows.agentApiKeys[0].scopes = ["items:read"];
+  assert.equal((await report(ctx, progress, "key-owner")).status, 403);
+  for (const update of [{}, { itemId: "CHILD", ...progress }, { start: 1 }, { clear: true, step: 1 },
+    { step: -1 }, { step: 2.5 }, { totalSteps: 0 }, { step: 5, totalSteps: 4 }, { note: "a\nb" },
+    { note: " " }, { note: "x".repeat(241) }, { minutesLeft: -1 }, { minutesLeft: "2" }, { agentName: "", step: 0 }]) {
+    assert.equal((await report(ctx, update)).status, 400, JSON.stringify(update));
+  }
+  const card = ctx.rows.items[0];
+  cleared(card);
+  card.checked = true;
+  assert.equal((await report(ctx, progress)).status, 400);
+  assert.equal(ctx.rows.comments.length, 1);
+  assert.equal(ctx.rows.activities.length, 1);
+  card.checked = false;
+  ctx.rows.agentApiKeys[1].scopes = ["items:write"];
+  assert.equal((await report(ctx, progress)).status, 200);
+  for (const update of [{ step: 5 }, { totalSteps: 1 }]) assert.equal((await report(ctx, update)).status, 400);
+  assert.equal(card.step, 2);
+  assert.equal(ctx.rows.comments.length, 2);
+});
+
+test("only real column changes and completion clear work, leaving comments and activity intact", async () => {
+  const auth = { apiKey: "key-editor", itemId: "I" };
+  for (const finish of [
+    ctx => modules.items.editItemInternal._handler(ctx, { ...auth, column: "other" }),
+    ctx => modules.items.updateItemInternal._handler(ctx, { ...auth, groceryAisle: "other" }),
+    ctx => post(ctx, "add", { ...bot, needsBrian: true }),
+    ctx => modules.items.checkItemInternal._handler(ctx, { ...auth, checkedAt: Date.now() }),
+    ctx => modules.items.batchCheckItemsInternal._handler(ctx, { apiKey: auth.apiKey, itemIds: ["I"] }),
+    ctx => modules.didResources.checkSharedItemInternal._handler(ctx, { ...auth, listId: "L" }),
+  ]) {
+    const ctx = board();
+    assert.equal((await report(ctx, progress)).status, 200);
+    const card = ctx.rows.items[0];
+    await modules.items.updateItemInternal._handler(ctx, { ...auth, groceryAisle: "planned", order: 9 });
+    assert.equal(card.step, 2);
+    await finish(ctx);
+    cleared(card);
+    assert.ok(ctx.rows.comments[1].text.includes("Tests passed"));
+    assert.equal(JSON.parse(ctx.rows.activities[1].metadata.note).step, 2);
+  }
 });

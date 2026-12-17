@@ -66,13 +66,31 @@ export function AssigneeMark({ name, kind = "person", size = 22, overlap }: { na
   );
 }
 
-export function ColumnAge({ status }: { status: NonNullable<ReturnType<typeof useCardStatus>> }) {
+function badgeStyle(tone: string) {
+  if (tone === "red") return "bg-[var(--danger-soft)] text-[var(--danger-ink)]";
+  if (tone === "amber") return "bg-[var(--board-amber-soft)] text-[var(--board-amber-ink)]";
+  if (tone === "active") return "bg-[var(--boop-accent-soft)] text-[var(--boop-accent-ink)]";
+  return "bg-[var(--boop-panel)] text-[var(--boop-muted)]";
+}
+
+export function CardBadges({ status }: { status: NonNullable<ReturnType<typeof useCardStatus>> }) {
+  const badge = "rounded-md px-1.5 py-0.5 text-[12px] font-medium leading-4 tabular-nums";
   return (
-    <span data-column-age={status.tone} className={`inline-block rounded-md px-1.5 py-0.5 align-top text-[12px] font-medium leading-4 tabular-nums ${
-      status.tone === "red" ? "bg-[var(--danger-soft)] text-[var(--danger-ink)]"
-        : status.tone === "amber" ? "bg-[var(--board-amber-soft)] text-[var(--board-amber-ink)]"
-        : "bg-[var(--boop-panel)] text-[var(--boop-muted)]"
-    }`}>{status.label}</span>
+    <span className="flex flex-wrap gap-1">
+      {status.work && (
+        <span data-work-progress={status.work.tone} className={`${badge} min-w-0 ${badgeStyle(status.work.tone)}`}>
+          {/* Keep each phrase together and clip separators at the start of wrapped lines. */}
+          <span className="flex flex-wrap gap-x-3 overflow-hidden">
+            {status.work.parts.map((part, i) => (
+              <span key={i} className="relative max-w-full">
+                {i > 0 && <span className="absolute -left-2"> · </span>}{part}
+              </span>
+            ))}
+          </span>
+        </span>
+      )}
+      <span data-column-age={status.tone} className={`${badge} ${badgeStyle(status.tone)}`}>{status.label}</span>
+    </span>
   );
 }
 
@@ -228,7 +246,7 @@ export const BoardCard = memo(function BoardCard({
         type="button"
         className="board-card-body absolute inset-0 rounded-xl"
         tabIndex={tabbable ? 0 : -1}
-        aria-label={[label, status?.label, status?.needs && `${needsLabel} ${status.needs}`].filter(Boolean).join(" ")}
+        aria-label={[label, status?.work && `${status.work.label}.`, status?.label, status?.needs && `${needsLabel} ${status.needs}`].filter(Boolean).join(" ")}
         title={item.name}
         onClick={onOpen}
         onKeyDown={onKeyDown}
@@ -258,7 +276,7 @@ export const BoardCard = memo(function BoardCard({
               <strong aria-hidden className="font-semibold text-[var(--boop-accent-deep)]">{needsLabel}{" "}</strong><CardText text={status.needs} />
             </div>
           )}
-          <span aria-hidden="true"><ColumnAge status={status} /></span>
+          <span aria-hidden="true"><CardBadges status={status} /></span>
         </div>
       )}
 
