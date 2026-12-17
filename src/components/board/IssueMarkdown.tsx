@@ -1,6 +1,7 @@
 import { memo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { webUrl } from "./boardModel";
 
 // Activity can contain many bot replies. Typing in the composer shouldn't
 // reparse the thread or fetch images embedded by other authors.
@@ -11,6 +12,7 @@ export const IssueMarkdown = memo(function IssueMarkdown({ text, compact = false
       prose-code:before:content-none prose-code:after:content-none`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        urlTransform={url => webUrl(url)?.href}
         skipHtml
         components={{
           a: ({ href, title, children }) => href
