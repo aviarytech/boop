@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { anonDistinctId, captureEvent } from "./convex/lib/analytics";
 import { serveDidPath } from "./didProxy";
+import serveConfig from "./public/serve.json";
 import { configuredAppHostnames } from "./shared/appHostnames";
 import { createSiteHostResolver, missingSiteHtml } from "./shared/siteHost";
 
@@ -10,6 +11,11 @@ const distDir = join(process.cwd(), "dist");
 const siteCacheControl = "public, max-age=300, s-maxage=86400";
 
 const appHostnames = configuredAppHostnames(process.env);
+
+// Share the app CSP (including the theme script hash) with the static server.
+const appCsp = serveConfig.headers.find(rule => rule.source === "**")?.headers
+  .find(header => header.key === "Content-Security-Policy")?.value;
+if (!appCsp) throw new Error("Missing app Content-Security-Policy in public/serve.json");
 
 const siteHost = createSiteHostResolver(process.env);
 for (const warning of siteHost.warnings) console.warn(`[server] ${warning}`);
@@ -253,7 +259,12 @@ const server = Bun.serve({
       }
       if (isAppHostname(hostname)) {
         const did = await serveDidPath(request, process.env.CONVEX_HTTP_URL || process.env.VITE_CONVEX_HTTP_URL);
-        return did ?? serveApp(request);
+        const response = did ?? await serveApp(request);
+        response.headers.set("Content-Security-Policy", appCsp);
+        response.headers.set("X-Frame-Options", "DENY");
+        // Subdomains can serve customer sites with independent HTTPS policies.
+        response.headers.set("Strict-Transport-Security", "max-age=31536000");
+        return response;
       }
       // Awaited so a failure lands in the catch below, not in Bun's default error page.
       return await serveHostedSite(request, hostname);
