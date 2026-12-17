@@ -49,7 +49,7 @@ function centreOf(browser: Browser, selector: string) {
 async function cardSelector(browser: Browser, name: string) {
   const id = await browser.evaluate((n: string) => {
     for (const li of Array.from(document.querySelectorAll<HTMLElement>('[data-card-id]'))) {
-      if (li.querySelector('.board-card-body')?.textContent?.includes(n)) return li.dataset.cardId ?? null;
+      if (li.querySelector('.board-card-body')?.getAttribute('title') === n) return li.dataset.cardId ?? null;
     }
     return null;
   }, name);
@@ -764,4 +764,79 @@ test('description and bot activity render safe GFM and edit the original source'
   await expect(screen.getByRole('heading', 'Updated')).toBeVisible();
   await browser.reload();
   await expect(screen.getByRole('heading', 'Updated')).toBeVisible();
+});
+
+// Observe actual clicks after the app's handlers, then cancel external navigation.
+async function captureWebLinks(browser: Browser, scope: 'dialog' | '.board-card') {
+  await browser.evaluate(() => {
+    document.addEventListener('click', event => {
+      const link = (event.target as Element).closest('a');
+      if (!link || event.defaultPrevented) return;
+      event.preventDefault();
+      document.body.dataset.followed = JSON.stringify([link.href, link.target, link.rel]);
+    });
+    return null;
+  });
+  return async (href: string) => {
+    await browser.evaluate(() => { delete document.body.dataset.followed; return null; });
+    await browser.locator(`${scope} a[href="${href}"]`).click();
+    expect(await browser.evaluate(() => document.body.dataset.followed ?? null))
+      .toBe(JSON.stringify([href, '_blank', 'noopener noreferrer']));
+  };
+}
+
+test('bare URLs, GitHub PRs and Markdown links work throughout an issue, only over HTTP(S)', async ({ browser, screen, scenario }) => {
+  const pr = 'https://github.com/aviarytech/boop/pull/123';
+  const docs = 'http://example.test/docs';
+  const card = 'https://example.test/card';
+  const report = 'https://example.test/report';
+  await scenario.open('/list/lists:mocklist0?card=items%3Amockitem0', {
+    ...BOARD, lists: 1,
+    items: [{ ...BOARD.items[0], url: card, description: `Read ${docs}. [mail](mailto:a@example.test) [data](data:text/plain,x)` }],
+    comments: [{ itemId: 'items:mockitem0', agentName: 'Loupe',
+      text: `See ${pr} and [report](${report}). [local](/settings) [script](javascript:alert) [ftp](ftp://example.test)` }],
+  });
+  await expect(screen.getByRole('region', 'Activity').getByRole('link', pr)).toBeVisible();
+  const follow = await captureWebLinks(browser, 'dialog');
+  for (const href of [docs, card, pr, report]) await follow(href);
+  await expect(browser.locator('dialog a')).toHaveCount(4);
+  await expect(screen.getByRole('button', 'Edit description')).toBeVisible();
+});
+
+test('card URLs and PR chips work in both densities and ignore the click after a drag', async ({ browser, screen, scenario }) => {
+  const pr = 'https://github.com/aviarytech/boop/pull/123';
+  const title = 'https://a.test/';
+  const request = 'http://b.test/info';
+  const site = 'https://example.test/card';
+  const groceryAisle = 'waiting-on-me';
+  await browser.setViewport({ width: 1280, height: 860 });
+  await openList(scenario, screen, {
+    itemViewMode: 'board',
+    itemCategories: [{ id: groceryAisle, name: 'Waiting on me', order: 0, emoji: '👋' }, COLUMNS[2]],
+    items: [
+      { name: `See ${title}.`, url: pr, groceryAisle, needsBrianTo: `Read (${request}).` },
+      { name: 'More info', url: site, groceryAisle },
+      { name: 'No link', url: 'data:text/plain,x', groceryAisle },
+    ],
+  });
+  const follow = await captureWebLinks(browser, '.board-card');
+  await expect(screen.getByRole('link', 'Pull request boop #123')).toBeVisible();
+  const point = await centreOf(browser, '.board-card a[aria-label^="Pull request"]');
+  await drag(browser, point, { x: point.x + 12, y: point.y });
+  expect(await browser.evaluate(() => document.body.dataset.followed ?? null)).toBe(null);
+  // Escape cancels the drag while the pointer is still held over the link.
+  await browser.mouse.move(point.x, point.y);
+  await browser.mouse.down();
+  await browser.mouse.move(point.x + 12, point.y);
+  await expect(browser.locator('.board-lift')).toHaveCount(1);
+  await browser.keyboard.press('Escape');
+  await expect(browser.locator('.board-lift')).toHaveCount(0);
+  await browser.mouse.up();
+  expect(await browser.evaluate(() => document.body.dataset.followed ?? null)).toBe(null);
+  for (const compact of [false, true]) {
+    if (compact) await screen.getByRole('button', /Density: Comfortable/).click();
+    await expect(browser.locator('.board-card a')).toHaveCount(4);
+    for (const href of [pr, title, request, site]) await follow(href);
+    await expect(screen.getByRole('dialog')).not.toBeVisible();
+  }
 });

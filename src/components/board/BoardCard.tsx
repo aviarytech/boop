@@ -7,11 +7,11 @@ import { botLabel } from "../../../shared/boardBots";
  * tabIndex -1: the board has one roving tab stop (§7.3), and X / M reach them.
  */
 
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { useCardStatus } from "./useCardStatus";
 import { Icon } from "../ui/Icon";
 import { Stamp } from "../Stamp";
-import { cardLabel, dueChip, linkChip, assigneesOf, type BoardItem } from "./boardModel";
+import { cardLabel, dueChip, linkChip, webUrl, assigneesOf, type BoardItem } from "./boardModel";
 
 export type Density = "comfortable" | "compact";
 
@@ -78,6 +78,43 @@ export function ColumnAge({ status }: { status: NonNullable<ReturnType<typeof us
 
 const CHIP = "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[12px] font-medium tabular-nums whitespace-nowrap";
 
+function CardLink({ href, label, className, children }: {
+  href: string; label?: string; className: string; children: ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={label}
+      tabIndex={-1}
+      className={`board-card-raised board-focus pointer-events-auto ${className}`}
+    >
+      {children}
+    </a>
+  );
+}
+
+// Titles and requests are plain text. Keep their punctuation outside the link.
+function CardText({ text }: { text: string }) {
+  const parts: ReactNode[] = [];
+  let end = 0;
+  for (const match of text.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi)) {
+    if (match.index && /[:/@]/.test(text[match.index - 1])) continue;
+    const raw = match[0].replace(/[.,;:!?\]}]+$/, "");
+    const label = raw.endsWith(")") && !raw.includes("(") ? raw.replace(/\)+$/, "") : raw;
+    const url = webUrl(/^www\./i.test(label) ? `https://${label}` : label);
+    if (!url) continue;
+    parts.push(text.slice(end, match.index), (
+      <CardLink key={match.index} href={url.href} className="text-[var(--boop-accent-deep)] underline">
+        {label}
+      </CardLink>
+    ));
+    end = match.index + label.length;
+  }
+  return parts.length ? <>{parts}{text.slice(end)}</> : text;
+}
+
 interface BoardCardProps {
   item: BoardCardItem;
   columnName: string;
@@ -138,7 +175,7 @@ export const BoardCard = memo(function BoardCard({
   const high = item.priority === "high";
   const compact = density === "compact";
   const done = item.checked;
-  const hasChips = !!(link || high || due || (progress && progress.total > 0) || tagList.length > 0);
+  const hasChips = !!link || (!compact && (high || due || (progress && progress.total > 0) || tagList.length > 0));
 
   return (
     <li
@@ -147,6 +184,7 @@ export const BoardCard = memo(function BoardCard({
         compact ? "py-2.5 pl-2 pr-2.5" : "pt-2.5 pb-2.5 pl-2 pr-2.5"
       } ${isSource ? "is-source" : ""} ${isPicked ? "is-picked" : ""} ${canEdit && !done ? "cursor-grab" : ""}`}
       onPointerDown={onPointerDown}
+      onDragStart={canEdit && !done ? event => event.preventDefault() : undefined}
       style={{ touchAction: "manipulation" }}
     >
       {/* Only the box and its padding toggle Done. The rest of the gutter opens the card. */}
@@ -172,8 +210,7 @@ export const BoardCard = memo(function BoardCard({
 
       <button
         type="button"
-        className={`board-card-body min-w-0 text-left text-[14.5px] leading-[1.3] ${done ? "text-[var(--boop-muted)]" : "text-[var(--boop-ink)]"}`}
-        style={{ fontWeight: 540 }}
+        className="board-card-body absolute inset-0 rounded-xl"
         tabIndex={tabbable ? 0 : -1}
         aria-label={[label, status?.label, status?.needs && `${needsLabel} ${status.needs}`].filter(Boolean).join(" ")}
         title={item.name}
@@ -181,15 +218,14 @@ export const BoardCard = memo(function BoardCard({
         onKeyDown={onKeyDown}
         onFocus={onFocus}
         onBlur={onBlur}
+      />
+      <span
+        className={`pointer-events-none min-w-0 break-words text-[14.5px] leading-[1.3] ${compact ? "line-clamp-1" : "line-clamp-2"} ${done ? "text-[var(--boop-muted)]" : "text-[var(--boop-ink)]"}`}
+        style={{ fontWeight: 540 }}
       >
-        <span className={`${compact ? "line-clamp-1" : "line-clamp-2"} break-words`}>
-          {item.name}
-          {compact && link?.kind === "pr" && (
-            <span className="ml-1.5 font-mono text-[11.5px] text-[var(--boop-muted)]">#{link.number}</span>
-          )}
-          {compact && high && <span className="ml-1 text-[var(--danger-ink)]">▲</span>}
-        </span>
-      </button>
+        <CardText text={item.name} />
+        {compact && high && <span className="ml-1 text-[var(--danger-ink)]">▲</span>}
+      </span>
 
       <span className="flex items-center gap-1 pl-1" aria-hidden="true">
         {done && item.checkedByDid ? (
@@ -200,48 +236,43 @@ export const BoardCard = memo(function BoardCard({
       </span>
 
       {status && (
-        <div aria-hidden="true" className="pointer-events-none col-start-2 col-end-4 mt-1.5 min-w-0 pr-7 [overflow-wrap:anywhere]">
+        <div className="pointer-events-none col-start-2 col-end-4 mt-1.5 min-w-0 pr-7 [overflow-wrap:anywhere]">
           {status.needs && (
             <div className="mb-1.5 text-[13px] leading-snug text-[var(--boop-ink)]">
-              <strong className="font-semibold text-[var(--boop-accent-deep)]">{needsLabel}</strong>{" "}{status.needs}
+              <strong className="font-semibold text-[var(--boop-accent-deep)]">{needsLabel}</strong>{" "}<CardText text={status.needs} />
             </div>
           )}
-          <ColumnAge status={status} />
+          <span aria-hidden="true"><ColumnAge status={status} /></span>
         </div>
       )}
 
-      {!compact && hasChips && (
+      {hasChips && (
         <div className="col-start-2 col-end-4 mt-1.5 flex flex-wrap items-center gap-1.5 pr-7" aria-hidden={!link}>
           {link && (
-            <a
+            <CardLink
               href={link.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              tabIndex={-1}
-              data-no-drag
-              onClick={(e) => e.stopPropagation()}
-              aria-label={link.kind === "pr" ? `Pull request ${link.label}` : `Link to ${link.label}`}
-              className={`board-card-raised board-focus ${CHIP} text-[var(--boop-muted)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:text-[var(--boop-ink)] ${
+              label={link.kind === "pr" ? `Pull request ${link.label}` : `Link to ${link.label}`}
+              className={`${CHIP} text-[var(--boop-muted)] shadow-[inset_0_0_0_1px_var(--boop-line)] hover:text-[var(--boop-ink)] ${
                 link.kind === "pr" ? "font-mono text-[11.5px]" : ""
               }`}
             >
               <Icon name={link.kind === "pr" ? "pullRequest" : "link"} className="h-3 w-3 flex-none" />
               <span className="max-w-[9rem] truncate">{link.label}</span>
-            </a>
+            </CardLink>
           )}
-          {tagList.map((tag) => (
+          {!compact && tagList.map((tag) => (
             <span key={tag.id} data-card-tag className={`${CHIP} pointer-events-none text-[var(--boop-muted)] shadow-[inset_0_0_0_1px_var(--boop-line)]`}>
               <span className="h-2 w-2 flex-none rounded-full" style={{ backgroundColor: tag.color }} />
               <span className="max-w-[8rem] truncate">{tag.name}</span>
             </span>
           ))}
-          {high && (
+          {!compact && high && (
             <span className={`${CHIP} pointer-events-none bg-[var(--danger-soft)] text-[var(--danger-ink)]`}>
               <Icon name="chevronUp" className="h-3 w-3" strokeWidth={2.5} />
               High
             </span>
           )}
-          {due && (
+          {!compact && due && (
             <span
               className={`${CHIP} pointer-events-none ${
                 due.tone === "today"
@@ -255,7 +286,7 @@ export const BoardCard = memo(function BoardCard({
               {due.label}
             </span>
           )}
-          {progress && progress.total > 0 && (
+          {!compact && progress && progress.total > 0 && (
             <span className={`${CHIP} pointer-events-none px-0.5 ${progress.done === progress.total ? "text-[var(--boop-accent-ink)]" : "text-[var(--boop-muted)]"}`}>
               <span className="relative h-1 w-[22px] overflow-hidden rounded-full bg-[var(--boop-line)]">
                 <span className="absolute inset-y-0 left-0 rounded-full bg-[var(--boop-accent)]" style={{ width: `${(progress.done / progress.total) * 100}%` }} />
