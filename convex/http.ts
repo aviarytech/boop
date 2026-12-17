@@ -30,6 +30,7 @@ import { didResourceHandler } from "./didResourcesHttp";
 import { assignItem as assignItemHttp, unassignItem as unassignItemHttp, getItemAssignees as getItemAssigneesHttp } from "./assigneesHttp";
 import { heartbeat as presenceHeartbeatHttp, listPresence as listPresenceHttp } from "./presenceHttp";
 import { getListActivity as getListActivityHttp } from "./activityHttp";
+import { githubWebhook } from "./githubWebhook";
 import { stripeWebhook, createCheckout, createPortal, getSubscription } from "./billingHttp";
 import { resolveSiteHost, resolveSiteAsset } from "./sitesHttp";
 import { createApiKey, listApiKeys, revokeApiKey } from "./apiKeysHttp";
@@ -466,6 +467,8 @@ http.route({ path: "/api/presence/list", method: "OPTIONS", handler: corsHandler
 // --- Activity endpoints ---
 http.route({ path: "/api/activity/list", method: "POST", handler: getListActivityHttp });
 http.route({ path: "/api/activity/list", method: "OPTIONS", handler: corsHandler });
+
+http.route({ path: "/api/github/webhook", method: "POST", handler: githubWebhook });
 
 // --- Billing endpoints ---
 http.route({ path: "/api/stripe/webhook", method: "POST", handler: stripeWebhook });

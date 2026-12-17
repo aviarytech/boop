@@ -7,6 +7,7 @@
 
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { githubEvent } from "./lib/githubEvent";
 
 // The authenticated session or specific API key that acted (#236). Absent on system
 // rows and on rows written before credential attribution existed.
@@ -16,6 +17,19 @@ const actingCredential = v.optional(v.object({
 }));
 
 export default defineSchema({
+  // A receipt and its board edits commit together. Never retain webhook bodies.
+  githubDeliveries: defineTable({
+    delivery: v.string(),
+    digest: v.string(),
+  }).index("by_delivery", ["delivery"]).index("by_digest", ["digest"]),
+
+  // Only the projected board changes waiting for a card. The implicit
+  // _creationTime suffix on this index preserves delivery order per URL.
+  githubPendingEvents: defineTable({
+    listId: v.id("lists"),
+    change: githubEvent,
+  }).index("by_list_url", ["listId", "change.url"]),
+
   listInvitations: defineTable({
     listId: v.id("lists"), ownerId: v.id("users"), email: v.string(),
     role: v.union(v.literal("viewer"), v.literal("editor")),

@@ -49,6 +49,82 @@ same `403` response to avoid disclosing private resource existence.
 
 ## Endpoints
 
+### GitHub board webhook
+
+`POST /api/github/webhook` accepts JSON from GitHub repository webhooks.
+Configure `GITHUB_WEBHOOK_LIST_ID` with the target board's list ID and
+`GITHUB_WEBHOOK_SECRET` with a dedicated random secret in Convex. Use the same
+secret in the GitHub webhook settings, keep SSL verification on, and select
+`pull_request`, `pull_request_review`, `issue_comment`,
+`pull_request_review_comment` and `issues`. The allowed repositories under
+`aviarytech` are `1keep`, `originals.build`, `originals-print`, `boop`,
+`didwebvh`, `cipps`, `hub`, `aviary.tech`, `i.am` and `originals-spec`.
+All senders count. Only connect repositories whose titles, review text and
+comments can be shared with everyone on the board.
+
+The endpoint uses [GitHub's signature scheme](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries).
+It verifies `X-Hub-Signature-256` over the original body bytes using HMAC-SHA256
+before parsing. A session or API key cannot replace the signature. It requires
+`X-GitHub-Event` and `X-GitHub-Delivery`. The delivery ID and SHA-256 body digest
+are stored with the board changes in one transaction. Either match suppresses
+a repeat. No webhook payload is stored in the receipt.
+
+Only top-level cards on the board are matched, including completed ones. A card
+belongs to a PR or issue when its URL is that GitHub link; a link in a
+description never counts, so a card can mention a follow-up or the PR it
+replaces safely. When several cards carry the link, cards people or agents made
+win over cards GitHub filed, then open cards win over done ones. If more than
+one is still left, none of them changes and each gets the event's comment with a
+note to keep the link on one card. A card with no GitHub link also matches by
+`#N` in its name when it carries the repository's tag and it is the only such
+card. That fallback is off for a tag two repositories share.
+
+Each repository files under one board tag, matched without regard to case:
+
+| Repository | Tag |
+|---|---|
+| `1keep` | `1Keep` |
+| `originals.build`, `originals-spec` | `Originals` |
+| `originals-print` | `Print` |
+| `boop` | `Boop` |
+| `cipps` | `CIPPS` |
+| `hub` | `Hub` |
+| `aviary.tech`, `didwebvh`, `i.am` | same as the name |
+
+| GitHub event | Board effect |
+|---|---|
+| PR or issue opened | After 10 minutes, if no card links it yet, create one with URL and repo tag in `in-review` for a PR or `planning` for an issue. This leaves time for an agent to link its own card. Skip PR creation for bodies containing `Generated with [Claude Code]` or `Co-Authored-By: Claude`. |
+| PR merged or closed without merging | Comment and check off a merge. Comment and move an unmerged closure to `held`. |
+| PR reopened | Comment, uncheck and move to `in-review`. |
+| Review approved | Comment. Move only from `in-review` to `other` (Ready to merge). |
+| Changes requested | Comment with up to 600 characters of review text and move to `in-progress`. |
+| New issue, PR conversation, inline or review summary comment | Add up to 600 characters and the GitHub permalink. |
+| Issue closed or reopened | Comment and check or uncheck in place. |
+
+Only a reopen can move a completed card. A late review or closure on a
+merged PR adds a comment and leaves the card in place.
+
+During the ten-minute wait, Boop queues mapped changes for that board and
+GitHub URL in delivery order. If someone links a card, the next update or
+the timer applies those changes to it. Otherwise the timer files the card
+and applies the changes, including comments, reviews, merges and closures.
+Boop removes each queued change as it applies it. Without a matching card
+or a pending opening, events are ignored.
+
+Every move, check, uncheck and creation writes an unsigned action record like a
+person's edit, with author `boop:system:github`, credential
+`{ "kind": "webhook", "id": "github" }`, and the board owner as the account.
+
+Comments use the system author `GitHub`, name the sender and never fire the
+owner reply webhook. New commits (`synchronize`) and other unmapped events are silent.
+
+A signed ping, successful delivery, duplicate or ignored event returns `204`.
+Missing or invalid signatures return `401`. Malformed JSON or missing event or
+delivery headers return `400` after authentication. Check configuration or
+storage on a `5xx` and redeliver from GitHub after correcting it. To verify setup,
+check a ping and then a comment on a linked test card. Redelivering that comment
+should leave exactly one copy.
+
 ### Lists
 
 #### Get All Lists
