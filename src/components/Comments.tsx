@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "../lib/authenticatedConvex";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { IssueMarkdown } from "./board/IssueMarkdown";
 import { useSettings } from "../hooks/useSettings";
 
 interface CommentsProps {
@@ -123,9 +124,13 @@ export function Comments({ itemId, canEdit, variant = "details", offline = false
                     <span>•</span>
                     <span>{formatRelativeTime(comment.createdAt)}</span>
                   </div>
-                  <p className="text-sm text-[var(--boop-ink)] whitespace-pre-wrap break-words">
-                    {comment.text}
-                  </p>
+                  {variant === "activity" ? (
+                    <IssueMarkdown text={comment.text} compact />
+                  ) : (
+                    <p className="text-sm text-[var(--boop-ink)] whitespace-pre-wrap break-words">
+                      {comment.text}
+                    </p>
+                  )}
                 </div>
                 {canEdit && variant === "details" && (
                   <button

@@ -100,6 +100,8 @@ async function seed(options) {
     _id: `items:mockitem${i}`, _creationTime: i + 1, listId: 'lists:mocklist0',
     name: item.name, checked: item.checked ?? false, createdByDid: user.did,
     createdAt: i + 1, updatedAt: item.updatedAt ?? i + 1, order: item.order ?? i,
+    ...(item.description !== undefined ? { description: item.description } : {}),
+    ...(item.url !== undefined ? { url: item.url } : {}),
     ...(item.columnEnteredAt !== undefined ? { columnEnteredAt: item.columnEnteredAt } : {}),
     ...(item.needsBrianTo ? { needsBrianTo: item.needsBrianTo } : {}),
     ...(item.groceryAisle ? { groceryAisle: item.groceryAisle } : {}),

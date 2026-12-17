@@ -464,8 +464,9 @@ html {
   outline: none;
 }
 
-/* Improved button press effect */
-button:active:not(:disabled), 
+/* A transform on the card body would shrink its absolute ::after hit area
+   to the title while pressed, so releasing on the padding loses the click. */
+button:active:not(:disabled):not(.board-card-body),
 [role="button"]:active:not(:disabled) {
   transform: scale(0.98);
 }

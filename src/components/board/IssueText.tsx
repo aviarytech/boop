@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { IssueMarkdown } from "./IssueMarkdown";
 import { showGlobalToast } from "../../lib/toast";
 
 interface Props {
@@ -50,6 +51,30 @@ export function IssueText({ label, value, placeholder, multiline, required, read
   }, [readOnly]);
 
   const start = useRef({ value, onSave });
+  if (multiline && (readOnly || (draft === undefined && value.trim()))) {
+    return (
+      <div>
+        <div className="mb-2 flex items-center justify-between text-sm font-semibold">
+          <span>{label}</span>
+          {!readOnly && (
+            <button
+              type="button"
+              aria-label={`Edit ${label.toLowerCase()}`}
+              className="board-focus min-h-11 rounded-lg px-3 text-[var(--boop-accent-deep)] hover:bg-[var(--boop-panel)]"
+              onClick={() => {
+                start.current = { value, onSave };
+                setDraft(value);
+              }}
+            >
+              Edit
+            </button>
+          )}
+        </div>
+        {value.trim() ? <IssueMarkdown text={value} /> : <p className="text-[var(--boop-dim)]">{placeholder}</p>}
+      </div>
+    );
+  }
+
   const text = draft ?? value;
   return (
     <div>
@@ -57,6 +82,7 @@ export function IssueText({ label, value, placeholder, multiline, required, read
         <span aria-hidden className="invisible col-start-1 row-start-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{text || placeholder} </span>
         <textarea
           aria-label={label}
+          autoFocus={multiline && draft !== undefined}
           placeholder={placeholder}
           readOnly={readOnly || saving}
           required={required}
