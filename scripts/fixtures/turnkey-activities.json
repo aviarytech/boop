@@ -1,5 +1,5 @@
 {
- "$comment": "Turnkey activity types with their documented kind, resource and action, copied from https://docs.turnkey.com/concepts/policies/language (sections Activity resources and actions, Activity types by resource and action, Activity kinds) on 18 Dec 2026. resource/action is null where the docs list a kind but no resource row; an older version takes the resource and action of the newest version of its kind. Used only by scripts/turnkey-custody.test.mjs.",
+ "$comment": "Turnkey activity types with their documented kind, resource and action, copied from https://docs.turnkey.com/concepts/policies/language (sections Activity resources and actions, Activity types by resource and action, Activity kinds) on 18 Dec 2026. resource/action is null where the docs list a kind but no resource row; an older version takes the resource and action of the newest version of its kind. Used only by scripts/turnkey-custody.test.mjs. Four types the page names only outside those tables (CREATE_READ_ONLY_SESSION, RECOVER_USER, EXPORT_SECRETS, ETH_UNDELEGATE_7702) are added with null resource and action; MFA_POLICY and SESSION_PROFILE activities also have no documented resource row.",
  "resources": [
   "AUTH",
   "AUTH_PROXY",
@@ -137,6 +137,11 @@
    "kind": "CREATE_PRIVATE_KEY_TAG",
    "resource": "PRIVATE_KEY",
    "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_READ_ONLY_SESSION": {
+   "kind": "CREATE_READ_ONLY_SESSION",
+   "resource": null,
+   "action": null
   },
   "ACTIVITY_TYPE_CREATE_READ_WRITE_SESSION": {
    "kind": "CREATE_READ_WRITE_SESSION",
@@ -453,6 +458,11 @@
    "resource": "PRIVATE_KEY",
    "action": "SIGN"
   },
+  "ACTIVITY_TYPE_ETH_UNDELEGATE_7702": {
+   "kind": "ETH_UNDELEGATE_7702",
+   "resource": null,
+   "action": null
+  },
   "ACTIVITY_TYPE_EXECUTE_SWAP": {
    "kind": "EXECUTE_SWAP",
    "resource": null,
@@ -477,6 +487,11 @@
    "kind": "EXPORT_PRIVATE_KEY",
    "resource": "PRIVATE_KEY",
    "action": "EXPORT"
+  },
+  "ACTIVITY_TYPE_EXPORT_SECRETS": {
+   "kind": "EXPORT_SECRETS",
+   "resource": null,
+   "action": null
   },
   "ACTIVITY_TYPE_EXPORT_WALLET": {
    "kind": "EXPORT_WALLET",
@@ -597,6 +612,11 @@
    "kind": "POST_TVC_QUORUM_KEY_SHARE",
    "resource": "TVC_DEPLOYMENT",
    "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_RECOVER_USER": {
+   "kind": "RECOVER_USER",
+   "resource": null,
+   "action": null
   },
   "ACTIVITY_TYPE_REMOVE_ORGANIZATION_FEATURE": {
    "kind": "REMOVE_ORGANIZATION_FEATURE",

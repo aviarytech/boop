@@ -149,6 +149,48 @@ test('the checker catches a deny that would block the OTP relay, and a missing c
   assert.throws(() => parse("activity.params.user_id == 'x'"), /unsupported field/);
 });
 
+// Loupe on #372 (round 2): with the catch-all in place every other test passes even if a named term is dropped.
+// This spec is written out here, not read from the policy file, and checks each term without the catch-all.
+test('each named resource, action and kind term denies on its own, from the policy that should own it', () => {
+  const AUTH = 'boop-api-user: deny parent-chosen-key and plaintext-code auth';
+  const KEYS = 'boop-api-user: deny credential, key and export changes';
+  const named = compiled.filter(p => p.policyName !== 'boop-api-user: deny everything else');
+  const expect = (activity, policy, label) => {
+    const got = outcome({ type: 'ACTIVITY_TYPE_SPEC_CHECK_V99', kind: 'SPEC_CHECK', action: 'UPDATE', resource: 'ORGANIZATION', ...activity }, named);
+    assert.equal(got.decision, 'DENY_EXPLICIT', label);
+    assert.ok(got.by.includes(policy), `${label} is denied by ${policy}, got ${got.by}`);
+  };
+  for (const resource of ['AUTH', 'RECOVERY']) expect({ resource }, AUTH, `resource ${resource}`);
+  for (const kind of ['INIT_OTP', 'VERIFY_OTP']) expect({ kind, resource: 'OTP', action: 'CREATE' }, AUTH, `kind ${kind}`);
+  for (const resource of ['CREDENTIAL', 'PRIVATE_KEY', 'POLICY', 'WALLET', 'USER', 'MFA_POLICY', 'SESSION_PROFILE', 'INVITATION', 'AUTH_PROXY', 'CONFIG']) {
+    expect({ resource }, KEYS, `resource ${resource}`);
+  }
+  for (const action of ['SIGN', 'EXPORT', 'IMPORT']) expect({ action }, KEYS, `action ${action}`);
+  // And the control: an activity no named term covers falls through to the default deny.
+  assert.equal(outcome({ type: 'ACTIVITY_TYPE_SPEC_CHECK_V99', kind: 'SPEC_CHECK', action: 'UPDATE', resource: 'ORGANIZATION' }, named).decision, 'DENY_IMPLICIT');
+});
+
+// The evaluator's own rules, from the policy language page (18 Dec 2026): && and || share one precedence and
+// group left to right; missing data is decided only by true || … or false && …; a deny that errors does not deny.
+test('the evaluator follows the documented operator and missing-data rules', () => {
+  const ev = (cond, activity = {}) => evaluate(parse(cond), activity);
+  const T = "activity.type == 'X'", F = "activity.type == 'Y'", M = "activity.resource == 'Z'"; // M: resource missing
+  const a = { type: 'X' };
+  assert.equal(ev(`${T} || ${M}`, a), true);
+  assert.equal(ev(`${M} || ${T}`, a), true);
+  assert.equal(ev(`${F} && ${M}`, a), false);
+  assert.equal(ev(`${M} && ${F}`, a), false);
+  assert.equal(ev(`${T} && ${M}`, a), MISSING);
+  assert.equal(ev(`${F} || ${M}`, a), MISSING);
+  assert.equal(ev(`${M} || ${F}`, a), MISSING);
+  // The docs' example: A || B && C groups as (A || B) && C, so a match on A alone does not match.
+  assert.equal(ev(`${T} || ${F} && ${F}`, a), false);
+  assert.equal(ev(`${T} || (${F} && ${F})`, a), true);
+  // A deny whose condition errors on missing data neither denies nor stops an allow.
+  const set = [{ effect: 'EFFECT_DENY', policyName: 'erroring deny', ast: parse(M) }, { effect: 'EFFECT_ALLOW', policyName: 'allow', ast: parse(T) }];
+  assert.deepEqual(outcome(a, set), { decision: 'ALLOW' });
+});
+
 test('every policy is scoped to the boop API user placeholder', () => {
   for (const policy of policies) assert.equal(policy.consensus, "approvers.any(user, user.id == '<BOOP_API_USER_ID>')");
 });

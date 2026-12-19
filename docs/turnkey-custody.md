@@ -232,12 +232,19 @@ change and deletes afterwards. Never use a root key copied into an environment.
    - Calls matched **only** by the new terms, to show those terms work on their
      own: `INIT_OAUTH2_AUTHENTICATE` (AUTH resource; policy 2),
      `CREATE_USER_TAG` with a throwaway name (USER resource; policy 3) and
-     `INIT_IMPORT_WALLET` for the API user itself (IMPORT action; policy 3).
+     `INIT_IMPORT_WALLET` for the API user itself (WALLET resource and IMPORT
+     action; policy 3. No documented activity has the IMPORT, SIGN or EXPORT
+     action on a resource policy 3 leaves out, so the action terms can't be
+     isolated live; the test checks them on their own).
      Each must show `OUTCOME_DENY_EXPLICIT` from the named policy, not only from
      policy 4. These are harmless if they succeed (a tag, an import bundle for
      the API user); delete anything that is created. If Turnkey rejects a call's
      parameters before evaluating policies, record that and move on.
    - Policy 4 shows `OUTCOME_DENY_EXPLICIT` on every refused call above.
+   - Policy 4 also takes away what Turnkey lets a user do to itself when no
+     policy decides: its own API keys, authenticators, MFA policy,
+     `RECOVER_USER` and `CREATE_READ_ONLY_SESSION`. Neither server uses these;
+     rotate the API users' keys with the root key, as in step 1.
    - `CREATE_POLICY_V3` accepts every term. If one is rejected, stop: don't
      drop terms on the live org without re-running the test.
 4. **Confirm the server no longer signs.** Nothing in Convex calls
