@@ -8,7 +8,6 @@
 
 import { listRows } from "../lib/listOrder";
 import { matchesItemId } from "../lib/optimisticItems";
-import { isLlmModeActive } from '../lib/storage';
 import React, { useState, useCallback, useRef, lazy, Suspense, useEffect, useMemo } from "react";
 import { useParams, useNavigate, useLocation, Link, Navigate } from "react-router-dom";
 import { useQuery, useMutation } from "../lib/authenticatedConvex";
@@ -68,7 +67,7 @@ export function ListView() {
   const navigate = useNavigate();
   const location = useLocation();
   const { did, legacyDid, isLoading: userLoading } = useCurrentUser();
-  const { haptic } = useSettings();
+  const { haptic, llmMode } = useSettings();
   const { scheduleItemsNotifications, isEnabled: notificationsEnabled } = useNotifications({ userDid: did });
 
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -82,8 +81,10 @@ export function ListView() {
   const [draggedItemId, setDraggedItemId] = useState<Id<"items"> | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<Id<"items"> | null>(null);
   const [selectedView, setViewMode] = useState<ViewMode>(() => new URLSearchParams(location.search).has("card") ? "board" : "list");
-  // LLM mode opens with Done expanded so every item is on screen; the toggle still works.
-  const [doneCollapsed, setDoneCollapsed] = useState(() => !isLlmModeActive());
+  // Keep each mode's fold state when switching appearance on an open list.
+  const standardDone = useState(true);
+  const llmDone = useState(false);
+  const [doneCollapsed, setDoneCollapsed] = llmMode ? llmDone : standardDone;
   // Store only IDs to avoid stale snapshots - we'll look up live items from the reactive items array
   const [selectedCalendarItemId, setSelectedCalendarItemId] = useState<Id<"items"> | null>(null);
   const itemsContainerRef = useRef<HTMLDivElement>(null);
@@ -742,9 +743,9 @@ export function ListView() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-shrink-0">
+          <div className="list-toolbar flex items-center gap-2 flex-shrink-0">
           {/* View toggle - compact on mobile */}
-          <div className="inline-flex items-center h-9 bg-[var(--boop-panel)] rounded-full p-0.5">
+          <div className="list-views inline-flex items-center h-9 bg-[var(--boop-panel)] rounded-full p-0.5">
             <button
               onClick={() => {
                 haptic('light');
@@ -760,6 +761,7 @@ export function ListView() {
                   : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]"
               }`}
               aria-label="Alphabetical view"
+              aria-pressed={viewMode === "list" && listSortMode === "alphabetical"}
               title="Alphabetical view (A-Z)"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -781,6 +783,7 @@ export function ListView() {
                   : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]"
               }`}
               aria-label="Categorized view"
+              aria-pressed={viewMode === "list" && listSortMode === "categorized"}
               title="Categorized view (grouped by category)"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -798,6 +801,7 @@ export function ListView() {
                   : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]"
               }`}
               aria-label="Calendar view"
+              aria-pressed={viewMode === "calendar"}
               title="Calendar view"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

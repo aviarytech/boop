@@ -591,7 +591,7 @@ button:active:not(:disabled):not(.board-card-body),
 }
 
 /* ───────────────────────── LLM mode ─────────────────────────
-   Opt-in appearance for computer-use agents (Settings → Theme → LLM, or
+   Opt-in appearance for computer-use agents (Settings → Appearance → LLM Mode, or
    ?appearance=llm for one tab). Display only: it shows what the page already
    has, more legibly. Goals: text an agent can read from a screenshot, states
    in words, labels on icon-only buttons, a stable frame with no motion. */
@@ -656,8 +656,8 @@ button:active:not(:disabled):not(.board-card-body),
   font-size: 12px;
   font-weight: 600;
   line-height: 1.1;
-  white-space: nowrap;
-  color: var(--boop-ink);
+  overflow-wrap: anywhere;
+  color: inherit;
 }
 
 /* Row actions print a short word; the accessible name keeps the item name. */
@@ -723,3 +723,29 @@ button:active:not(:disabled):not(.board-card-body),
 /* Board: headers wrap so injected labels never squeeze out the column name. */
 :root.llm .board-column > header { height: auto; min-height: 2.5rem; flex-wrap: wrap; row-gap: 0.25rem; padding-block: 0.25rem; }
 :root.llm .board-column > header h2 .truncate { white-space: normal; overflow: visible; text-overflow: clip; }
+
+/* Let labelled controls wrap instead of overflowing the clipped main pane. */
+:root.llm .list-toolbar,
+:root.llm .list-views,
+:root.llm .item-heading {
+  max-width: 100%;
+  flex-wrap: wrap;
+  height: auto;
+}
+:root.llm .list-views { border-radius: 12px; }
+:root.llm .list-views [aria-pressed="true"] { outline: 2px solid currentColor; }
+:root.llm .board-column > header h2 .truncate,
+:root.llm .board-card > :is(.line-clamp-1, .line-clamp-2) {
+  display: block;
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
+}
+/* Give the Move button a row of its own, outside the title's hit area. */
+:root.llm .board-card-more {
+  position: relative;
+  inset: auto;
+  grid-column: 2 / -1;
+  justify-self: end;
+  margin-top: 0.5rem;
+  opacity: 1;
+}

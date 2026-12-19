@@ -18,13 +18,12 @@ export function isIconOnlyButton(button: Element): boolean {
   return button.children.length === 1 && button.children[0].localName === 'svg';
 }
 
+function markButton(button: Element): void {
+  button.toggleAttribute(LLM_ICON_ATTR, isIconOnlyButton(button));
+}
+
 export function markIconOnlyButtons(root: ParentNode = document): void {
-  for (const button of root.querySelectorAll('button')) {
-    const iconOnly = isIconOnlyButton(button);
-    if (iconOnly !== button.hasAttribute(LLM_ICON_ATTR)) {
-      button.toggleAttribute(LLM_ICON_ATTR, iconOnly);
-    }
-  }
+  for (const button of root.querySelectorAll('button')) markButton(button);
 }
 
 /** While `enabled`, keeps the marks current as React adds and changes buttons. */
@@ -32,13 +31,18 @@ export function useLlmIconLabels(enabled: boolean): void {
   useEffect(() => {
     if (!enabled || typeof MutationObserver === 'undefined') return;
     markIconOnlyButtons();
-    let frame = 0;
-    const observer = new MutationObserver(() => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        markIconOnlyButtons();
-      });
+    // A keystroke or timer tick should not rescan a whole board.
+    const observer = new MutationObserver(records => {
+      for (const { target, addedNodes } of records) {
+        const element = target instanceof Element ? target : target.parentElement;
+        const button = element?.closest('button');
+        if (button) markButton(button);
+        for (const node of addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (node.matches('button')) markButton(node);
+          else if (node.childElementCount) markIconOnlyButtons(node);
+        }
+      }
     });
     // Our own attribute is not observed, so marking never re-triggers itself.
     observer.observe(document.body, {
@@ -46,7 +50,6 @@ export function useLlmIconLabels(enabled: boolean): void {
     });
     return () => {
       observer.disconnect();
-      if (frame) cancelAnimationFrame(frame);
       for (const button of document.querySelectorAll(`[${LLM_ICON_ATTR}]`)) button.removeAttribute(LLM_ICON_ATTR);
     };
   }, [enabled]);

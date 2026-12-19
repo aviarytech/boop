@@ -321,7 +321,7 @@ export const ListItem = memo(function ListItem({
           isSelectMode ? "" : "hover:bg-[color-mix(in_oklch,var(--boop-panel)_50%,transparent)] cursor-pointer"
         }`}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="item-heading flex items-center gap-1.5">
           {/* LLM mode: state and priority as words, not only colour or shape */}
           <span className="llm-only llm-tag" data-tone={item.checked ? "done" : "open"}>
             {item.checked ? "Done" : "Open"}

@@ -35,17 +35,19 @@ export type SortOption = 'name-asc' | 'name-desc' | 'newest' | 'oldest';
  * `?appearance=standard` turns that tab-only override off.
  */
 const LLM_SESSION_KEY = 'boop:llmModeSession';
-export const LLM_CLASS = 'llm';
+const LLM_CLASS = 'llm';
+let sessionFallback = false;
 
 function readLlmSession(): boolean {
   try {
     return sessionStorage.getItem(LLM_SESSION_KEY) === 'true';
   } catch {
-    return false;
+    return sessionFallback;
   }
 }
 
 function writeLlmSession(enabled: boolean): void {
+  sessionFallback = enabled;
   try {
     if (enabled) sessionStorage.setItem(LLM_SESSION_KEY, 'true');
     else sessionStorage.removeItem(LLM_SESSION_KEY);
@@ -56,9 +58,13 @@ function writeLlmSession(enabled: boolean): void {
 
 /** Reads `?appearance=` once at startup; only `llm` and `standard` do anything. */
 function applyAppearanceParam(): void {
-  const param = new URLSearchParams(window.location.search).get('appearance');
-  if (param === 'llm') writeLlmSession(true);
-  else if (param === 'standard') writeLlmSession(false);
+  const url = new URL(window.location.href);
+  const param = url.searchParams.get('appearance');
+  if (param !== 'llm' && param !== 'standard') return;
+  writeLlmSession(param === 'llm');
+  // Consume once before the router mounts. Reloading after Exit must stay out.
+  url.searchParams.delete('appearance');
+  window.history.replaceState(window.history.state, '', url.href);
 }
 
 /** Puts the html classes and data attribute in step with the two preferences. */
@@ -110,8 +116,11 @@ export async function getLlmMode(): Promise<boolean> {
 
 /** Saves LLM mode; turning it off also clears a tab-only `?appearance=llm`. */
 export async function setLlmMode(enabled: boolean, dark: boolean): Promise<void> {
-  if (!enabled) writeLlmSession(false);
+  const temporary = readLlmSession();
+  writeLlmSession(false);
   applyAppearance(dark, enabled);
+  // A tab-only visit and exit should leave an unset preference untouched.
+  if (!enabled && temporary && await storageAdapter.get(STORAGE_KEYS.LLM_MODE) !== 'true') return;
   await storageAdapter.set(STORAGE_KEYS.LLM_MODE, String(enabled));
 }
 

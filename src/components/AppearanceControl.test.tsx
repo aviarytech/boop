@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SettingsProvider, useSettings } from "../hooks/useSettings";
 import { LlmModeBanner, LlmModeSetting } from "./AppearanceControl";
-import { applyAppearance, initDarkMode, setDarkMode } from "../lib/storage";
+import { applyAppearance, initDarkMode, setDarkMode, setLlmMode } from "../lib/storage";
 
 const root = () => document.documentElement;
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)); });
@@ -48,6 +48,28 @@ describe("appearance storage", () => {
     window.history.replaceState(null, "", "/d?appearance=standard");
     initDarkMode();
     expect(root().classList.contains("llm")).toBe(false);
+  });
+
+  test("exiting a temporary mode survives reload and preserves the route", async () => {
+    window.history.replaceState({ idx: 3 }, "", "/d?card=123&appearance=llm#details");
+    initDarkMode();
+    expect(window.location.search).toBe("?card=123");
+    expect(window.location.hash).toBe("#details");
+    expect(window.history.state).toEqual({ idx: 3 });
+    initDarkMode();
+    expect(root().classList.contains("llm")).toBe(true);
+    await setLlmMode(false, true);
+    expect(localStorage.getItem("boop:llmMode")).toBeNull();
+    expect(sessionStorage.getItem("boop:llmModeSession")).toBeNull();
+    initDarkMode();
+    expect(root().classList.contains("llm")).toBe(false);
+  });
+
+  test("clearing the tab override respects a saved LLM preference", () => {
+    localStorage.setItem("boop:llmMode", "true");
+    window.history.replaceState(null, "", "/d?appearance=standard");
+    initDarkMode();
+    expect(root().classList.contains("llm")).toBe(true);
   });
 
   test("unknown appearance values are ignored", () => {
@@ -100,6 +122,7 @@ describe("LLM mode switch and banner", () => {
   afterEach(() => {
     act(() => reactRoot.unmount());
     container.remove();
+    reset();
   });
 
   const llmSwitch = () => container.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Toggle LLM mode"]')!;
@@ -137,6 +160,26 @@ describe("LLM mode switch and banner", () => {
     expect(root().classList.contains("llm")).toBe(false);
     expect(root().classList.contains("dark")).toBe(true);
     expect(darkSwitch().getAttribute("aria-checked")).toBe("true");
+  });
+
+  test("labels follow dynamic controls and disappear on exit", async () => {
+    await mount();
+    await act(async () => llmSwitch().click());
+    const panel = document.createElement("div");
+    panel.innerHTML = '<button aria-label="Options"><svg></svg></button>';
+    const button = panel.querySelector("button")!;
+    container.append(panel);
+    await flush();
+    expect(button.hasAttribute("data-llm-icon")).toBe(true);
+    button.append("Options");
+    await flush();
+    expect(button.hasAttribute("data-llm-icon")).toBe(false);
+    button.lastChild!.remove();
+    await flush();
+    expect(button.hasAttribute("data-llm-icon")).toBe(true);
+    await act(async () => llmSwitch().click());
+    expect(button.hasAttribute("data-llm-icon")).toBe(false);
+    panel.remove();
   });
 
   test("dark switch still saves while LLM mode is on and applies on exit", async () => {

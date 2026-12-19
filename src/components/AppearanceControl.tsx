@@ -25,8 +25,8 @@ export function LlmModeSetting() {
           <p className="font-medium text-[var(--boop-ink)]">LLM Mode</p>
           <p className="text-sm text-[var(--boop-muted)]" id="llm-mode-description">
             {llmMode
-              ? 'On: high contrast, labelled and dense for AI agents using the screen'
-              : 'Off. For AI agents using the screen; display only'}
+              ? 'High contrast and visible labels for AI agents using the screen.'
+              : 'For AI agents using the screen (display only).'}
           </p>
         </div>
       </div>
@@ -70,8 +70,8 @@ export function LlmModeBanner() {
       className="border-t border-[var(--boop-line)] bg-[var(--boop-panel)] text-[var(--boop-ink)]"
     >
       <div className="container mx-auto px-4 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-        <strong>LLM mode: on.</strong>
-        <span>Display only. Same data and permissions; nothing runs automatically.</span>
+        <strong>LLM mode</strong>
+        <span>Display only. Data and permissions stay the same.</span>
         <button
           type="button"
           onClick={() => setLlmMode(false)}

@@ -54,12 +54,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   // Load persisted settings from async storage on mount.
   useEffect(() => {
-    getDarkMode().then(setDarkModeState);
     // initDarkMode() applied classes from localStorage before render; native keeps
     // settings in Preferences, so line the LLM class up with the stored value.
     Promise.all([getDarkMode(), getLlmMode()]).then(([dark, llm]) => {
+      setDarkModeState(dark);
       setLlmModeState(llm);
-      if (llm !== isLlmModeActive()) applyAppearance(dark, llm);
+      applyAppearance(dark, llm);
     });
     getListSort().then(setListSortState);
     getHapticsEnabled().then(setHapticsEnabledState);

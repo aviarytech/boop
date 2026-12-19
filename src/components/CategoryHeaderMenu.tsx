@@ -126,6 +126,7 @@ export function CategoryHeaderMenu({
           haptic("light");
           setOpen((v) => !v);
         }}
+        data-llm-label="Options"
         aria-label={board ? `${category.name} column options` : `Edit ${category.name} category`}
         aria-haspopup="menu"
         aria-expanded={open}

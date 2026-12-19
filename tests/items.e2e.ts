@@ -41,6 +41,29 @@ test.describe("Item management", () => {
     ).toBeVisible({ timeout: 5000 });
   });
 
+  test("LLM mode reveals Done in place and restores the normal list on exit", async ({ screen, scenario }) => {
+    await openList(scenario, screen, { items: [
+      { name: "Bread", checked: false },
+      { name: "Milk", checked: true },
+    ] });
+    const milk = screen.getByRole("button", { name: "Uncheck Milk" });
+    const done = screen.getByRole("button", { name: /^Done/ });
+    await expect(done).toBeVisible();
+    await expect(milk).not.toBeVisible();
+
+    await screen.getByRole("button", { name: "Settings", exact: true }).click();
+    await screen.getByRole("switch", { name: "Toggle LLM mode" }).click();
+    await screen.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(milk).toBeVisible();
+    await done.click();
+    await expect(milk).not.toBeVisible();
+    await done.click();
+    await expect(milk).toBeVisible();
+    await screen.getByRole("button", { name: "Exit LLM mode" }).click();
+    await expect(milk).not.toBeVisible();
+    await expect(screen.getByRole("button", { name: "Check Bread" })).toBeVisible();
+  });
+
   test("removes an item", async ({ screen, scenario }) => {
     await openList(scenario, screen, { items: [{ name: "Eggs", checked: false }] });
 

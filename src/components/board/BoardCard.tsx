@@ -337,6 +337,7 @@ export const BoardCard = memo(function BoardCard({
           tabIndex={-1}
           data-no-drag
           aria-label={`Move ‘${item.name}’`}
+          data-llm-label="Move"
           aria-haspopup="menu"
           aria-expanded={!!menuOpen}
           onClick={(e) => {

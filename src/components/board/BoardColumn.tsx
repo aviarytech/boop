@@ -130,6 +130,7 @@ export function BoardColumn({
               onOpenComposer("top");
             }}
             aria-label={`Add card to ${category.name}`}
+            data-llm-label="Add"
             className="board-focus relative inline-flex h-7 w-7 flex-none items-center justify-center rounded-lg text-[var(--boop-muted)] transition-colors before:absolute before:-inset-2 before:content-[''] hover:bg-[var(--boop-card)] hover:text-[var(--boop-ink)]"
           >
             <Icon name="plus" className="h-4 w-4" />
