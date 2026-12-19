@@ -101,6 +101,7 @@ async function seed(options) {
     name: item.name, checked: item.checked ?? false, createdByDid: user.did,
     createdAt: i + 1, updatedAt: item.updatedAt ?? i + 1, order: item.order ?? i,
     ...(item.description !== undefined ? { description: item.description } : {}),
+    ...(item.priority ? { priority: item.priority } : {}),
     ...(item.url !== undefined ? { url: item.url } : {}),
     ...(item.columnEnteredAt !== undefined ? { columnEnteredAt: item.columnEnteredAt } : {}),
     ...(item.needsBrianTo ? { needsBrianTo: item.needsBrianTo } : {}),
