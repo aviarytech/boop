@@ -24,6 +24,7 @@ import {
   formatKeyPrefix,
   sanitizeScopes,
   AGENT_SCOPES,
+  DEFAULT_AGENT_SCOPES,
 } from "./lib/apiKeyHelpers";
 
 type UserInfo = { did?: string } | null;
@@ -67,10 +68,8 @@ export const createApiKey = httpAction(async (ctx, request) => {
     }
     // Never trust caller-supplied scopes: strip "*"/unknown so a key can't be
     // minted with more authority than the agent surface grants.
-    const scopes =
-      Array.isArray(body.scopes) && body.scopes.length > 0
-        ? sanitizeScopes(body.scopes)
-        : [...AGENT_SCOPES];
+    const requested = body.scopes === undefined ? [...DEFAULT_AGENT_SCOPES] : body.scopes;
+    const scopes = Array.isArray(requested) ? sanitizeScopes(requested) : [];
     if (scopes.length === 0) {
       return errorResponse(
         request,

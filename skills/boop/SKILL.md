@@ -82,7 +82,7 @@ board, and `tags` (names; on a team board, the project, e.g. `["1Keep"]`).
 New items go to the top (of their column, on a board). Sub-items have no
 column.
 
-To turn a list into a board: `POST /api/lists/board/setup` with
+Board setup requires `lists:write`. Use `POST /api/lists/board/setup` with
 `{ listId, columns: [{ name, emoji }] }`. Only when the person asked; it is
 refused (`400`) on a note and on a list that already has its own columns.
 

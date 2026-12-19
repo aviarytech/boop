@@ -7,13 +7,13 @@
  * Only the SHA-256 hash of a key is ever persisted; the raw key is shown once.
  */
 
+import { AGENT_SCOPES } from "../../shared/agentScopes";
+export { AGENT_SCOPES, DEFAULT_AGENT_SCOPES } from "../../shared/agentScopes";
+
 const KEY_PREFIX = "pa_live_";
 const KEY_ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const KEY_BODY_LENGTH = 40;
-
-/** Scopes granted to agent API keys by default. */
-export const AGENT_SCOPES = ["lists:read", "items:read", "items:write"] as const;
 
 /**
  * Generate a fresh raw API key: "pa_live_" + 40 chars of [A-Za-z0-9].

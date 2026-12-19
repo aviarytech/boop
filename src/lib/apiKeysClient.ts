@@ -117,9 +117,10 @@ export async function revokeApiKey(options: ClientOptions, keyId: string): Promi
   await call(options, `/api/v1/keys?${new URLSearchParams({ keyId })}`, { method: "DELETE" }, "Couldn't revoke the key. Try again.");
 }
 
-/** Human labels for the three agent scopes, in AGENT_SCOPES order. */
+/** Human labels for agent scopes, in AGENT_SCOPES order. */
 export const SCOPE_LABELS: Record<AgentScope, string> = {
-  "lists:read": "Read your lists",
+  "lists:read": "Read your lists and notes",
   "items:read": "Read items",
-  "items:write": "Add and update items",
+  "items:write": "Add, edit and delete items",
+  "lists:write": "Create, edit and delete lists and notes",
 };

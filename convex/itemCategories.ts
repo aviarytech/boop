@@ -1,4 +1,5 @@
 import { enterColumn } from "../shared/boardCard";
+import { hasScope } from "./lib/apiKeyHelpers";
 import { actorMutation } from "./lib/authenticated";
 /**
  * Mutations for a list's item categories.
@@ -62,7 +63,7 @@ async function persist(
 
 export const { public: addListCategory, internal: addListCategoryInternal } = actorMutation({
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: { ...editorArgs, name: v.string(), emoji: v.string() },
   handler: async (ctx, args) => {
     const set = await loadEditableSet(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid);
@@ -72,7 +73,7 @@ export const { public: addListCategory, internal: addListCategoryInternal } = ac
 
 export const { public: renameListCategory, internal: renameListCategoryInternal } = actorMutation({
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: { ...editorArgs, categoryId: v.string(), name: v.string() },
   handler: async (ctx, args) => {
     const set = await loadEditableSet(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid);
@@ -82,7 +83,7 @@ export const { public: renameListCategory, internal: renameListCategoryInternal 
 
 export const { public: setListCategoryEmoji, internal: setListCategoryEmojiInternal } = actorMutation({
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: { ...editorArgs, categoryId: v.string(), emoji: v.string() },
   handler: async (ctx, args) => {
     const set = await loadEditableSet(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid);
@@ -92,7 +93,7 @@ export const { public: setListCategoryEmoji, internal: setListCategoryEmojiInter
 
 export const { public: moveListCategory, internal: moveListCategoryInternal } = actorMutation({
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     ...editorArgs,
     categoryId: v.string(),
@@ -106,7 +107,7 @@ export const { public: moveListCategory, internal: moveListCategoryInternal } = 
 
 export const { public: deleteListCategory, internal: deleteListCategoryInternal } = actorMutation({
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: { ...editorArgs, categoryId: v.string() },
   handler: async (ctx, args) => {
     const set = await loadEditableSet(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid);
@@ -128,7 +129,7 @@ export const { public: deleteListCategory, internal: deleteListCategoryInternal 
     }
 
     await persist(ctx, args.listId, next);
-    return { reassigned };
+    return hasScope(ctx.actor.scopes, "items:read") ? { reassigned } : {};
   },
 });
 
@@ -146,7 +147,7 @@ export const { public: deleteListCategory, internal: deleteListCategoryInternal 
  */
 export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutation({
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     ...editorArgs,
     columns: v.array(v.object({ name: v.string(), emoji: v.string() })),
@@ -193,7 +194,8 @@ export const { public: setUpBoard, internal: setUpBoardInternal } = actorMutatio
       boardSetUpAt: now,
       ...(isOwner ? { itemViewMode: "board" as const } : {}),
     });
-    // The whole set, Other last: POST /api/lists/board/setup returns it as is.
+    // The final columns reveal existing aisles in use, and the counts reveal item state.
+    if (!hasScope(ctx.actor.scopes, "items:read")) return { isBoard: true };
     return { filed, kept: open.length - filed, isBoard: true, columns: set.map(({ id, name, emoji, order }) => ({ id, name, emoji, order })) };
   },
 });

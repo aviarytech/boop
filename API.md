@@ -38,7 +38,7 @@ X-API-Key: pa_live_...
 API keys are long-lived credentials scoped to specific actions. Mint one with a
 JWT session (see [Agent API v1](#agent-api-v1)). When an `X-API-Key` header is
 present it takes precedence over the `Authorization` header. Keys carry scopes
-(`lists:read`, `items:read`, `items:write`); a request missing the required
+(`lists:read`, `items:read`, `items:write`, `lists:write`). A request missing the required
 scope returns `403`. JWT sessions have full access.
 
 The authenticated-boundary cutover distinguishes `401` (missing, invalid, expired,
@@ -310,7 +310,9 @@ calls these endpoints with the session's JWT.
 
 - `POST /api/v1/keys` — create a key.
   - body: `{ "label": "CI Agent", "scopes": ["lists:read","items:read","items:write"] }`
-  - `scopes` is optional and defaults to `["lists:read","items:read","items:write"]`.
+  - Omitting `scopes` now creates a read-only key with `["lists:read","items:read"]`.
+    Specify each write scope explicitly. An empty array, a non-array or an array
+    with no recognized scope returns 400. Unknown scopes and `*` are discarded.
   - response: `{ "id": "...", "key": "pa_live_...", "prefix": "pa_live_..." }`
   - The raw `key` is returned **once** and never stored — save it immediately.
 - `GET /api/v1/keys` — list your active keys.
@@ -353,12 +355,22 @@ calls these endpoints with the session's JWT.
 
 ### Writes (JWT or `X-API-Key`)
 
-The existing mutation endpoints now also accept an `X-API-Key`. All require the
-`items:write` scope (there is no `lists:write` scope yet):
+Choose the write permission for the resource the agent manages. The two
+permissions are independent. Neither grants a read scope or changes the
+account's access to a list.
 
-- `POST /api/lists/create`, `POST /api/lists/delete`, `POST /api/lists/board/setup`
-- `POST /api/items/add`, `POST /api/items/update`, `POST /api/items/check`,
+- `lists:write` covers `POST /api/lists/create`, `POST /api/lists/delete` (owner only)
+  and `POST /api/lists/board/setup` (owner or editor).
+- `items:write` covers `POST /api/items/add`, `POST /api/items/update`, `POST /api/items/check`,
   `POST /api/items/uncheck`, `POST /api/items/remove`, `POST /api/items/reorder`
+
+**Upgrading existing agents.** Existing keys keep their stored scopes.
+Keys with `items:write` can still work on cards, including moving them between
+existing columns. They now get 403 with `requiredScope: "lists:write"` on list
+writes. For an agent that manages lists, create a replacement key with
+`lists:write` and the other scopes it needs, switch the agent over and revoke
+the old key. Scripts that omit `scopes` when creating keys must now request
+any writes they need.
 
 Agents can [post a comment or report progress](docs/agent-comments.md#report-progress)
 with `POST /api/comments/add` or `POST /api/items/progress`. Progress
@@ -471,7 +483,8 @@ becomes Board when the caller owns it. Any editor may call it. It is refused
 with `400 { "code": "column" }` on a note and on a list that already has its
 own columns, so it never overwrites columns someone has edited. Response:
 `{ "columns": [{ "id", "name", "emoji", "order" }], "filed": n, "kept": n, "isBoard": bool }`,
-the whole set after setup. `isBoard` is always `true`: the list is a board
+the whole set after setup. Keys without `items:read` receive only
+`{ "isBoard": true }` to keep item counts and existing aisles private. The list is a board
 whoever set it up, even though only the owner's view switches to Board.
 
 An `itemId` that is malformed or belongs to another table gets the same `403`
@@ -491,9 +504,15 @@ caller-supplied DID or a key's `agentDid` never establishes who acted.
 
 ### Scopes
 
-- `lists:read` — read lists
+- `lists:read` — read lists and notes
 - `items:read` — read items
-- `items:write` — create/modify/delete lists and items
+- `items:write` — add, edit, move and delete items, tag them and post comments
+- `lists:write` — create, edit and delete lists and notes, configure boards and
+  categories, manage list templates and submit signed list Originals. Deleting
+  a list also removes its items. Setting up a board can file existing items.
+  Saving items to a template also requires `items:read`. Creating a list with
+  items from a template requires both write scopes. Editing a note body or
+  making an existing template public also requires `lists:read`.
 
 ## Error Responses
 
@@ -599,7 +618,12 @@ Do not supply acting DIDs. Ownership, attribution and legacy-account access are 
 
 See [authentication rollout](docs/authentication-rollout.md) for the required deployed-version confirmation and coordinated client/backend cutover.
 
-### Bitcoin anchor verification
+### Bitcoin list anchors
+
+Only the owner can request a Signet anchor with `bitcoinAnchors.anchorListState({ listId })`.
+An API key needs `lists:write` for the anchor record and `items:read` to compute the
+snapshot. The action currently records a pending request or simulates an inscription
+in development. It sends no Bitcoin transaction.
 
 `bitcoinAnchors.verifyAnchorState({ anchorId })` (scope `items:read`) returns:
 

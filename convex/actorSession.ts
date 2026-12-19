@@ -177,7 +177,7 @@ export const authorize = internalQuery({
   args: {
     authToken: v.optional(v.string()), apiKey: v.optional(v.string()),
     authority: v.union(v.literal("read"), v.literal("edit"), v.literal("owner")),
-    scope: v.union(v.literal("lists:read"), v.literal("items:read"), v.literal("items:write"), v.literal("*")),
+    scope: v.union(v.literal("lists:read"), v.literal("lists:write"), v.literal("items:read"), v.literal("items:write"), v.literal("*")),
     resources: v.object({
       lists: v.optional(v.array(v.union(v.id("lists"), v.null()))),
       items: v.optional(v.array(v.union(v.id("items"), v.null()))),
