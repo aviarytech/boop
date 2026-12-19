@@ -73,7 +73,7 @@ export default function BoardIssuePanel({
   const link = linkChip(item.url);
   const local = item._id.startsWith("temp-");
   const requestLabel = needsLabel.replace(/:$/, "");
-  const selectedTags = tags?.filter(tag => item.tags?.includes(tag._id)) ?? [];
+  const selectedTags = tags?.filter(tag => item.tags?.includes(tag._id));
 
   useLayoutEffect(() => {
     const el = dialog.current!;
@@ -238,7 +238,7 @@ export default function BoardIssuePanel({
               <summary className="list-none cursor-pointer rounded-lg hover:bg-[var(--boop-panel)]">
                 <Property label="Tags" icon="tag">
                   <span className={`${control} flex flex-wrap items-center gap-2`}>
-                    {selectedTags.length ? selectedTags.map(tag => (
+                    {selectedTags === undefined ? "Loading tags…" : selectedTags.length ? selectedTags.map(tag => (
                       <span key={tag._id} className="flex min-w-0 items-center gap-1.5">
                         <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} /><span className="truncate">{tag.name}</span>
                       </span>

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "../lib/authenticatedConvex";
 import { api } from "../../convex/_generated/api";
 import type { Id, Doc } from "../../convex/_generated/dataModel";
+import { Skeleton } from "./ui/Skeleton";
 import { useSettings } from "../hooks/useSettings";
 import { showGlobalToast } from "../lib/toast";
 import { findTagNamed, tagErrorMessage } from "../../convex/lib/itemTags";
@@ -45,12 +46,21 @@ export function TagSelector({
   const [newTagColor, setNewTagColor] = useState(TAG_COLORS[0].value);
 
   // Query all tags for this list
-  const tags = useQuery(api.tags.getListTags, { listId }) ?? [];
+  const tags = useQuery(api.tags.getListTags, { listId });
 
   // Mutations
   const createTag = useMutation(api.tags.createTag);
   const addTagToItem = useMutation(api.tags.addTagToItem);
   const removeTagFromItem = useMutation(api.tags.removeTagFromItem);
+
+  if (tags === undefined) {
+    return (
+      <div role="status" aria-label="Loading tags" className="flex flex-wrap gap-2">
+        <Skeleton className="h-6 w-16 rounded-full" />
+        <Skeleton className="h-6 w-20 rounded-full" />
+      </div>
+    );
+  }
 
   // A name the list already has, ignoring case, is refused here as on the server (convex/tags.ts).
   const sameNameTag = findTagNamed(tags, newTagName);
