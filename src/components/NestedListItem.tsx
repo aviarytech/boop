@@ -19,6 +19,7 @@ interface NestedListItemProps {
   isDragging?: boolean;
   isDragOver?: boolean;
   isFocused?: boolean;
+  reserveDragSpace?: boolean;
   onDragStart?: () => void;
   onDragOver?: (e: React.DragEvent) => void;
   onDragEnd?: () => void;
@@ -46,6 +47,7 @@ export function NestedListItem({
   isDragging = false,
   isDragOver = false,
   isFocused = false,
+  reserveDragSpace,
   onDragStart,
   onDragOver,
   onDragEnd,
@@ -72,11 +74,11 @@ export function NestedListItem({
   const subItems = useQuery(
     api.items.getSubItems,
     isTempItem ? "skip" : { parentId: item._id }
-  ) ?? [];
+  );
 
   // Sort subtasks: unchecked first, then by order/createdAt
   const sortedSubItems = useMemo(() => {
-    return [...subItems].sort((a, b) => {
+    return [...(subItems ?? [])].sort((a, b) => {
       if (a.checked !== b.checked) return a.checked ? 1 : -1;
       const orderA = a.order ?? a.createdAt;
       const orderB = b.order ?? b.createdAt;
@@ -85,8 +87,8 @@ export function NestedListItem({
   }, [subItems]);
 
   // Calculate progress
-  const totalSubItems = subItems.length;
-  const checkedSubItems = subItems.filter(i => i.checked).length;
+  const totalSubItems = sortedSubItems.length;
+  const checkedSubItems = sortedSubItems.filter(i => i.checked).length;
   const hasSubItems = totalSubItems > 0;
 
   const toggleExpand = useCallback(() => {
@@ -132,6 +134,7 @@ export function NestedListItem({
             isDragging={isDragging}
             isDragOver={isDragOver}
             isFocused={isFocused}
+            reserveDragSpace={reserveDragSpace}
             onDragStart={onDragStart}
             onDragOver={onDragOver}
             onDragEnd={onDragEnd}

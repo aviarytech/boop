@@ -28,6 +28,7 @@ interface ListItemProps {
   isDragging?: boolean;
   isDragOver?: boolean;
   isFocused?: boolean;
+  reserveDragSpace?: boolean;
   onDragStart?: () => void;
   onDragOver?: (e: React.DragEvent) => void;
   onDragEnd?: () => void;
@@ -50,6 +51,7 @@ export const ListItem = memo(function ListItem({
   isDragging = false,
   isDragOver = false,
   isFocused = false,
+  reserveDragSpace,
   onDragStart,
   onDragOver,
   onDragEnd,
@@ -225,6 +227,9 @@ export const ListItem = memo(function ListItem({
         </div>
       )}
 
+      {reserveDragSpace && canUserEdit && !isSelectMode && !showDragHandle && (
+        <span aria-hidden="true" className="flex-shrink-0 w-6 sm:w-8 -ml-2" />
+      )}
       {showDragHandle && (
         <button
           className="flex-shrink-0 w-6 sm:w-8 h-8 flex items-center justify-center text-[color-mix(in_oklch,var(--boop-ink)_25%,transparent)] cursor-grab active:cursor-grabbing hover:text-[var(--boop-dim)] transition-colors touch-none select-none -ml-2"

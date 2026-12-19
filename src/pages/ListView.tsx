@@ -91,7 +91,7 @@ export function ListView() {
   const [selectedIds, setSelectedIds] = useState<Set<Id<"items">>>(new Set());
   
   // Keyboard navigation state
-  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [focusedId, setFocusedId] = useState<Id<"items"> | null>(null);
   // Store only ID to avoid stale snapshots - we'll look up live item from the reactive items array
   const [editingItemId, setEditingItemId] = useState<Id<"items"> | null>(
     () => new URLSearchParams(location.search).get("itemId") as Id<"items"> | null
@@ -262,6 +262,12 @@ export function ListView() {
   const doneItems = useMemo(() => rows.filter(item => item.checked), [rows]);
   // Keyboard shortcuts must follow the displayed rows and skip collapsed Done items.
   const sortedItems = flatList && doneCollapsed ? activeItems : rows;
+
+  // A live edit can reorder the rows while a keyboard shortcut is pending.
+  // A hidden or removed item must never transfer focus to its replacement.
+  const position = focusedId === null ? -1 : sortedItems.findIndex(item => matchesItemId(item, focusedId));
+  const focusedIndex = position < 0 ? null : position;
+  if (focusedId !== null && focusedIndex === null) setFocusedId(null);
 
   // A list saved as a board opens as one (once; the toggle is free after that).
   const openedAsBoardRef = useRef(false);
@@ -476,6 +482,13 @@ export function ListView() {
   // Keyboard shortcuts for power users
   const shortcuts: Shortcut[] = useMemo(() => {
     const canUserEditNow = canUserEdit;
+    const moveFocus = (step: 1 | -1) => {
+      setFocusedId(previous => {
+        const index = previous === null ? -1 : sortedItems.findIndex(item => matchesItemId(item, previous));
+        const next = index < 0 ? (step === 1 ? 0 : sortedItems.length - 1) : index + step;
+        return sortedItems[Math.max(0, Math.min(next, sortedItems.length - 1))]?._id ?? null;
+      });
+    };
     
     return [
       {
@@ -499,46 +512,22 @@ export function ListView() {
       {
         key: "j",
         description: "Move focus down",
-        action: () => {
-          if (sortedItems.length === 0) return;
-          setFocusedIndex((prev) => {
-            if (prev === null) return 0;
-            return Math.min(prev + 1, sortedItems.length - 1);
-          });
-        },
+        action: () => moveFocus(1),
       },
       {
         key: "k",
         description: "Move focus up",
-        action: () => {
-          if (sortedItems.length === 0) return;
-          setFocusedIndex((prev) => {
-            if (prev === null) return sortedItems.length - 1;
-            return Math.max(prev - 1, 0);
-          });
-        },
+        action: () => moveFocus(-1),
       },
       {
         key: "ArrowDown",
         description: "Move focus down",
-        action: () => {
-          if (sortedItems.length === 0) return;
-          setFocusedIndex((prev) => {
-            if (prev === null) return 0;
-            return Math.min(prev + 1, sortedItems.length - 1);
-          });
-        },
+        action: () => moveFocus(1),
       },
       {
         key: "ArrowUp",
         description: "Move focus up",
-        action: () => {
-          if (sortedItems.length === 0) return;
-          setFocusedIndex((prev) => {
-            if (prev === null) return sortedItems.length - 1;
-            return Math.max(prev - 1, 0);
-          });
-        },
+        action: () => moveFocus(-1),
       },
       {
         key: "x",
@@ -601,10 +590,7 @@ export function ListView() {
           if (item) {
             haptic('medium');
             void removeItem(item._id, did, legacyDid ?? undefined);
-            // Move focus up if at end of list
-            if (focusedIndex >= sortedItems.length - 1) {
-              setFocusedIndex(Math.max(0, sortedItems.length - 2));
-            }
+            setFocusedId(null);
           }
         },
       },
@@ -617,10 +603,7 @@ export function ListView() {
           if (item) {
             haptic('medium');
             void removeItem(item._id, did, legacyDid ?? undefined);
-            // Move focus up if at end of list
-            if (focusedIndex >= sortedItems.length - 1) {
-              setFocusedIndex(Math.max(0, sortedItems.length - 2));
-            }
+            setFocusedId(null);
           }
         },
       },
@@ -633,10 +616,7 @@ export function ListView() {
           if (item) {
             haptic('medium');
             void removeItem(item._id, did, legacyDid ?? undefined);
-            // Move focus up if at end of list
-            if (focusedIndex >= sortedItems.length - 1) {
-              setFocusedIndex(Math.max(0, sortedItems.length - 2));
-            }
+            setFocusedId(null);
           }
         },
       },
@@ -644,7 +624,7 @@ export function ListView() {
         key: "Escape",
         description: "Clear focus / close modals",
         action: () => {
-          setFocusedIndex(null);
+          setFocusedId(null);
           setEditingItemId(null);
           if (isSelectMode) {
             clearSelection();
@@ -658,13 +638,6 @@ export function ListView() {
     enabled: viewMode === "list" && !editingItem,
     shortcuts,
   });
-
-  // Reset focus when items change significantly
-  useEffect(() => {
-    if (focusedIndex !== null && focusedIndex >= sortedItems.length) {
-      setFocusedIndex(sortedItems.length > 0 ? sortedItems.length - 1 : null);
-    }
-  }, [sortedItems.length, focusedIndex]);
 
   // Loading state
   if (
@@ -956,14 +929,14 @@ export function ListView() {
                 type="button"
                 aria-pressed={byPriority}
                 title={byPriority ? "Restore manual order" : "Show high priority items first"}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[var(--boop-panel)] px-3 font-medium hover:text-[var(--boop-ink)] aria-pressed:bg-[var(--boop-accent-soft)] aria-pressed:text-[var(--boop-accent-ink)]"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--boop-panel)] px-3 font-medium hover:text-[var(--boop-ink)] aria-pressed:bg-[var(--boop-accent-soft)] aria-pressed:text-[var(--boop-accent-ink)]"
                 onKeyDown={event => {
                   // Let the button handle activation before the list's window shortcuts.
                   if (event.key === " " || event.key === "Enter") event.stopPropagation();
                 }}
                 onClick={() => {
                   haptic("light");
-                  setFocusedIndex(null);
+                  setFocusedId(null);
                   setPriorityListId(byPriority ? null : listId);
                 }}
               >
@@ -1218,6 +1191,7 @@ export function ListView() {
                         isDragging={draggedItemId === item._id || touchDrag.state.draggedId === item._id}
                         isDragOver={dragOverItemId === item._id || touchDrag.state.dragOverId === item._id}
                         isFocused={focusedIndex === globalIndex}
+                        reserveDragSpace={byPriority}
                         onDragStart={canReorder ? () => handleDragStart(item._id) : undefined}
                         onDragOver={(e) => handleDragOver(e, item._id)}
                         onDragEnd={handleDragEnd}
@@ -1276,6 +1250,7 @@ export function ListView() {
                               isDragging={draggedItemId === item._id || touchDrag.state.draggedId === item._id}
                               isDragOver={dragOverItemId === item._id || touchDrag.state.dragOverId === item._id}
                               isFocused={focusedIndex === globalIndex}
+                              reserveDragSpace={byPriority}
                               onDragStart={canReorder ? () => handleDragStart(item._id) : undefined}
                               onDragOver={(e) => handleDragOver(e, item._id)}
                               onDragEnd={handleDragEnd}

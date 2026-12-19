@@ -132,3 +132,26 @@ test("list shortcuts follow live priority changes and skip collapsed Done rows",
   await expect(screen.getByRole("button", "Check Later")).toHaveCount(0);
   await expect(screen.getByRole("button", "Check Soon")).toBeVisible();
 });
+
+for (const key of ["x", "d"]) {
+  test(`shortcut ${key} follows the focused item when its priority changes`, async ({ screen, scenario, browser }) => {
+    await openList(scenario, screen, { items: [
+      { name: "Alpha", priority: "medium" },
+      { name: "Bravo", priority: "medium" },
+      { name: "Charlie", priority: "low" },
+    ] });
+    await screen.getByRole("button", "Sort by priority").click();
+    await browser.keyboard.press("k"); // Start on Charlie at the bottom.
+    await scenario.collaboratorEdit("items:mockitem2", { priority: "high" });
+    await expect(browser.locator("[data-item-id]").first()).toHaveAttribute("data-item-id", "items:mockitem2");
+    await browser.keyboard.press(key);
+    await expect(screen.getByRole("button", "Check Charlie")).toHaveCount(0);
+    await expect(screen.getByRole("button", "Check Bravo")).toBeVisible();
+    if (key === "x") {
+      await screen.getByRole("button", /^Done/).click();
+      await expect(screen.getByRole("button", "Uncheck Charlie")).toBeVisible();
+    } else {
+      await expect(browser.locator('[data-item-id="items:mockitem2"]')).toHaveCount(0);
+    }
+  });
+}
