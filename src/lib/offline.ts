@@ -107,10 +107,18 @@ export async function getOfflineState(accountId: string): Promise<OfflineState> 
   return { operations, items, lists, unavailableItemIds: metadata.filter(m => m.key.startsWith('unavailable-item:') && m.revoked).map(m => m.key.slice(17)), revokedListIds: metadata.filter(m => m.key.startsWith('revoked:') && m.revoked).map(m => m.key.slice(8)), sequences, aliases: Object.fromEntries(items.filter(i => i._localKey).map(i => [i._id, i._localKey!])), retiredThrough: meta?.retiredThrough ?? 0, retainedOperationIds: operations.map(m => m.operationId) };
 }
 export async function getQueuedMutations(accountId: string) { return (await getOperations(accountId)).filter(m => m.state !== 'acked'); }
+// Only changed values and explicit clears are edits. Keep empty strings,
+// empty assignee lists and zero positions, which are meaningful writes.
+const updateMetadata = new Set(['itemId', 'listId', 'userDid', 'legacyDid', 'createdByDid', 'checkedByDid', 'ownerDid', 'authToken', 'apiKey', 'expectedDescription']);
+export function itemUpdateEntries(payload: Record<string, unknown>) {
+  return Object.entries(payload).filter(([key, value]) =>
+    !updateMetadata.has(key) && value !== undefined && (!key.startsWith('clear') || value === true));
+}
+
 // Preserve invocation order even when hashing/caching takes different amounts
 // of time. IDB still serializes transaction insertion across tabs.
 const enqueueTails = new Map<string, Promise<unknown>>();
-export function queueMutation(...args: Parameters<typeof enqueueMutation>): Promise<number> {
+export function queueMutation(...args: Parameters<typeof enqueueMutation>): Promise<number | undefined> {
   const [accountId] = args;
   const next = (enqueueTails.get(accountId) ?? Promise.resolve()).catch(() => undefined).then(() => enqueueMutation(...args));
   enqueueTails.set(accountId, next);
@@ -118,7 +126,7 @@ export function queueMutation(...args: Parameters<typeof enqueueMutation>): Prom
 }
 async function enqueueMutation(accountId: string, input: {
   type: MutationType; payload: unknown; timestamp?: number; retryCount?: number;
-}, snapshots: OfflineItem[] = []): Promise<number> {
+}, snapshots: OfflineItem[] = []): Promise<number | undefined> {
   const db = await getOfflineDB(accountId);
   const payload = { ...input.payload as Record<string, unknown> };
   const identities = await db.getAll('mutations');
@@ -153,6 +161,9 @@ async function enqueueMutation(accountId: string, input: {
     revisions.set(id, clean ? await revision(clean) : 'unknown');
     if (doc) listIds.add('listId' in doc ? doc.listId : doc._id);
   }
+  // A revision check on an empty patch can conflict with our own earlier
+  // write. Even a successful replay would needlessly change updatedAt.
+  if (input.type === 'updateItem' && !itemUpdateEntries(payload).length) return;
   const tx = db.transaction(['mutations', 'metadata'], 'readwrite');
   const mutationStore = tx.objectStore('mutations');
   const prior = await mutationStore.getAll();

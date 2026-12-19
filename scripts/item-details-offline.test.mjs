@@ -347,3 +347,26 @@ test('real name-only modal save exports only authored fields after revocation, i
     assert.ok(!JSON.stringify(exported).includes('daily'));
   } finally { view.unmount(); cleanup(); }
 });
+
+test('Save closes a reverted details form without sending a second edit for separately saved notes or tags', async () => {
+  const f = await replayFixture(modules);
+  const item = { ...f.rows.items[0], description: 'Saved notes' };
+  const queued = [];
+  globalThis.__detailFixture = { did: f.owner.user.did,
+    offline: { isOnline: true, queueMutation: async m => queued.push(m) },
+    query: (ref, args) => args === 'skip' ? undefined : getFunctionName(ref) === 'lists:getList' ? f.rows.lists[0] : getFunctionName(ref) === 'users:getUsersByDids' ? {} : [],
+    mutate() { throw Error('Unexpected write'); },
+  };
+  let closed = false;
+  const tree = item => h(MemoryRouter, null, h(ItemDetailsModal, { item, userDid: f.owner.user.did, canEdit: true, onClose() { closed = true; } }));
+  const view = render(tree(item));
+  try {
+    const title = view.getByDisplayValue(item.name);
+    fireEvent.change(title, { target: { value: 'Temporary title' } });
+    fireEvent.change(title, { target: { value: item.name } });
+    view.rerender(tree({ ...item, tags: ['T1'] }));
+    fireEvent.click(view.getByRole('button', { name: 'Save' }));
+    await waitFor(() => assert.ok(closed));
+    assert.deepEqual(queued, []);
+  } finally { view.unmount(); cleanup(); }
+});

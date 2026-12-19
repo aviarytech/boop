@@ -24,17 +24,17 @@ const { openDB } = await import('idb');
 const legacy = await openDB('lisa-offline', 1, { upgrade(db) { db.createObjectStore('mutations', { autoIncrement: true }); } });
 legacy.close();
 function App() { const state = useOffline(); return React.createElement(React.Fragment, null, React.createElement('div', { 'data-testid': 'sync-state' }, `${state.pendingCount}:${state.syncStatus.status}`), React.createElement(OfflineRecovery)); }
-async function setup() {
+async function setup(edits = ['Root', 'Child', 'Grandchild'].map(name => ({ name }))) {
   const f = await replayFixture(modules), account = f.session.accountId;
   fixture.user = f.owner.user; fixture.token = f.session.token;
   fixture.client = { query: (_ref, args) => f.call('items', 'getItemForSync', args) };
   const source = structuredClone(f.rows.items);
-  for (const name of ['Root', 'Child', 'Grandchild']) await store.queueMutation(account, { type: 'updateItem', payload: { itemId: 'I1', name } }, source);
+  for (const fields of edits) await store.queueMutation(account, { type: 'updateItem', payload: { itemId: 'I1', ...fields } }, source);
   const operations = await store.getOperations(account);
   await store.saveOperation(account, { ...operations[0], state: 'conflict' });
   const view = render(React.createElement(App));
-  await waitFor(() => assert.ok(view.getByText('3 saved edit(s) awaiting sync')));
-  fireEvent.click(view.getByText('3 saved edit(s) awaiting sync'));
+  await waitFor(() => assert.ok(view.getByText(`${edits.length} saved edit(s) awaiting sync`)));
+  fireEvent.click(view.getByText(`${edits.length} saved edit(s) awaiting sync`));
   return { f, account, source, operations, view };
 }
 for (const unavailable of ['deleted', 'inaccessible']) test(`rendered ${unavailable} target recovery offers safe export and confirmed cascade discard without a server version`, async () => {
@@ -108,5 +108,67 @@ test('revocation clears a previously inspected server snapshot and keeps only in
     assert.equal(view.getAllByText('Discard saved edit').length, 3);
     await act(async () => { await store.retryOperations(account); });
     assert.ok((await store.getOperations(account)).every(m => m.denied));
+  } finally { view.unmount(); cleanup(); }
+});
+
+test('an old ID-only conflict can be removed locally without retrying or rewriting the server version', async () => {
+  const { f, account, operations, view } = await setup([{ name: 'Placeholder' }]);
+  try {
+    // An old client stored a row that new clients will no longer enqueue.
+    await act(async () => store.saveOperation(account, {
+      ...operations[0], state: 'conflict', payload: { itemId: 'I1' }, authoredFields: ['itemId'],
+    }));
+    Object.assign(f.rows.items[0], { description: 'Already saved notes', tags: ['T1'] });
+    const before = structuredClone(f.rows.items);
+    await waitFor(() => assert.ok(view.getByText(/No field changes saved/)));
+    assert.equal(view.queryByText('Retry failed edits'), null);
+    fireEvent.click(view.getByText('Review conflict'));
+    await waitFor(() => assert.ok(view.getByText(/nothing to apply/)));
+    assert.match(view.container.textContent, /Already saved notes/);
+    assert.equal(view.queryByText('Apply saved edit to this version'), null);
+    fireEvent.click(view.getByText('Discard saved edit'));
+    assert.match(view.getByRole('alertdialog').textContent, /notes and tags on the server unchanged/);
+    assert.equal((await store.getQueuedMutations(account)).length, 1);
+    fireEvent.click(view.getByText('Discard edits'));
+    await waitFor(() => assert.equal(view.getByTestId('sync-state').textContent, '0:idle'));
+    assert.deepEqual(await store.getOperations(account), []);
+    assert.deepEqual(f.rows.items, before);
+  } finally { view.unmount(); cleanup(); }
+});
+
+test('review and discard identify saved notes, clears and the dependent edit at risk', async () => {
+  const { f, account, view } = await setup([{ description: 'Local notes', clearUrl: true }, { priority: 'high' }]);
+  try {
+    f.rows.items[0].url = 'https://example.test/current';
+    fireEvent.click(view.getByText('Review conflict'));
+    await waitFor(() => assert.ok(view.getByText('Apply 2 saved edits to this version')));
+    assert.match(view.container.textContent, /example.test\/current/);
+    fireEvent.click(view.getByText('Discard saved edit'));
+    const dialog = view.getByRole('alertdialog').textContent;
+    assert.match(dialog, /1 dependent edit/);
+    assert.match(dialog, /NotesLocal notes/);
+    assert.match(dialog, /LinkClear this field/);
+    assert.match(dialog, /Priorityhigh/);
+    fireEvent.click(view.getByText('Cancel discard'));
+    assert.equal((await store.getQueuedMutations(account)).length, 2);
+  } finally { view.unmount(); cleanup(); }
+});
+
+test('an empty older entry with a dependent change never offers to discard it as harmless', async () => {
+  const { account, operations, view } = await setup([{ name: 'Placeholder' }, { description: 'Keep these notes' }]);
+  try {
+    await act(async () => store.saveOperation(account, {
+      ...operations[0], state: 'conflict', payload: { itemId: 'I1' }, authoredFields: ['itemId'],
+    }));
+    await waitFor(() => assert.ok(view.getByText(/No field changes saved/)));
+    fireEvent.click(view.getByText('Review conflict'));
+    await waitFor(() => assert.ok(view.getByText('Apply 2 saved edits to this version')));
+    assert.equal(view.queryByText(/nothing to apply/), null);
+    fireEvent.click(view.getByText('Discard saved edit'));
+    const dialog = view.getByRole('alertdialog').textContent;
+    assert.doesNotMatch(dialog, /notes and tags on the server unchanged/);
+    assert.match(dialog, /1 dependent edit/);
+    assert.match(dialog, /Keep these notes/);
+    assert.equal((await store.getQueuedMutations(account)).length, 2);
   } finally { view.unmount(); cleanup(); }
 });

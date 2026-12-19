@@ -133,13 +133,18 @@ export function ItemDetailsModal({
 
 
   const handleSave = async () => {
-    if (!canEdit) return;
-    
+    if (!canEdit || isSaving) return;
+    // Notes and tags save separately. Closing a clean form needs no replay.
+    const changed = getUnsent();
+    if (!Object.keys(changed).length) {
+      close();
+      return;
+    }
+
     haptic("medium");
     setIsSaving(true);
 
     try {
-      const changed = getUnsent();
       const payload: Record<string, unknown> = { itemId: item._id };
       if ('name' in changed) payload.name = name;
       if ('description' in changed) payload.description = description;
