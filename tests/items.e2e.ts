@@ -61,3 +61,74 @@ test.describe("Item management", () => {
     ).toBeVisible({ timeout: 10000 });
   });
 });
+
+test("priority sorting is reversible without writing the shared order", async ({ screen, scenario, browser }) => {
+  await openList(scenario, screen, { items: [
+    { name: "First", order: 0 },
+    { name: "Urgent", order: 1, priority: "high" },
+    { name: "Finished", order: 2, priority: "high", checked: true },
+  ] });
+  const toggle = screen.getByRole("button", "Sort by priority");
+  const first = browser.locator("[data-item-id]").first();
+  const handles = screen.getByRole("button", "Drag to reorder");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(first).toHaveAttribute("data-item-id", "items:mockitem0");
+  await expect(handles).toHaveCount(2);
+
+  await toggle.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(first).toHaveAttribute("data-item-id", "items:mockitem1");
+  await expect(handles).toHaveCount(0);
+  await expect(browser.locator('[data-item-id] [draggable="true"]')).toHaveCount(0);
+  await screen.getByRole("button", /^Done/).click();
+  await expect(screen.getByRole("button", "Uncheck Finished")).toBeVisible();
+  await expect(handles).toHaveCount(0);
+
+  await toggle.press("Space");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(first).toHaveAttribute("data-item-id", "items:mockitem0");
+  await expect(handles).toHaveCount(3);
+  const state = await scenario.state();
+  expect(state.items.map(item => item.order)).toEqual([0, 1, 2]);
+  expect(state.calls.filter(call => /reorder|updateItemViewMode|replay/i.test(call.path))).toEqual([]);
+});
+
+test("a viewer can sort the flat list without gaining editing controls", async ({ screen, scenario, browser }) => {
+  await openList(scenario, screen, { listRole: "viewer", items: [
+    { name: "Later", priority: "low" }, { name: "Sooner", priority: "medium" },
+  ] });
+  const toggle = screen.getByRole("button", "Sort by priority");
+  await toggle.click();
+  await expect(browser.locator("[data-item-id]").first()).toHaveAttribute("data-item-id", "items:mockitem1");
+  await expect(screen.getByRole("button", "Drag to reorder")).toHaveCount(0);
+  await expect(screen.getByRole("button", "Check Sooner")).toHaveCount(0);
+  await screen.getByRole("button", "Categorized view").click();
+  await expect(toggle).toHaveCount(0);
+  await screen.getByRole("button", "Calendar view").click();
+  await expect(toggle).toHaveCount(0);
+  await screen.getByRole("button", "Alphabetical view").click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+});
+
+test("list shortcuts follow live priority changes and skip collapsed Done rows", async ({ screen, scenario, browser }) => {
+  await openList(scenario, screen, { items: [
+    { name: "Later", priority: "low" },
+    { name: "Soon", priority: "medium" },
+    { name: "New" },
+  ] });
+  await screen.getByRole("button", "Sort by priority").click();
+  const first = browser.locator("[data-item-id]").first();
+  await expect(first).toHaveAttribute("data-item-id", "items:mockitem1");
+  await scenario.collaboratorEdit("items:mockitem2", { priority: "high" });
+  await expect(first).toHaveAttribute("data-item-id", "items:mockitem2");
+
+  await browser.keyboard.press("j");
+  await browser.keyboard.press("x");
+  await expect(screen.getByRole("button", "Check New")).toHaveCount(0);
+  await expect(first).toHaveAttribute("data-item-id", "items:mockitem1");
+  await browser.keyboard.press("j");
+  await browser.keyboard.press("j");
+  await browser.keyboard.press("x");
+  await expect(screen.getByRole("button", "Check Later")).toHaveCount(0);
+  await expect(screen.getByRole("button", "Check Soon")).toBeVisible();
+});

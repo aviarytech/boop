@@ -6,6 +6,7 @@
  * Supports list view and calendar view modes.
  */
 
+import { listRows } from "../lib/listOrder";
 import { matchesItemId } from "../lib/optimisticItems";
 import React, { useState, useCallback, useRef, lazy, Suspense, useEffect, useMemo } from "react";
 import { useParams, useNavigate, useLocation, Link, Navigate } from "react-router-dom";
@@ -230,20 +231,7 @@ export function ListView() {
     setIsSelectMode(false);
   }, [haptic]);
 
-  // Detect grocery lists by category name
   const { categories } = useCategories();
-
-  // Sorted items for consistent keyboard navigation
-  const sortedItems = useMemo(() => {
-    return [...items].sort((a, b) => {
-      if (a.checked !== b.checked) {
-        return a.checked ? 1 : -1;
-      }
-      const orderA = a.order ?? a.createdAt;
-      const orderB = b.order ?? b.createdAt;
-      return orderA - orderB;
-    });
-  }, [items]);
 
   // Detect grocery lists by category name
   const isGroceryList = useMemo(() => {
@@ -263,6 +251,17 @@ export function ListView() {
   // "board" is a whole-page mode; the list view under it sorts as it did before.
   const listSortMode: "alphabetical" | "categorized" =
     itemViewMode === "board" ? (isGroceryList ? "categorized" : "alphabetical") : itemViewMode;
+
+  // A local display preference only. Never overwrite the list's shared order or view.
+  const [priorityListId, setPriorityListId] = useState<Id<"lists"> | null>(null);
+  const flatList = viewMode === "list" && listSortMode === "alphabetical";
+  const byPriority = flatList && priorityListId === listId;
+  const canReorder = canUserEdit && flatList && !byPriority;
+  const rows = useMemo(() => listRows(items, byPriority), [items, byPriority]);
+  const activeItems = useMemo(() => rows.filter(item => !item.checked), [rows]);
+  const doneItems = useMemo(() => rows.filter(item => item.checked), [rows]);
+  // Keyboard shortcuts must follow the displayed rows and skip collapsed Done items.
+  const sortedItems = flatList && doneCollapsed ? activeItems : rows;
 
   // A list saved as a board opens as one (once; the toggle is free after that).
   const openedAsBoardRef = useRef(false);
@@ -284,18 +283,16 @@ export function ListView() {
   // Grocery aisle grouping when in categorized mode - only top-level items
   const aisleGroups = useMemo(() => {
     if (listSortMode !== "categorized") return null;
-    const unchecked = sortedItems.filter(item => !item.checked && !item.parentId);
-    const checked = sortedItems.filter(item => item.checked && !item.parentId);
     const listRow = list as unknown as { itemCategories?: Category[]; customAisles?: Category[] } | undefined;
     // A list that has not been edited yet has no itemCategories and falls back
     // to the grocery defaults; customAisles are only folded in on first edit.
     const categories = resolveCategories(listRow?.itemCategories);
     return {
-      groups: groupByCategory(unchecked.map(item => ({ ...item, name: item.name ?? "" })), categories),
-      checked,
+      groups: groupByCategory(activeItems.map(item => ({ ...item, name: item.name ?? "" })), categories),
+      checked: doneItems,
       categories,
     };
-  }, [listSortMode, sortedItems, list]);
+  }, [listSortMode, activeItems, doneItems, list]);
 
   // Look up live items by ID to avoid stale snapshots in modals
   // This ensures tags and other fields update in real-time
@@ -354,10 +351,10 @@ export function ListView() {
   }, [items, notificationsEnabled, scheduleItemsNotifications]);
 
   const handleDragStart = useCallback((itemId: Id<"items">) => {
-    if (!canUserEdit) return;
+    if (!canReorder) return;
     haptic('light');
     setDraggedItemId(itemId);
-  }, [canUserEdit, haptic]);
+  }, [canReorder, haptic]);
 
   const handleDragOver = useCallback(
     (e: React.DragEvent, itemId: Id<"items">) => {
@@ -370,7 +367,7 @@ export function ListView() {
   );
 
   const handleDragEnd = useCallback(async () => {
-    if (!canUserEdit || !draggedItemId || !dragOverItemId || items.length === 0 || !did) {
+    if (!canReorder || !draggedItemId || !dragOverItemId || items.length === 0 || !did) {
       setDraggedItemId(null);
       setDragOverItemId(null);
       return;
@@ -394,11 +391,11 @@ export function ListView() {
 
     setDraggedItemId(null);
     setDragOverItemId(null);
-  }, [canUserEdit, draggedItemId, dragOverItemId, items, did, legacyDid, reorderItems, haptic]);
+  }, [canReorder, draggedItemId, dragOverItemId, items, did, legacyDid, reorderItems, haptic]);
 
   // Touch drag reorder handler
   const handleTouchReorder = useCallback(async (draggedId: string, targetId: string) => {
-    if (!canUserEdit || items.length === 0 || !did) return;
+    if (!canReorder || items.length === 0 || !did) return;
 
     const itemIds = items.map((item) => item._id);
     const draggedIndex = itemIds.indexOf(draggedId as Id<"items">);
@@ -411,7 +408,7 @@ export function ListView() {
       newItemIds.splice(targetIndex, 0, draggedId as Id<"items">);
       await reorderItems(newItemIds, did, legacyDid ?? undefined);
     }
-  }, [canUserEdit, items, did, legacyDid, reorderItems, haptic]);
+  }, [canReorder, items, did, legacyDid, reorderItems, haptic]);
 
   // Touch drag hook for mobile support
   const touchDrag = useTouchDrag({
@@ -926,11 +923,11 @@ export function ListView() {
 
         {/* One progress line: bar, count, publication state. */}
         {viewMode !== "board" && (totalCount > 0 || isPublished) && (
-          <div className="mt-4 flex items-center gap-3 text-[13px] tabular-nums text-[var(--boop-muted)]">
+          <div className="mt-4 flex flex-wrap items-center gap-3 text-[13px] tabular-nums text-[var(--boop-muted)]">
             {totalCount > 0 && (
               <>
                 <div
-                  className="flex-1 h-[5px] rounded-full overflow-hidden bg-[var(--boop-line)]"
+                  className="flex-1 min-w-10 h-[5px] rounded-full overflow-hidden bg-[var(--boop-line)]"
                   role="progressbar"
                   aria-label="Items done"
                   aria-valuemin={0}
@@ -953,6 +950,26 @@ export function ListView() {
                 <span className="w-1.5 h-1.5 rounded-full bg-[var(--boop-accent)]" aria-hidden="true" />
                 public
               </span>
+            )}
+            {flatList && totalCount > 0 && (
+              <button
+                type="button"
+                aria-pressed={byPriority}
+                title={byPriority ? "Restore manual order" : "Show high priority items first"}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[var(--boop-panel)] px-3 font-medium hover:text-[var(--boop-ink)] aria-pressed:bg-[var(--boop-accent-soft)] aria-pressed:text-[var(--boop-accent-ink)]"
+                onKeyDown={event => {
+                  // Let the button handle activation before the list's window shortcuts.
+                  if (event.key === " " || event.key === "Enter") event.stopPropagation();
+                }}
+                onClick={() => {
+                  haptic("light");
+                  setFocusedIndex(null);
+                  setPriorityListId(byPriority ? null : listId);
+                }}
+              >
+                <Icon name={byPriority ? "check" : "arrowUp"} className="h-4 w-4" />
+                Sort by priority
+              </button>
             )}
           </div>
         )}
@@ -992,7 +1009,7 @@ export function ListView() {
       {/* Items - List View */}
       {viewMode === "list" && (
         <div className="overflow-hidden">
-          {sortedItems.length === 0 ? (
+          {rows.length === 0 ? (
             <div className="boop-sheet">
               <NoItemsEmptyState />
             </div>
@@ -1185,9 +1202,8 @@ export function ListView() {
               onTouchEnd={canUserEdit ? touchDrag.handleTouchEnd : undefined}
             >
               {/* Active (unchecked) items as rounded cards - only top-level items (no parentId) */}
-              {sortedItems.some(item => !item.checked && !item.parentId) && <div className="boop-sheet divide-y divide-[var(--boop-line)]">
-                {sortedItems.filter(item => !item.checked && !item.parentId).map((item: OptimisticItem) => {
-                  const globalIndex = sortedItems.findIndex(si => si._id === item._id);
+              {activeItems.length > 0 && <div className="boop-sheet divide-y divide-[var(--boop-line)]">
+                {activeItems.map((item, globalIndex) => {
                   return (
                     <div 
                       key={item._localKey ?? item._id}
@@ -1202,10 +1218,10 @@ export function ListView() {
                         isDragging={draggedItemId === item._id || touchDrag.state.draggedId === item._id}
                         isDragOver={dragOverItemId === item._id || touchDrag.state.dragOverId === item._id}
                         isFocused={focusedIndex === globalIndex}
-                        onDragStart={() => handleDragStart(item._id)}
+                        onDragStart={canReorder ? () => handleDragStart(item._id) : undefined}
                         onDragOver={(e) => handleDragOver(e, item._id)}
                         onDragEnd={handleDragEnd}
-                        onTouchStart={canUserEdit ? touchDrag.handleTouchStart : undefined}
+                        onTouchStart={canReorder ? touchDrag.handleTouchStart : undefined}
                         onCheck={checkItemWithStreak}
                         onUncheck={uncheckItem}
                         onRemove={removeItem}
@@ -1220,7 +1236,7 @@ export function ListView() {
               </div>}
 
               {/* Collapsed Done section */}
-              {checkedCount > 0 && (
+              {doneItems.length > 0 && (
                 <div className="mt-4">
                   <button
                     onClick={() => {
@@ -1239,14 +1255,14 @@ export function ListView() {
                     </svg>
                     <span>Done</span>
                     <span className="ml-1 px-2 py-0.5 text-[var(--boop-muted)] rounded-full text-[13px] tabular-nums border border-[var(--boop-line)]">
-                      {checkedCount}
+                      {doneItems.length}
                     </span>
                   </button>
 
                   {!doneCollapsed && (
                     <div className="mt-1 boop-sheet boop-sheet-quiet divide-y divide-[var(--boop-line)]">
-                      {sortedItems.filter(item => item.checked && !item.parentId).map((item: OptimisticItem) => {
-                        const globalIndex = sortedItems.findIndex(si => si._id === item._id);
+                      {doneItems.map((item, index) => {
+                        const globalIndex = activeItems.length + index;
                         return (
                           <div
                             key={item._localKey ?? item._id}
@@ -1260,10 +1276,10 @@ export function ListView() {
                               isDragging={draggedItemId === item._id || touchDrag.state.draggedId === item._id}
                               isDragOver={dragOverItemId === item._id || touchDrag.state.dragOverId === item._id}
                               isFocused={focusedIndex === globalIndex}
-                              onDragStart={() => handleDragStart(item._id)}
+                              onDragStart={canReorder ? () => handleDragStart(item._id) : undefined}
                               onDragOver={(e) => handleDragOver(e, item._id)}
                               onDragEnd={handleDragEnd}
-                              onTouchStart={canUserEdit ? touchDrag.handleTouchStart : undefined}
+                              onTouchStart={canReorder ? touchDrag.handleTouchStart : undefined}
                               onCheck={checkItemWithStreak}
                               onUncheck={uncheckItem}
                               onRemove={removeItem}
