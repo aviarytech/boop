@@ -181,43 +181,77 @@ the parent picks the credential's target key:
 
 ## Operator runbook (not yet done)
 
-You need parent-org root credentials. Don't run any of this against production
-without checking each step in a test parent org first. Applying it to the live
-parent org needs Brian's OK first (risk register R-018), because it changes who
-can act on users' keys.
+Applying any of this to the live parent org needs Brian's OK first (risk
+register R-018), because it changes who can act on users' keys. You need a
+parent-org root credential: a short-lived root API key Brian creates for the
+change and deletes afterwards. Never use a root key copied into an environment.
 
-1. **Give boop its own non-root API user.** Create an API-only user in the
-   parent org, give its key to Convex (`TURNKEY_API_PUBLIC_KEY`,
-   `TURNKEY_API_PRIVATE_KEY`), and confirm it is **not** in the parent's root
-   quorum. Root users bypass policies, so steps 2 and 3 mean nothing otherwise.
-   Give it a **new** key: R-001 says the current one was copied into PR
-   previews. Keep the new key out of preview environments, and delete the old
-   API key once production signs in with the new one.
-2. **Apply the policies** in `docs/turnkey/boop-api-user-policies.json`
-   (`CREATE_POLICY_V3`, or Dashboard → Policies), with `<BOOP_API_USER_ID>`
-   replaced by that user's ID.
-3. **Check each one against the live API.** For each, record the activity ID:
+**What is live now** (Trousseau, read-only check of the Aviary Tech org,
+18 Dec 2026; not re-checked here):
+- Boop's Convex key ("NEW") belongs to API-only user "Boop", which is **not** in
+  the root quorum (one root user, threshold 1). The same user has a second,
+  unused key ("Boop 1").
+- Older type-only versions of policies 1–3 are already live for that user.
+  Applying this file **replaces** them; it adds the resource, action and kind
+  terms and the catch-all (policy 4).
+- Print's production server (aviarytech/originals-print) uses the **same
+  key**. Print's server submits the same three activities (`auth/turnkey.ts`),
+  so these policies don't affect it.
+- There is no separate test parent org. Every environment uses the production
+  parent. Because the new set only adds denies to what is live (the allow is
+  unchanged), applying it can refuse more but never allow more; the risk is
+  refusing one of the three allowed calls, which step 3's first check finds at
+  once and which deleting the new policy undoes.
+
+1. **Give boop and Print fresh keys on non-root API users.** Create an API-only
+   user for boop and one for Print (or, at minimum, new keys on user "Boop"),
+   put each key only in its production service (Convex `TURNKEY_API_PUBLIC_KEY`
+   / `TURNKEY_API_PRIVATE_KEY`; Print's production service), and confirm neither user is in
+   the root quorum. Keep them out of preview environments. Once both sign in
+   with the new keys, delete keys "NEW" and "Boop 1". The current key was
+   copied into previews (R-001), so this is not optional.
+2. **Apply the policies** in `docs/turnkey/boop-api-user-policies.json` for
+   each user (`CREATE_POLICY_V3`, or Dashboard → Policies), with
+   `<BOOP_API_USER_ID>` replaced by that user's ID. Add the new deny policies
+   first, then the allow, then delete the old live policies 1–3, so there is no
+   moment with fewer denies than today.
+3. **Check each one against the live API.** Record each activity ID and, for
+   every refused one, its `get_policy_evaluations` result
+   (`/public/v1/query/get_policy_evaluations`). A refusal on its own proves
+   nothing: everything outside the allow list is refused by default. Only
+   `OUTCOME_DENY_EXPLICIT` against the named policy's ID shows that policy
+   works.
    - `INIT_OTP_V3`, `VERIFY_OTP_V2` and `CREATE_SUB_ORGANIZATION_V8` succeed as
-     boop's API user (a full sign-up and sign-in in staging).
-   - `EMAIL_AUTH_V3`, `INIT_OTP_AUTH_V3`, `INIT_OTP`, `INIT_USER_EMAIL_RECOVERY_V2`
-     targeting a test sub-org fail with a policy denial. Use a test sub-org that
-     **still has `EMAIL_AUTH` and `EMAIL_RECOVERY` enabled** (made without the
-     `disable*` flags). A sub-org with them removed refuses the call anyway, so
-     that refusal proves nothing about the policy. Record the error text: it
-     must name a policy, not a missing feature.
-   - `CREATE_POLICY_V3` with these bodies accepts every `activity.resource` and
-     `activity.action` term. The names are Turnkey's documented ones (policy
-     language page, checked 18 Dec 2026). If one is rejected anyway, remove
-     that term, note it here, and keep the `activity.type` list beside it.
-   - Turnkey's docs say a deny policy that errors does not deny. So a deny
-     only counts once one of the calls above has been refused by it.
-   - Confirm `CREATE_SUB_ORGANIZATION_V8` is not caught by the resource deny
-     (it creates a user and wallet inside the new sub-org).
+     each API user (a full sign-up and sign-in on boop staging and Print), and
+     no policy shows `OUTCOME_ERROR` or a deny for them.
+   - `EMAIL_AUTH_V3` and `INIT_USER_EMAIL_RECOVERY_V2` targeting a test sub-org
+     are refused with `OUTCOME_DENY_EXPLICIT` from policy 2. Use a test sub-org
+     with a test email that **still has `EMAIL_AUTH` and `EMAIL_RECOVERY`
+     enabled** (made without the `disable*` flags), so a missing feature can't
+     explain the refusal. Delete it afterwards.
+   - Calls matched **only** by the new terms, to show those terms work on their
+     own: `INIT_OAUTH2_AUTHENTICATE` (AUTH resource; policy 2),
+     `CREATE_USER_TAG` with a throwaway name (USER resource; policy 3) and
+     `INIT_IMPORT_WALLET` for the API user itself (IMPORT action; policy 3).
+     Each must show `OUTCOME_DENY_EXPLICIT` from the named policy, not only from
+     policy 4. These are harmless if they succeed (a tag, an import bundle for
+     the API user); delete anything that is created. If Turnkey rejects a call's
+     parameters before evaluating policies, record that and move on.
+   - Policy 4 shows `OUTCOME_DENY_EXPLICIT` on every refused call above.
+   - `CREATE_POLICY_V3` accepts every term. If one is rejected, stop: don't
+     drop terms on the live org without re-running the test.
 4. **Confirm the server no longer signs.** Nothing in Convex calls
    `SIGN_RAW_PAYLOAD` any more; after deploy, confirm the Turnkey activity log
    shows none from boop's API user.
 5. **Existing sub-orgs** keep `EMAIL_AUTH` until their user next signs in. To
    see how many are left, list sub-org features (read-only) for boop's accounts.
+
+`scripts/turnkey-custody.test.mjs` evaluates every condition the way Turnkey's
+engine does (same-precedence `&&`/`||`, missing data, deny wins) against
+Turnkey's documented activity table (`scripts/fixtures/turnkey-activities.json`,
+copied 18 Dec 2026). It checks that the three calls are allowed and that every
+other documented activity, and a later version of any of them, gets an
+explicit deny. Refresh the fixture when Turnkey's table changes.
 
 ### Unvalidated
 - That the parent API key can read a sub-org's wallets and accounts
@@ -225,16 +259,14 @@ can act on users' keys.
   `organizationId`). Turnkey documents read-only parent access, and boop's
   deleted server signer read sub-org wallets this way before failing at
   signing, but this exact call is untested against the live API.
-
-- Every policy expression in `boop-api-user-policies.json`, against the live API.
-  The syntax and the resource and action names match Turnkey's policy language
-  docs (18 Dec 2026), and `scripts/turnkey-custody.test.mjs` checks they are
-  documented names that can't catch the three allowed activities. Turnkey
-  doesn't document which org's policies it evaluates when the parent submits an
-  activity aimed at a sub-org. The refused `EMAIL_AUTH_V3` in step 3 is what
-  shows the parent's policy applies.
-- Whether boop's current API user is in the parent's root quorum. If it is, no
-  policy applies to it until step 1 is done.
+- Every policy expression in `boop-api-user-policies.json`, against the live
+  API. The test above models Turnkey's documented rules; it is not Turnkey.
+  Turnkey doesn't document which org's policies it evaluates when the parent
+  submits an activity aimed at a sub-org. The `get_policy_evaluations` result
+  for the refused `EMAIL_AUTH_V3` in step 3 is what shows the parent's policy
+  applies.
+- That user "Boop" is not in the root quorum: from Trousseau's read-only check,
+  not re-checked here. Re-check in step 1.
 - Whether removing sub-org features through the user's own session succeeds for
   every pre-#286 sub-org (the client records a finding if it does not).
 - Signing with either author key through the session (`SIGN_RAW_PAYLOAD_V2`,
@@ -255,7 +287,8 @@ can act on users' keys.
 - **The parent org is shared with other apps** (`docs/login-account-recovery.md`).
   Their API users are not covered by boop's policies. The sub-org feature
   removals cover them for `EMAIL_AUTH` and recovery; any of them holding a
-  parent root credential can change policies.
+  parent root credential can change policies. These policies protect only as
+  long as every parent root credential is held by the people meant to hold it.
 - The client audit runs at login. Something added to the sub-org afterwards is
   found at the next login, not before.
 - **A compromised backend can plant a root credential at sign-up, and the
