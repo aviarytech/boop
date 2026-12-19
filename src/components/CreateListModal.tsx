@@ -4,28 +4,34 @@
  * Features improved design and dark mode support.
  */
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "../lib/authenticatedConvex";
 import { useNavigate, Link } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import { useSettings } from "../hooks/useSettings";
-import { createListAsset } from "../lib/originals";
 import { isPlanLimitError } from "../lib/planLimit";
 import { isNote } from "../../convex/lib/noteBody";
 import { CategorySelector } from "./lists/CategorySelector";
 import { Panel } from "./ui/Panel";
 import { trackListCreated, trackFirstListCreated, trackFeatureGateHit, trackInviteSent } from "../lib/analytics";
 import { ReferralInviteCurrentUser } from "./ReferralInvite";
+import { Icon } from "./ui/Icon";
 
 interface CreateListModalProps {
   onClose: () => void;
   onListCreated?: (listId: Id<"lists">, listName: string) => void;
 }
 
-export function CreateListModal({ onClose, onListCreated }: CreateListModalProps) {
+export function CreateListModal(props: CreateListModalProps) {
   const { did } = useCurrentUser();
+  // Identity changes must not let a previous account's pending work complete
+  // into the new dialog, even if its parent remains mounted.
+  return <CreateListDialog key={did} did={did} {...props} />;
+}
+
+function CreateListDialog({ did, onClose, onListCreated }: CreateListModalProps & { did: string | null }) {
   const navigate = useNavigate();
   const { haptic } = useSettings();
   const createList = useMutation(api.lists.createList);
@@ -37,9 +43,33 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
   const [error, setError] = useState<string | null>(null);
   const [planLimitHit, setPlanLimitHit] = useState(false);
   const [createdListId, setCreatedListId] = useState<Id<"lists"> | null>(null);
+  const mountedRef = useRef(false);
+  const dismissedRef = useRef(false);
+  const closedRef = useRef(false);
+  const pendingRef = useRef(false);
+  const completedRef = useRef(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  // Invalidate pending work as soon as dismissal starts, including Panel's
+  // closing animation. A mutation already sent to the server cannot be undone.
+  const handleCloseStart = () => {
+    dismissedRef.current = true;
+  };
+
+  const handleClose = () => {
+    handleCloseStart();
+    if (closedRef.current) return;
+    closedRef.current = true;
+    onClose();
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!mountedRef.current || dismissedRef.current || pendingRef.current || completedRef.current) return;
 
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -54,21 +84,22 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
       return;
     }
 
+    // React state alone does not prevent two submissions in the same event turn.
+    pendingRef.current = true;
     setError(null);
+    setPlanLimitHit(false);
     setIsCreating(true);
     haptic('medium');
 
     try {
-      const listAsset = await createListAsset(trimmedName, did);
-
       const listId = await createList({
-        assetDid: listAsset.assetDid,
-        celEnvelope: listAsset.envelope,
         name: trimmedName,
         categoryId,
         createdAt: Date.now(),
       });
+      if (!mountedRef.current || dismissedRef.current) return;
 
+      completedRef.current = true;
       haptic('success');
       const newCount = (existingLists?.filter((l) => !isNote(l)).length ?? 0) + 1;
       trackListCreated(newCount);
@@ -77,6 +108,7 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
       setIsCreating(false);
       onListCreated?.(listId, trimmedName);
     } catch (err) {
+      if (!mountedRef.current || dismissedRef.current) return;
       console.error("Failed to create list:", err);
       if (isPlanLimitError(err)) {
         setPlanLimitHit(true);
@@ -86,15 +118,20 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
       }
       haptic('error');
       setIsCreating(false);
+    } finally {
+      pendingRef.current = false;
     }
   };
 
   const handleGoToList = () => {
-    if (createdListId) navigate(`/list/${createdListId}`);
+    if (!createdListId || dismissedRef.current || !mountedRef.current) return;
+    dismissedRef.current = true;
+    navigate(`/list/${createdListId}`);
   };
 
   const handleShareList = () => {
-    if (!createdListId) return;
+    if (!createdListId || dismissedRef.current || !mountedRef.current) return;
+    dismissedRef.current = true;
     trackInviteSent('native_share');
     navigate(`/list/${createdListId}`, { state: { openShare: true } });
   };
@@ -102,12 +139,16 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
   const header = (
     <>
       <div className="flex items-center gap-3">
-        <span className="text-2xl leading-none">{createdListId ? "🎉" : "✨"}</span>
+        {createdListId && (
+          <span className="flex items-center justify-center w-9 h-9 rounded-xl bg-[var(--boop-accent-soft)] text-[var(--boop-accent-ink)] shrink-0">
+            <Icon name="check" className="w-[18px] h-[18px]" />
+          </span>
+        )}
         <div>
-          <h2 id="create-list-dialog-title" className="text-lg font-bold text-gray-900 dark:text-gray-100">
+          <h2 id="create-list-dialog-title" className="text-lg font-bold text-[var(--boop-ink)]">
             {createdListId ? "List created!" : "Create New List"}
           </h2>
-          <p className="text-xs text-gray-500 dark:text-gray-400">
+          <p className="text-xs text-[var(--boop-muted)]">
             {createdListId ? name : "Give your list a name"}
           </p>
         </div>
@@ -115,10 +156,9 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
       <button
         onClick={() => {
           haptic('light');
-          if (createdListId) handleGoToList();
-          else onClose();
+          handleClose();
         }}
-        className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+        className="p-2 text-[var(--boop-dim)] hover:text-[var(--boop-muted)] rounded-lg hover:bg-[color-mix(in_oklch,var(--boop-ink)_7%,var(--boop-panel))] transition-colors"
         aria-label="Close"
       >
         <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -133,7 +173,7 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
       <button
         type="button"
         onClick={() => { haptic('light'); handleGoToList(); }}
-        className="flex-1 px-4 py-3 text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-xl font-medium hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
+        className="flex-1 px-4 py-3 text-[var(--boop-ink)] bg-[var(--boop-panel)] rounded-xl font-medium hover:bg-[color-mix(in_oklch,var(--boop-ink)_7%,var(--boop-panel))] transition-colors"
       >
         Go to list
       </button>
@@ -151,12 +191,11 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
         type="button"
         onClick={() => {
           haptic('light');
-          onClose();
+          handleClose();
         }}
-        disabled={isCreating}
-        className="flex-1 px-4 py-3 text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-xl font-medium hover:bg-gray-200 dark:hover:bg-gray-600 disabled:opacity-50 transition-colors"
+        className="flex-1 px-4 py-3 text-[var(--boop-ink)] bg-[var(--boop-panel)] rounded-xl font-medium hover:bg-[color-mix(in_oklch,var(--boop-ink)_7%,var(--boop-panel))] disabled:opacity-50 transition-colors"
       >
-        Cancel
+        {isCreating ? "Close" : "Cancel"}
       </button>
       <button
         type="submit"
@@ -182,7 +221,8 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
   return (
     <Panel
       isOpen={true}
-      onClose={createdListId ? handleGoToList : onClose}
+      onCloseStart={handleCloseStart}
+      onClose={handleClose}
       header={header}
       footer={footer}
       ariaLabelledBy="create-list-dialog-title"
@@ -205,7 +245,7 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
       /* Form */
       <form id="create-list-form" onSubmit={handleSubmit} className="p-5 space-y-4">
         <div>
-          <label htmlFor="listName" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+          <label htmlFor="listName" className="block text-sm font-medium text-[var(--boop-ink)] mb-2">
             List name
           </label>
           <input
@@ -214,7 +254,7 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g., Groceries, Weekend Tasks"
-            className="w-full px-4 py-3 bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 border-2 border-gray-200 dark:border-gray-700 rounded-xl focus:outline-none focus:border-amber-500 dark:focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 transition-all disabled:opacity-50"
+            className="w-full px-4 py-3 bg-[var(--boop-panel)] text-[var(--boop-ink)] border-2 border-[var(--boop-line)] rounded-xl focus:outline-none focus:border-amber-500 dark:focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 transition-all disabled:opacity-50"
             disabled={isCreating}
             autoFocus
           />
@@ -225,6 +265,12 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
           onChange={setCategoryId}
           disabled={isCreating}
         />
+
+        {isCreating && (
+          <p role="status" className="text-sm text-[var(--boop-muted)]">
+            You can close this dialog. A list already being saved may still be created.
+          </p>
+        )}
 
         {error && (
           <div className="px-4 py-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl text-red-700 dark:text-red-400 text-sm flex items-center gap-2">
@@ -238,12 +284,12 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
         {planLimitHit && (
           <div className="px-4 py-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl text-amber-800 dark:text-amber-300 text-sm space-y-4">
             <div className="flex items-center gap-2 font-semibold">
-              <span>🚀</span>
+              <Icon name="info" className="w-4 h-4" />
               <span>You've reached the free plan limit of 5 lists</span>
             </div>
 
             {/* Referral CTA */}
-            <div className="p-3 bg-white dark:bg-gray-800 rounded-lg border border-amber-200 dark:border-amber-700">
+            <div className="p-3 bg-[var(--boop-card)] rounded-lg border border-amber-200 dark:border-amber-700">
               <ReferralInviteCurrentUser compact />
             </div>
 
@@ -255,7 +301,7 @@ export function CreateListModal({ onClose, onListCreated }: CreateListModalProps
 
             <Link
               to="/pricing"
-              onClick={onClose}
+              onClick={handleClose}
               className="inline-flex items-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-white rounded-lg font-semibold text-sm transition-colors"
             >
               View pricing →

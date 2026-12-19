@@ -7,6 +7,7 @@
 
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { githubEvent } from "./lib/githubEvent";
 
 // The authenticated session or specific API key that acted (#236). Absent on system
 // rows and on rows written before credential attribution existed.
@@ -16,6 +17,19 @@ const actingCredential = v.optional(v.object({
 }));
 
 export default defineSchema({
+  // A receipt and its board edits commit together. Never retain webhook bodies.
+  githubDeliveries: defineTable({
+    delivery: v.string(),
+    digest: v.string(),
+  }).index("by_delivery", ["delivery"]).index("by_digest", ["digest"]),
+
+  // Only the projected board changes waiting for a card. The implicit
+  // _creationTime suffix on this index preserves delivery order per URL.
+  githubPendingEvents: defineTable({
+    listId: v.id("lists"),
+    change: githubEvent,
+  }).index("by_list_url", ["listId", "change.url"]),
+
   listInvitations: defineTable({
     listId: v.id("lists"), ownerId: v.id("users"), email: v.string(),
     role: v.union(v.literal("viewer"), v.literal("editor")),
@@ -57,15 +71,34 @@ export default defineSchema({
     subject: v.string(),
     expiresAt: v.optional(v.number()), // Absent for persistent mobile sessions
     revokedAt: v.optional(v.number()),
+    // Set when the session came from Sign in with 1Keep: unlinking that 1Keep revokes it.
+    oneKeepLinkId: v.optional(v.id("oneKeepLinks")),
   })
     .index("by_hash", ["tokenHash"])
-    .index("by_expires_at", ["expiresAt"]),
+    .index("by_expires_at", ["expiresAt"])
+    .index("by_onekeep_link", ["oneKeepLinkId"]),
+  // What each account's builds last said they support (plans/002 D13, #286 P2b).
+  // Report-only: read by clientCapabilities.adoption, never by an access check.
+  clientCapabilityReports: defineTable({
+    subject: v.string(), // Turnkey sub-org id, as in accessSessions
+    platform: v.string(), // "web" | "ios" | "android" | "unknown"
+    capabilities: v.array(v.string()), // Empty for a build that declared none
+    lastSeenAt: v.number(),
+  })
+    .index("by_subject_platform", ["subject", "platform"])
+    .index("by_last_seen", ["lastSeenAt"]),
   // DID logs table - stores did:webvh logs for resolution
   didLogs: defineTable({
     userDid: v.string(), // The user's did:webvh
     path: v.string(), // URL path slug (e.g. "user-abc123")
     log: v.string(), // JSONL content (one JSON object per line)
     updatedAt: v.number(),
+    // Set when the log was checked on write (#286): its SCID, latest version,
+    // and whether that version is an author DID (shared/authorDid.ts). Absent
+    // on logs stored before the check existed.
+    scid: v.optional(v.string()),
+    versionId: v.optional(v.string()),
+    author: v.optional(v.boolean()),
   })
     .index("by_path", ["path"])
     .index("by_user_did", ["userDid"]),
@@ -73,13 +106,52 @@ export default defineSchema({
   // Rate limits table - for tracking auth endpoint rate limits (Phase 9.2)
   rateLimits: defineTable({
     key: v.string(), // Unique identifier (IP address or session ID)
-    endpoint: v.string(), // Endpoint being limited ("initiate" or "verify")
+    endpoint: v.string(), // Budget being limited (a key of RATE_LIMITS)
     attempts: v.number(), // Number of attempts in current window
     windowStart: v.number(), // Timestamp when current window started
     expiresAt: v.number(), // When this record can be cleaned up (windowStart + window duration)
   })
     .index("by_key_endpoint", ["key", "endpoint"])
     .index("by_expires_at", ["expiresAt"]),
+
+  // Sign in with 1Keep (convex/oneKeep.ts, off unless ONEKEEP_SIGNIN=true).
+  // One row per sign-in or link attempt, single use at every step.
+  oneKeepFlows: defineTable({
+    flowId: v.string(), // Opaque id in the /auth/1keep/go URL
+    state: v.string(), // OAuth state sent to 1Keep
+    nonce: v.string(),
+    codeVerifier: v.string(), // PKCE verifier for 1Keep's token endpoint; never leaves the server
+    handoffChallenge: v.string(), // S256 of the app's own verifier; only that app can redeem the result
+    intent: v.union(v.literal("signin"), v.literal("link")),
+    platform: v.union(v.literal("web"), v.literal("ios"), v.literal("android")),
+    returnTo: v.string(), // An allowed web origin's /auth/1keep/done, or the native scheme
+    linkSubject: v.optional(v.string()), // Link only: the session that started it
+    linkAccessSessionId: v.optional(v.id("accessSessions")),
+    bindingHash: v.optional(v.string()), // Web only: hash of the browser cookie set at /go
+    status: v.union(v.literal("created"), v.literal("started"), v.literal("exchanging"), v.literal("returned"), v.literal("done")),
+    iss: v.optional(v.string()),
+    sub: v.optional(v.string()),
+    handoffHash: v.optional(v.string()),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+  })
+    .index("by_flow_id", ["flowId"])
+    .index("by_state", ["state"])
+    .index("by_handoff", ["handoffHash"])
+    .index("by_expires_at", ["expiresAt"]),
+  // A Boop account's 1Keep, keyed on (iss, sub). Never matched on email (1Keep R7.15).
+  oneKeepLinks: defineTable({
+    iss: v.string(),
+    sub: v.string(),
+    userId: v.id("users"),
+    linkedAt: v.number(),
+    // The signed-in session that made the link. Unlinking from any other
+    // session signs it out, so a borrowed or stolen session that linked a
+    // 1Keep doesn't outlive the unlink.
+    linkedBySessionId: v.optional(v.id("accessSessions")),
+  })
+    .index("by_iss_sub", ["iss", "sub"])
+    .index("by_user", ["userId"]),
 
   // Auth sessions table - for server-side OTP session storage (Phase 8)
   authSessions: defineTable({
@@ -116,6 +188,8 @@ export default defineSchema({
     bonusLists: v.optional(v.number()),
     // Referral Pro: timestamp (ms) when referral-based Pro expires
     referralProUntil: v.optional(v.number()),
+    // A re-mint in progress (convex/migrations/remintUserDidDb.ts beginRemint).
+    pendingRemint: v.optional(v.object({ oldDid: v.string(), newDid: v.string(), startedAt: v.number(), from: v.optional(v.array(v.string())) })),
   })
     .index("by_did", ["did"])
     .index("by_turnkey_id", ["turnkeySubOrgId"])
@@ -136,9 +210,30 @@ export default defineSchema({
     agentDid: v.optional(v.string()), // Optional acting agent DID (attribution)
     createdAt: v.number(),
     revokedAt: v.optional(v.number()), // Set when revoked; unset means active
+    // The signed-in session that created the key, and its 1Keep link if it
+    // came from Sign in with 1Keep. Unlinking that 1Keep revokes these keys.
+    accessSessionId: v.optional(v.id("accessSessions")),
+    oneKeepLinkId: v.optional(v.id("oneKeepLinks")),
   })
     .index("by_hash", ["keyHash"])
-    .index("by_owner", ["ownerDid"]),
+    .index("by_owner", ["ownerDid"])
+    .index("by_access_session", ["accessSessionId"])
+    .index("by_onekeep_link", ["oneKeepLinkId"]),
+
+  // One-time agent enrollment codes (agentEnrollment.ts, plans/002 D14). The
+  // owner mints one in Settings and gives it to an agent; P5 will require it in
+  // the agent's access request. Only the hash of a code is stored.
+  agentEnrollmentCodes: defineTable({
+    ownerId: v.id("users"), // Account that minted the code; its DID is read at redemption
+    codeHash: v.string(), // Lowercase hex SHA-256 of the canonical code
+    label: v.optional(v.string()), // Owner's note, e.g. which agent it is for
+    createdAt: v.number(),
+    expiresAt: v.number(), // createdAt + ENROLLMENT_CODE_TTL_MS
+    redeemedAt: v.optional(v.number()), // Set once, when an agent redeems it
+  })
+    .index("by_hash", ["codeHash"])
+    .index("by_owner_expires", ["ownerId", "expiresAt"])
+    .index("by_expires", ["expiresAt"]),
 
   // Categories table - user-specific list organization (Phase 2)
   categories: defineTable({
@@ -163,7 +258,12 @@ export default defineSchema({
   // Lists table - each list is an Originals asset
   lists: defineTable({
     templateSource: v.optional(v.string()), // Catalog/source identity for safe creation retries
-    assetDid: v.string(), // Originals asset DID (did:cel at genesis, did:webvh once published)
+    // The list's Original (did:vh), set when the owner's device mints it. Absent
+    // until then. A did:cel value is a legacy asset that must be re-minted:
+    // Originals 5 reads nothing written under CEL.
+    assetDid: v.optional(v.string()),
+    // Client-chosen key that makes a template creation safe to retry.
+    creationKey: v.optional(v.string()),
     name: v.string(),
     ownerDid: v.string(), // Creator's DID
     categoryId: v.optional(v.id("categories")), // User's category for this list (Phase 2)
@@ -198,8 +298,15 @@ export default defineSchema({
       emoji: v.string(),
       order: v.number(),
     }))),
+    // When the list was set up as a Board (itemCategories.setUpBoard), by anyone
+    // who may edit it. Unlike itemViewMode, the owner's view preference, it stays
+    // set when someone switches views: the list is still a board. Lists set up
+    // before this field existed have only itemViewMode "board" (see lists.ts).
+    boardSetUpAt: v.optional(v.number()),
+    // Visible to list readers. These are labels only, with no access rights.
+    boardBots: v.optional(v.array(v.object({ name: v.string(), assigneeDid: v.string() }))),
     // Item view mode preference: "alphabetical" (flat A-Z) or "categorized" (grouped by category)
-    itemViewMode: v.optional(v.union(v.literal("alphabetical"), v.literal("categorized"))),
+    itemViewMode: v.optional(v.union(v.literal("alphabetical"), v.literal("categorized"), v.literal("board"))),
     // Absent = list. Set once at creation; a note is never converted to or from a list.
     kind: v.optional(v.literal("note")),
     noteSummary: v.optional(v.object({
@@ -208,6 +315,7 @@ export default defineSchema({
   })
     .index("by_owner", ["ownerDid"])
     .index("by_asset_did", ["assetDid"])
+    .index("by_creation_key", ["creationKey"])
     .index("by_category", ["categoryId"]),
 
   // A note's live markdown body. Off the lists row so the index subscriptions
@@ -218,23 +326,38 @@ export default defineSchema({
     updatedAt: v.number(),
   }).index("by_list", ["listId"]),
 
-  // Serialized Originals AssetEnvelope per list — the signed CEL event log that
-  // makes a list's did:cel verifiable. Kept off the lists row (~1.8KB at genesis,
-  // and it grows per event) so the hot list subscriptions stay small; only the
-  // provenance and publish paths read it.
+  // Legacy CEL envelopes. Nothing reads them since Originals 5; kept until the
+  // data is dropped so a re-mint never destroys the only copy of old history.
   listEnvelopes: defineTable({
     listId: v.id("lists"),
     assetDid: v.string(),
-    envelope: v.string(), // JSON.stringify(AssetEnvelope)
+    envelope: v.string(),
     updatedAt: v.number(),
-    // When the GENESIS proof was signed, captured at write time so the list
-    // index never has to parse the envelope. Immutable once set: later events
-    // append, but events[0] does not change. Optional for rows written before
-    // this field existed; backfillGenesisSealedAt fills them.
     genesisSealedAt: v.optional(v.number()),
   })
     .index("by_list", ["listId"])
     .index("by_asset_did", ["assetDid"]),
+
+  // A list's Original: its accepted did:vh asset log. Convex is the shared host
+  // (originalsHost.ts) — it appends only an entry that extends `head` and
+  // verifies, so the log here is the one every device syncs from.
+  originalLogs: defineTable({
+    listId: v.id("lists"),
+    did: v.string(), // did:vh:<SCID>
+    log: v.string(), // did.jsonl: one compact JSON entry per line, each ending in LF
+    head: v.string(), // versionId of the last entry
+    updatedAt: v.number(),
+  })
+    .index("by_list", ["listId"])
+    .index("by_did", ["did"]),
+
+  // Resource bytes an accepted entry lists, content addressed by digest.
+  originalResources: defineTable({
+    did: v.string(),
+    digest: v.string(),
+    bytes: v.bytes(),
+  })
+    .index("by_did_digest", ["did", "digest"]),
 
   // Items table - items within a list
   items: defineTable({
@@ -263,6 +386,15 @@ export default defineSchema({
     tags: v.optional(v.array(v.id("tags"))),
     // Grocery aisle override — user-assigned aisle that takes priority over keyword auto-classification
     groceryAisle: v.optional(v.string()),
+    workStartedAt: v.optional(v.number()),
+    step: v.optional(v.number()),
+    totalSteps: v.optional(v.number()),
+    etaAt: v.optional(v.number()),
+    note: v.optional(v.string()),
+    progressUpdatedAt: v.optional(v.number()),
+    columnEnteredAt: v.optional(v.number()),
+    columnEnteredAtEstimated: v.optional(v.boolean()),
+    needsBrianTo: v.optional(v.string()),
     // Parent item ID for sub-items
     parentId: v.optional(v.id("items")),
     // Optional assignee DID for Mission Control workflows
@@ -292,6 +424,34 @@ export default defineSchema({
     .index("by_list", ["listId"])
     .index("by_parent", ["parentId"])
     .index("by_due_date", ["listId", "dueDate"]),
+
+  // Action records (#237), replacing the unsigned vcProof(s) placeholders.
+  // `payload` is the exact canonical JSON that gets signed; never rewrite it, and
+  // keep this table out of DID-rewrite migrations. See docs/action-records.md.
+  actionRecords: defineTable({
+    payload: v.string(), // Canonical JSON (shared/actionRecord.ts), the bytes a signature covers; immutable once written
+    digest: v.string(), // Lowercase hex SHA-256 of payload
+    // Server-attested context the author did not sign (canonical JSON of
+    // ActionRecordAttested): server time, prior state, credential row, server ids.
+    attested: v.optional(v.string()),
+    // Index columns; verification requires them to agree with the payload where it names them.
+    listId: v.id("lists"),
+    itemId: v.optional(v.id("items")),
+    ownerUserId: v.id("users"), // Account that authorized the action
+    status: v.union(
+      v.literal("pending"), // Reserved: awaiting a signature (not written today)
+      v.literal("signed"), // Verified at receipt against the author's DID log
+      v.literal("failed"), // A signature was offered and did not verify; see error
+      v.literal("unsigned"), // No signature exists; nothing is fabricated
+    ),
+    signature: v.optional(v.string()), // Multibase base58btc Ed25519 signature
+    verificationMethod: v.optional(v.string()), // The author's did:webvh#orig-1 (version 2); did:key in older fixtures
+    publicKeyMultibase: v.optional(v.string()),
+    signedAt: v.optional(v.number()), // The author's clock, copied from the payload
+    error: v.optional(v.string()), // Non-secret reason code, set when failed
+  })
+    .index("by_list", ["listId", "itemId"])
+    .index("by_item", ["itemId"]),
 
   // Item assignees table - tracks who is assigned to each item (Phase 1 foundation)
   itemAssignees: defineTable({
@@ -521,14 +681,24 @@ export default defineSchema({
     .index("by_site", ["siteId"])
     .index("by_site_filename", ["siteId", "fileName"]),
 
+  // Separate from lists so no list projection exposes delivery credentials.
+  commentWebhooks: defineTable({
+    listId: v.id("lists"),
+    url: v.string(),
+    secret: v.string(),
+  }).index("by_list", ["listId"]),
+
   // Comments table - threaded discussions on items
   comments: defineTable({
     itemId: v.id("items"),
     userDid: v.string(), // Author of the comment
     text: v.string(),
     credential: actingCredential,
+    agentName: v.optional(v.string()),
+    needsBrian: v.optional(v.boolean()),
     createdAt: v.number(),
   })
+    .index("by_item_agent", ["itemId", "credential.kind"])
     .index("by_item", ["itemId"])
     .index("by_user", ["userDid"]),
 
@@ -599,6 +769,10 @@ export default defineSchema({
     // State hash and snapshot
     contentHash: v.string(), // SHA-256 hash of list/item state at anchor time
     stateSnapshot: v.optional(v.string()), // JSON of state at anchor time (for verification)
+    // Snapshot format, written only by createAnchorRecordInternal. Absent on every row from before
+    // version 3, including any written while the anchor mutations were public; verification trusts
+    // this column, never the version inside stateSnapshot.
+    snapshotVersion: v.optional(v.number()),
     // Network and status
     network: v.optional(v.union(v.literal("signet"), v.literal("mainnet"), v.literal("regtest"))),
     status: v.union(

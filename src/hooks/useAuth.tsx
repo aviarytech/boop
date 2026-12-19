@@ -1,7 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { authErrorData } from "../../convex/lib/authError";
 import { onSessionExpiry } from "../lib/sessionExpiry";
-import { withAuthTimeout } from "../lib/authTimeout";
+import { TimeoutError, withAuthTimeout, withTimeout } from "../lib/authTimeout";
 import { useConvex } from "convex/react";
 import { api } from "../../convex/_generated/api";
 /**
@@ -11,12 +11,15 @@ import { api } from "../../convex/_generated/api";
  * authentication mechanism for the app.
  *
  * Authentication flow uses Convex HTTP endpoints:
- * - /auth/initiate - Start OTP flow, get sessionId
- * - /auth/verify - Verify OTP, get JWT token (DID created server-side)
+ * - /auth/initiate - Start OTP flow, get sessionId and Turnkey's encryption target
+ * - /auth/verify - Relay the code, encrypted on this device to Turnkey's enclave
+ *   with this device's Turnkey session key; get the JWT and a verification
+ *   token only this device can redeem
  * - /auth/logout - Clear auth cookie
  *
- * The JWT token is stored in localStorage and sent with API requests.
- * All signing operations (credentials, DIDs) are handled server-side.
+ * The JWT token is stored in localStorage and sent with API requests. The
+ * Turnkey session (lib/turnkeySession) is completed by this client, never by
+ * the server, and is the only thing that can use the author's Turnkey key.
  * 
  * Storage uses the async storageAdapter (Capacitor Preferences on native, localStorage on web)
  * for reliable persistence across platforms.
@@ -32,11 +35,35 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { createUserWebVHDid } from "../lib/webvh";
-import { useDidDomainRemint } from "./useDidDomainRemint";
+import { useAuthorDid } from "./useAuthorDid";
+import { CLIENT_CAPABILITIES } from "../../shared/clientCapabilities";
+import { clearCurrentAuthor, ensureAuthorDid } from "../lib/authorIdentity";
 import { getConvexHttpUrl } from "../lib/convexUrls";
 import { storageAdapter } from "../lib/storageAdapter";
 import { identifyUser, resetAnalytics } from "../lib/analytics";
+import {
+  clearTurnkeySession,
+  completeTurnkeyLogin,
+  discardSessionKey,
+  encryptOtpForSession,
+  startTurnkeySessionRefresh,
+} from "../lib/turnkeySession";
+
+/** Best effort: end a boop session the client is giving up on, and its cookie. */
+async function revokeServerSession(token: string): Promise<void> {
+  try {
+    await withTimeout(fetch(`${getConvexHttpUrl()}/auth/logout`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}` }, credentials: "include",
+    }), 15_000, "Logout endpoint timed out");
+  } catch (err) {
+    console.warn("[useAuth] Could not revoke the abandoned session:", err);
+  }
+}
+
+/** Turnkey steps never hold up boop's own sign-in or sign-out for longer than this. */
+const TURNKEY_STEP_MS = 15_000;
+/** A new account's author DID: the audit (up to 30 s), the mint and two writes. */
+const AUTHOR_DID_SETUP_MS = 60_000;
 
 /**
  * Get the Convex HTTP endpoint base URL from the Convex URL.
@@ -77,6 +104,12 @@ interface AuthContextValue {
   startOtp: (email: string) => Promise<void>;
   /** Verify OTP code and complete authentication */
   verifyOtp: (code: string) => Promise<void>;
+  /**
+   * Take on a session boop issued without an email code (Sign in with 1Keep).
+   * No Turnkey session comes with it: this device can sign actions once it has
+   * signed in with an email code.
+   */
+  adoptSession: (token: string, user: { turnkeySubOrgId: string; email: string; did: string | null; displayName: string }) => Promise<void>;
   /** Log out and clear session */
   logout: () => Promise<void>;
 }
@@ -94,6 +127,8 @@ interface OtpFlowState {
   /** Session ID from /auth/initiate (used for /auth/verify) */
   sessionId: string | null;
   email: string | null;
+  /** Turnkey enclave target the code is encrypted to; its signature is checked before use. */
+  otpEncryptionTargetBundle: string | null;
 }
 
 /**
@@ -123,6 +158,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const [otpFlowState, setOtpFlowState] = useState<OtpFlowState>({
     sessionId: null,
     email: null,
+    otpEncryptionTargetBundle: null,
   });
 
   // Track mounted state to prevent setState after unmount
@@ -159,6 +195,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
             console.log("[useAuth] Stored token expired, clearing session");
             await storageAdapter.remove(AUTH_STORAGE_KEY);
             await storageAdapter.remove(JWT_STORAGE_KEY);
+            // Signed out of boop, so out of Turnkey too.
+            void clearTurnkeySession();
             if (isMountedRef.current) setIsLoading(false);
             return;
           }
@@ -181,63 +219,59 @@ export function AuthProvider({ children }: AuthProviderProps) {
           throw err;
         }
         if (cancelled) return;
+        // A restored session never passes /auth/verify again, so say here what
+        // this build supports. Report-only: the outcome is ignored.
+        void Promise.resolve()
+          .then(() => convex.mutation(api.clientCapabilities.report, {
+            authToken: parsed.token, clientCapabilities: [...CLIENT_CAPABILITIES], platform: Capacitor.getPlatform(),
+          }))
+          .catch(() => {});
+        // An older build cached `did:temp` when the server had no DID. Which
+        // DID the account has is the server's to say: one with none is refused
+        // on every call, and only an OTP sign-up can mint one now (#286), so
+        // that session is dropped. A did:key or did:temp the server does hold
+        // is kept; useAuthorDid re-mints it.
+        if (!parsed.user?.did?.startsWith("did:webvh:")) {
+          if (!parsed.user?.turnkeySubOrgId) throw new Error("Stored session is malformed; sign in again");
+          let account: { did?: string } | null;
+          try {
+            account = await withAuthTimeout(convex.query(api.auth.getUserByTurnkeyId, {
+              turnkeySubOrgId: parsed.user.turnkeySubOrgId, authToken: parsed.token,
+            })) as { did?: string } | null;
+          } catch (err) {
+            // On native, keep the session through a transient failure: a
+            // dropped connection shows up as the timeout. Any server error is
+            // an answer, and retrying it would spin forever.
+            if (Capacitor.isNativePlatform() && err instanceof TimeoutError) {
+              retrying = true;
+              if (!cancelled) retryTimer = setTimeout(() => void restoreSession(), 5000);
+              return;
+            }
+            throw err;
+          }
+          // Only the server answering that it holds no DID drops the session.
+          if (!account?.did) {
+            void revokeServerSession(parsed.token);
+            throw new Error("Stored session has no DID; sign in again");
+          }
+          parsed.user = { ...parsed.user, did: account.did };
+          await storageAdapter.set(AUTH_STORAGE_KEY, JSON.stringify(parsed));
+        }
+        if (cancelled) return;
         setUser(parsed.user);
         setToken(parsed.token);
         await storageAdapter.set(JWT_STORAGE_KEY, parsed.token);
 
-        // If user is stuck on did:temp (or no DID), create did:webvh now
-        if (parsed.user && (!parsed.user.did || !parsed.user.did.startsWith("did:webvh:"))) {
-          try {
-            console.log("[useAuth] User has no did:webvh, creating client-side...");
-            const webvhResult = await createUserWebVHDid({
-              email: parsed.user.email,
-              subOrgId: parsed.user.turnkeySubOrgId,
-            });
-
-            const httpUrl = getConvexHttpUrl();
-            const updated = await fetch(`${httpUrl}/api/user/updateDID`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${parsed.token}`,
-              },
-              credentials: "include",
-              body: JSON.stringify({ did: webvhResult.did }),
-            });
-            // Only adopt a DID the server accepted; ownership and publishing are checked
-            // against the server's account DID. The upgrade is retried on the next restore.
-            if (!updated.ok) throw new Error(`updateDID failed: ${updated.status}`);
-
-            // Store DID log in Convex for resolution
-            await fetch(`${httpUrl}/api/did/log`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${parsed.token}`,
-              },
-              credentials: "include",
-              body: JSON.stringify({
-                userDid: webvhResult.did,
-                path: webvhResult.path,
-                log: webvhResult.didLogJsonl,
-              }),
-            });
-
-            const upgradedUser = { ...parsed.user, did: webvhResult.did };
-            setUser(upgradedUser);
-            const updatedState: PersistedAuthState = { user: upgradedUser, token: parsed.token };
-            await storageAdapter.set(AUTH_STORAGE_KEY, JSON.stringify(updatedState));
-            console.log("[useAuth] Upgraded DID on session restore:", webvhResult.did);
-          } catch (didErr) {
-            console.error("[useAuth] Failed to upgrade DID on restore:", didErr);
-          }
-        }
+        // useAuthorDid moves the account onto an author DID once its Turnkey
+        // session is live (#286); nothing is minted here.
       } catch (err) {
         console.error("[useAuth] Error restoring session:", err);
         setUser(null);
         setToken(null);
         await storageAdapter.remove(AUTH_STORAGE_KEY);
         await storageAdapter.remove(JWT_STORAGE_KEY);
+        // Signed out of boop, so out of Turnkey too.
+        void clearTurnkeySession();
       } finally {
         if (!cancelled && !retrying) {
           authTransitionRef.current = false;
@@ -283,10 +317,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
           throw new Error(errorData.error || "Failed to initiate authentication");
         }
 
-        const { sessionId } = await response.json();
+        const { sessionId, otpEncryptionTargetBundle } = await response.json();
         console.log("[useAuth] OTP initiated, sessionId:", sessionId);
 
-        setOtpFlowState({ sessionId, email });
+        setOtpFlowState({ sessionId, email, otpEncryptionTargetBundle: otpEncryptionTargetBundle ?? null });
       } catch (err) {
         console.error("[useAuth] Failed to start OTP:", err);
         throw err;
@@ -305,15 +339,26 @@ export function AuthProvider({ children }: AuthProviderProps) {
    */
   const verifyOtp = useCallback(
     async (code: string) => {
-      if (!otpFlowState.sessionId || !otpFlowState.email) {
+      if (!otpFlowState.sessionId || !otpFlowState.email || !otpFlowState.otpEncryptionTargetBundle) {
         throw new Error("OTP flow not started. Call startOtp first.");
       }
 
       if (authTransitionRef.current) throw new Error("Authentication is already in progress");
       authTransitionRef.current = true;
       setIsLoading(true);
+      let sessionPublicKey: string | null = null;
+      // Set once /auth/verify issued a boop session, so a later failure revokes it.
+      let issuedToken: string | null = null;
+      // Set once this sign-in's Turnkey login succeeded or timed out (it may still land).
+      let turnkeyLoginMayHaveLanded = false;
       try {
         console.log("[useAuth] Verifying OTP via server...");
+
+        // No plaintext fallback: the server refuses codes it could read.
+        const { encryptedOtpBundle, publicKey } = await withTimeout(
+          encryptOtpForSession(code, otpFlowState.otpEncryptionTargetBundle),
+          TURNKEY_STEP_MS, "Couldn't prepare a secure sign-in on this device. Reload and try again.");
+        sessionPublicKey = publicKey;
 
         const httpUrl = getConvexHttpUrl();
         const response = await fetch(`${httpUrl}/auth/verify`, {
@@ -324,8 +369,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
           credentials: "include", // Include cookies for httpOnly auth cookie
           body: JSON.stringify({
             sessionId: otpFlowState.sessionId,
-            code,
+            encryptedOtpBundle,
             platform: Capacitor.getPlatform(),
+            // Report-only: the server records it and never acts on it.
+            clientCapabilities: CLIENT_CAPABILITIES,
           }),
         });
 
@@ -334,37 +381,47 @@ export function AuthProvider({ children }: AuthProviderProps) {
           throw new Error(errorData.error || "Verification failed");
         }
 
-        const { token: jwtToken, user: serverUser } = await response.json();
+        const { token: jwtToken, user: serverUser, turnkey } = await response.json();
+        issuedToken = jwtToken;
         console.log("[useAuth] OTP verified, got JWT for:", serverUser.email);
+
+        // The Turnkey session only gates DID updates, so a failure here must not
+        // block sign-in; the next OTP login retries it.
+        try {
+          if (!turnkey?.verificationToken) throw new Error("Server returned no Turnkey verification token");
+          // Only the login itself is awaited; the audit runs on in the background.
+          await withTimeout(completeTurnkeyLogin({
+            verificationToken: turnkey.verificationToken,
+            subOrgId: turnkey.subOrgId,
+            publicKey,
+          }), TURNKEY_STEP_MS, "Turnkey login timed out");
+          turnkeyLoginMayHaveLanded = true;
+        } catch (turnkeyErr) {
+          console.error("[useAuth] Turnkey session login failed:", turnkeyErr);
+          // After a timeout the login may still land and use this key; keep it.
+          if (turnkeyErr instanceof TimeoutError) turnkeyLoginMayHaveLanded = true;
+          else await discardSessionKey(publicKey);
+        }
+        sessionPublicKey = null;
 
         await withAuthTimeout(convex.mutation(api.actorSession.establish, { authToken: jwtToken }));
 
-        // Start with server-provided DID. If it is not already did:webvh,
-        // create did:webvh client-side and persist it.
-        let userDid = serverUser.did || `did:temp:${serverUser.turnkeySubOrgId}`;
-        if (!userDid.startsWith("did:webvh:")) {
-          try {
-            const webvhResult = await createUserWebVHDid({
-              email: serverUser.email,
-              subOrgId: serverUser.turnkeySubOrgId,
-            });
-            const updated = await fetch(`${httpUrl}/api/user/updateDID`, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                Authorization: `Bearer ${jwtToken}`,
-              },
-              credentials: "include",
-              body: JSON.stringify({ did: webvhResult.did }),
-            });
-            // Keep the server's DID unless it accepted the new one (retried on restore).
-            if (!updated.ok) throw new Error(`updateDID failed: ${updated.status}`);
-            userDid = webvhResult.did;
-
-            console.log("[useAuth] Upgraded user DID to did:webvh:", userDid);
-          } catch (didErr) {
-            console.error("[useAuth] Failed to create/update did:webvh:", didErr);
+        // A new account has no DID, and the server refuses every call from an
+        // account without one. Its author DID can only be minted through this
+        // Turnkey session (#286), so sign-up finishes only once it exists: a
+        // failure here fails sign-in, to be retried, rather than leaving an
+        // account that can do nothing. An account with any DID the server
+        // holds (did:webvh, or a legacy did:key/did:temp) signs in on it, and
+        // useAuthorDid moves it onto an author DID when it can.
+        let userDid: string = serverUser.did;
+        if (!userDid) {
+          const authored = await withTimeout(
+            ensureAuthorDid({ did: serverUser.did, turnkeySubOrgId: serverUser.turnkeySubOrgId }, jwtToken),
+            AUTHOR_DID_SETUP_MS, "Setting up your account timed out");
+          if (authored.status === "not-ready" || authored.status === "kept") {
+            throw new Error("We couldn't finish setting up your account. Please request a new code and try again.");
           }
+          userDid = authored.did;
         }
 
         // Create auth user object
@@ -386,7 +443,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
         // Update state
         setUser(authUser);
-        setOtpFlowState({ sessionId: null, email: null });
+        setOtpFlowState({ sessionId: null, email: null, otpEncryptionTargetBundle: null });
 
         // Identify user in analytics
         identifyUser(authUser.turnkeySubOrgId, { email_domain: authUser.email.split('@')[1] });
@@ -394,6 +451,13 @@ export function AuthProvider({ children }: AuthProviderProps) {
         console.log("[useAuth] Authentication complete, DID:", userDid);
       } catch (err) {
         console.error("[useAuth] Failed to verify OTP:", err);
+        // /auth/verify already established a server session and set its cookie.
+        if (issuedToken) void revokeServerSession(issuedToken);
+        if (sessionPublicKey) await discardSessionKey(sessionPublicKey);
+        // boop sign-in failed after this sign-in's Turnkey login (or one that
+        // may still land): don't leave it behind. Never clear a session this
+        // sign-in didn't create, e.g. another tab's.
+        else if (turnkeyLoginMayHaveLanded) void clearTurnkeySession();
         setUser(null);
         setToken(null);
         await storageAdapter.remove(AUTH_STORAGE_KEY);
@@ -407,6 +471,42 @@ export function AuthProvider({ children }: AuthProviderProps) {
     [otpFlowState, convex]
   );
 
+  const adoptSession = useCallback(
+    async (jwtToken: string, serverUser: { turnkeySubOrgId: string; email: string; did: string | null; displayName: string }) => {
+      if (authTransitionRef.current) throw new Error("Authentication is already in progress");
+      authTransitionRef.current = true;
+      setIsLoading(true);
+      try {
+        // Only an email sign-in can mint an account's author DID (#286). An
+        // account without one has to finish setting up that way first.
+        if (!serverUser.did) throw new Error("Finish setting up this account by signing in with your email first.");
+        await withAuthTimeout(convex.mutation(api.actorSession.establish, { authToken: jwtToken }));
+        const authUser: AuthUser = {
+          turnkeySubOrgId: serverUser.turnkeySubOrgId,
+          email: serverUser.email,
+          did: serverUser.did,
+          displayName: serverUser.displayName,
+        };
+        await storageAdapter.set(AUTH_STORAGE_KEY, JSON.stringify({ user: authUser, token: jwtToken } satisfies PersistedAuthState));
+        await storageAdapter.set(JWT_STORAGE_KEY, jwtToken);
+        setToken(jwtToken);
+        setUser(authUser);
+        identifyUser(authUser.turnkeySubOrgId, { email_domain: authUser.email.split('@')[1] });
+      } catch (err) {
+        void revokeServerSession(jwtToken);
+        setUser(null);
+        setToken(null);
+        await storageAdapter.remove(AUTH_STORAGE_KEY);
+        await storageAdapter.remove(JWT_STORAGE_KEY);
+        throw err;
+      } finally {
+        authTransitionRef.current = false;
+        setIsLoading(false);
+      }
+    },
+    [convex]
+  );
+
   /**
    * Log out and clear session.
    * Calls /auth/logout HTTP endpoint to clear the auth cookie.
@@ -417,20 +517,28 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setIsLoading(true);
     setToken(null);
     setUser(null);
-    setOtpFlowState({ sessionId: null, email: null });
+    setOtpFlowState({ sessionId: null, email: null, otpEncryptionTargetBundle: null });
     resetAnalytics();
 
+    clearCurrentAuthor();
     try {
       await storageAdapter.remove(AUTH_STORAGE_KEY);
       await storageAdapter.remove(JWT_STORAGE_KEY);
       const httpUrl = getConvexHttpUrl();
-      await fetch(`${httpUrl}/auth/logout`, {
+      await withTimeout(fetch(`${httpUrl}/auth/logout`, {
         method: "POST",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         credentials: "include",
-      });
+      }), TURNKEY_STEP_MS, "Logout endpoint timed out");
     } catch (err) {
       console.error("[useAuth] Logout endpoint failed:", err);
+    }
+    try {
+      // After boop's own session is gone, and even if the endpoint failed: a
+      // slow Turnkey must not keep a signed-out device signed in.
+      await withTimeout(clearTurnkeySession(), TURNKEY_STEP_MS, "Turnkey sign-out timed out");
+    } catch (err) {
+      console.warn("[useAuth] Turnkey session not cleared:", err);
     } finally {
       authTransitionRef.current = false;
       setIsLoading(false);
@@ -453,11 +561,28 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setUser(null);
       void storageAdapter.remove(AUTH_STORAGE_KEY);
       void storageAdapter.remove(JWT_STORAGE_KEY);
+      void clearTurnkeySession();
     });
   }, [token]);
 
-  // Repairs identities minted on a domain we no longer serve. Temporary.
-  useDidDomainRemint(user, token);
+  // Keep this device's Turnkey session alive (7 days, refreshed silently).
+  const subOrgId = user?.turnkeySubOrgId;
+  useEffect(() => {
+    if (!subOrgId) return;
+    return startTurnkeySessionRefresh(subOrgId);
+  }, [subOrgId]);
+
+  // Moves the account onto an author DID (#286), including identities minted
+  // on a domain we no longer serve.
+  const adoptAuthorDid = useCallback((did: string) => {
+    setUser(current => {
+      if (!current) return current;
+      const next = { ...current, did };
+      if (token) void storageAdapter.set(AUTH_STORAGE_KEY, JSON.stringify({ user: next, token }));
+      return next;
+    });
+  }, [token]);
+  useAuthorDid(user, token, adoptAuthorDid);
 
   const value: AuthContextValue = {
     isAuthenticated: user !== null,
@@ -466,6 +591,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     token,
     startOtp,
     verifyOtp,
+    adoptSession,
     logout,
   };
 

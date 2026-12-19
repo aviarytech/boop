@@ -61,3 +61,55 @@ export const getListWithItems = httpAction(async (ctx, request) => {
     );
   }
 });
+
+/**
+ * GET /api/v1/action-records?itemId=<id>  (requires "items:read")
+ * GET /api/v1/action-records?listId=<id>  (requires "lists:read"; list-level records)
+ *
+ * Action records in the shape shared/actionRecord.ts verifyActionRecord
+ * takes, so a caller can verify them without trusting this server.
+ * Response: { "records": [...] }
+ */
+export const getActionRecords = httpAction(async (ctx, request) => {
+  try {
+    const params = new URL(request.url).searchParams;
+    const itemId = params.get("itemId");
+    const listId = params.get("listId");
+    if (!itemId === !listId) {
+      return errorResponse(request, "Provide exactly one of itemId or listId");
+    }
+
+    const credentials = await authenticatedRequest(ctx, request);
+    const records = itemId
+      ? await ctx.runQuery(internal.actionRecords.getItemActionRecordsInternal, {
+          itemId: itemId as Id<"items">,
+          ...credentials,
+        })
+      : await ctx.runQuery(internal.actionRecords.getListActionRecordsInternal, {
+          listId: listId as Id<"lists">,
+          ...credentials,
+        });
+    return jsonResponse(request, { records });
+  } catch (error) {
+    console.error("[agentReadHttp] getActionRecords error:", error);
+    return handlerErrorResponse(
+      request,
+      error,
+      "Failed to get action records"
+    );
+  }
+});
+
+/** GET /api/v1/items?itemId=<id> returns the same card as the list read. */
+export const getItem = httpAction(async (ctx, request) => {
+  try {
+    const itemId = new URL(request.url).searchParams.get("itemId");
+    if (!itemId) return errorResponse(request, "itemId query parameter is required");
+    const item = await ctx.runQuery(internal.lists.getItemForViewer, {
+      itemId, ...await authenticatedRequest(ctx, request),
+    });
+    return item ? jsonResponse(request, { item }) : errorResponse(request, "Item not found", 404);
+  } catch (error) {
+    return handlerErrorResponse(request, error, "Failed to get item");
+  }
+});

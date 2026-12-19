@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useEffect } from 'react'
-import { Routes, Route, Link, NavLink, Navigate, Outlet, useLocation } from 'react-router-dom'
+import { Routes, Route, Link, NavLink, Navigate, Outlet, useLocation, useSearchParams } from 'react-router-dom'
+import { NotFound } from './pages/NotFound'
 import { useAuth } from './hooks/useAuth'
 import { useSettings } from './hooks/useSettings'
 import { AuthGuard } from './components/auth/AuthGuard'
@@ -10,6 +11,7 @@ import { OfflineRecovery } from './components/offline/OfflineRecovery'
 import { OfflineIndicator } from './components/offline/OfflineIndicator'
 import { ToastContainer } from './components/notifications/Toast'
 import { Settings } from './components/Settings'
+import { parseSettingsSection } from './lib/settingsSections'
 import { AppLockGuard } from './components/AppLockGuard'
 import { ReferralRedeemer } from './components/ReferralRedeemer'
 import { NativePushRegistrar } from './components/NativePushRegistrar'
@@ -17,7 +19,6 @@ import { CookieConsent } from './components/CookieConsent'
 import { useSwipeBack } from './hooks/useSwipeBack'
 import { useNativeLinks } from './hooks/useNativeLinks'
 import { initPushNotifications } from './lib/pushNotifications'
-import { templateLoginDestination } from '../convex/lib/templateCatalog'
 import { incrementMetric } from './lib/observability'
 
 // Lazy-loaded routes for better code splitting
@@ -28,6 +29,8 @@ const Home = lazy(() => import('./pages/Home').then(m => ({ default: m.Home })))
 const Sites = lazy(() => import('./pages/Sites').then(m => ({ default: m.Sites })))
 const SiteDetail = lazy(() => import('./pages/SiteDetail').then(m => ({ default: m.SiteDetail })))
 const Login = lazy(() => import('./pages/Login').then(m => ({ default: m.Login })))
+const OneKeepDone = lazy(() => import('./pages/OneKeepDone').then(m => ({ default: m.OneKeepDone })))
+const OneKeepOpenInApp = lazy(() => import('./pages/OneKeepDone').then(m => ({ default: m.OneKeepOpenInApp })))
 const Landing = lazy(() => import('./pages/Landing').then(m => ({ default: m.Landing })))
 const ListView = lazy(() => import('./pages/ListView').then(m => ({ default: m.ListView })))
 const JoinList = lazy(() => import('./pages/JoinList').then(m => ({ default: m.JoinList })))
@@ -44,6 +47,7 @@ const Privacy = lazy(() => import('./pages/Privacy').then(m => ({ default: m.Pri
 const Terms = lazy(() => import('./pages/Terms').then(m => ({ default: m.Terms })))
 const Compare = lazy(() => import('./pages/Compare').then(m => ({ default: m.Compare })))
 const ApiQuickstart = lazy(() => import('./pages/ApiQuickstart').then(m => ({ default: m.ApiQuickstart })))
+const AgentSkill = lazy(() => import('./pages/AgentSkill').then(m => ({ default: m.AgentSkill })))
 const NoteEditor = lazy(() => import('./pages/NoteEditor').then(m => ({ default: m.NoteEditor })))
 const NoteView = lazy(() => import('./pages/NoteView').then(m => ({ default: m.NoteView })))
 
@@ -54,9 +58,20 @@ const NoteView = lazy(() => import('./pages/NoteView').then(m => ({ default: m.N
 function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   const { haptic, darkMode, toggleDarkMode } = useSettings();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  // A link such as /d?settings=api-keys opens Settings at that section.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedSection = parseSettingsSection(searchParams.get('settings'));
+  const closeSettings = () => {
+    setIsSettingsOpen(false);
+    if (searchParams.has('settings')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('settings');
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   return (
-    <div className="min-h-screen-safe flex flex-col bg-stone-50 dark:bg-gray-950 transition-colors">
+    <div className="min-h-screen-safe flex flex-col bg-[var(--boop-bg)] transition-colors">
       {/* Skip to main content link */}
       <a
         href="#main-content"
@@ -66,23 +81,23 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
       </a>
 
       {/* Header */}
-      <header className="flex-shrink-0 sticky top-0 z-40 bg-stone-50/90 dark:bg-gray-950/90 backdrop-blur-md border-b border-stone-200 dark:border-gray-800 safe-area-inset-top">
-        <div className="container mx-auto px-4 py-3 flex items-center justify-between gap-3">
+      <header className="flex-shrink-0 sticky top-0 z-40 bg-[color-mix(in_oklch,var(--boop-bg)_92%,transparent)] backdrop-blur-md border-b border-[var(--boop-line)] safe-area-inset-top">
+        <div className="container mx-auto px-4 py-2.5 sm:py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2">
           <Link
             to="/d"
             onClick={() => haptic('light')}
-            className="boop-wordmark text-[20px] leading-none hover:opacity-80 transition-opacity"
+            className="boop-wordmark text-[22px] leading-none hover:opacity-80 transition-opacity"
             aria-label="boop — home"
           >
             <span className="boop-dot" aria-hidden="true" />
             <span>boop</span>
           </Link>
 
-          <nav className="flex items-center gap-1 rounded-full bg-stone-100 dark:bg-gray-900 p-1" aria-label="Primary">
+          <nav className="order-last sm:order-none w-full sm:w-auto flex items-center gap-1 rounded-xl bg-[var(--boop-panel)] p-1" aria-label="Primary">
             {[
               { to: "/d", label: "Todos" },
-              { to: "/e", label: "Explorer" },
-              { to: "/s", label: "Sites" },
+              { to: "/e", label: "Directory" },
+              { to: "/s", label: "Pages" },
             ].map((item) => (
               <NavLink
                 key={item.to}
@@ -90,10 +105,10 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
                 onClick={() => haptic('light')}
                 className={({ isActive }) =>
                   [
-                    "rounded-full px-3 py-1.5 text-xs font-semibold transition-colors",
+                    "flex-1 sm:flex-none text-center rounded-lg px-3.5 py-1.5 text-[14px] font-semibold transition-colors",
                     isActive
-                      ? "bg-white dark:bg-gray-800 text-stone-900 dark:text-stone-100 shadow-sm"
-                      : "text-stone-500 dark:text-stone-400 hover:text-stone-800 dark:hover:text-stone-200",
+                      ? "bg-[var(--boop-card)] text-[var(--boop-ink)] shadow-[0_0_0_1px_var(--boop-line)]"
+                      : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]",
                   ].join(" ")
                 }
               >
@@ -102,14 +117,14 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
             ))}
           </nav>
           
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1 sm:gap-2">
             {/* Settings button */}
             <button
               onClick={() => {
                 haptic('light');
                 setIsSettingsOpen(true);
               }}
-              className="p-3 text-stone-400 dark:text-gray-400 hover:text-stone-600 dark:hover:text-gray-200 hover:bg-stone-100 dark:hover:bg-gray-800 rounded-xl transition-colors"
+              className="p-2.5 text-[var(--boop-muted)] hover:text-[var(--boop-ink)] hover:bg-[var(--boop-panel)] rounded-xl transition-colors"
               aria-label="Settings"
             >
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -124,7 +139,7 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
                 haptic('light');
                 toggleDarkMode();
               }}
-              className="p-3 text-stone-400 dark:text-gray-400 hover:text-stone-600 dark:hover:text-gray-200 hover:bg-stone-100 dark:hover:bg-gray-800 rounded-xl transition-colors"
+              className="p-2.5 text-[var(--boop-muted)] hover:text-[var(--boop-ink)] hover:bg-[var(--boop-panel)] rounded-xl transition-colors"
               aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
             >
               {darkMode ? (
@@ -145,12 +160,11 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
 
       {/* Main content */}
       <main id="main-content" className="container mx-auto px-4 py-6 safe-area-inset-bottom flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain" style={{ touchAction: "pan-y pinch-zoom" }}>
-        <div className="mb-5 flex justify-end gap-5"><Link to="/shared" className="inline-block py-2 text-sm font-semibold underline underline-offset-4">Shared with me</Link><Link to="/invitations" className="inline-block py-2 text-sm font-semibold text-stone-700 dark:text-gray-300 underline underline-offset-4">Invitations</Link></div>
         <ErrorBoundary>{children}</ErrorBoundary>
       </main>
 
       {/* Settings modal */}
-      {isSettingsOpen && <Settings onClose={() => setIsSettingsOpen(false)} />}
+      {(isSettingsOpen || linkedSection) && <Settings onClose={closeSettings} initialSection={linkedSection} />}
 
       {/* Silently redeem any pending referral code after login */}
       <ReferralRedeemer />
@@ -175,7 +189,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
  */
 function PageLoadingFallback() {
   return (
-    <div className="min-h-screen bg-stone-50 dark:bg-gray-950 flex items-center justify-center">
+    <div className="min-h-screen bg-[var(--boop-bg)] flex items-center justify-center">
       <div className="text-center">
         <div
           className="mx-auto mb-5 rounded-full"
@@ -197,7 +211,7 @@ function PageLoadingFallback() {
 }
 
 function App() {
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, isLoading } = useAuth()
   const location = useLocation()
 
   // Enable swipe-right from left edge to go back (mobile PWA)
@@ -260,6 +274,7 @@ function App() {
           <Route path="/terms" element={<Terms />} />
           <Route path="/compare/:competitor" element={<Compare />} />
           <Route path="/docs/quickstart" element={<ApiQuickstart />} />
+          <Route path="/docs/skill" element={<AgentSkill />} />
 
           {/* Everything below stays behind the (opt-in) biometric app lock,
               including content-bearing public routes like invites and shared lists.
@@ -278,7 +293,9 @@ function App() {
           >
             {/* Public routes - accessible without authentication */}
             <Route path="/invite/:code" element={<InviteLanding />} />
-            <Route path="/login" element={isAuthenticated ? <Navigate to={templateLoginDestination(location.search)} replace /> : <Login />} />
+            <Route path="/login" element={<Login />} />
+            <Route path="/auth/1keep/done" element={<OneKeepDone />} />
+            <Route path="/auth/1keep/app" element={<OneKeepOpenInApp />} />
             <Route path="/join/:listId/:token" element={<JoinList />} />
             <Route path="/public/:did" element={<PublicList />} />
             <Route path="/:userPath/resources/:resourceId" element={<SharedListResource />} />
@@ -300,8 +317,9 @@ function App() {
             <Route path="/n/:id" element={<ProtectedRoute><NoteView /></ProtectedRoute>} />
             <Route path="/note/:itemId" element={<ProtectedRoute><NoteEditor /></ProtectedRoute>} />
 
-            {/* Fallback - redirect to app (AuthGuard will handle login redirect if needed) */}
-            <Route path="*" element={<ProtectedRoute><Navigate to="/d" replace /></ProtectedRoute>} />
+            <Route path="*" element={
+              isLoading ? <PageLoadingFallback /> : isAuthenticated ? <Navigate to="/d" replace /> : <NotFound />
+            } />
           </Route>
         </Routes>
       </Suspense>
@@ -311,3 +329,4 @@ function App() {
 }
 
 export default App
+

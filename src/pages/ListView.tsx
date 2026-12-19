@@ -20,7 +20,7 @@ import { useTouchDrag } from "../hooks/useTouchDrag";
 import { useNotifications } from "../hooks/useNotifications";
 import { useKeyboardShortcuts, KeyboardShortcutsHelp, type Shortcut } from "../hooks/useKeyboardShortcuts";
 import { classifyItem } from "../lib/groceryAisles";
-import { groupByCategory, resolveCategories, type Category } from "../lib/categories";
+import { groupByCategory, hasOwnCategories, resolveCategories, type Category } from "../lib/categories";
 import { CategoryHeaderMenu } from "../components/CategoryHeaderMenu";
 import { useCategories } from "../hooks/useCategories";
 import { shareList } from "../lib/share";
@@ -31,12 +31,20 @@ import { NestedListItem } from "../components/NestedListItem";
 import { useStreaks } from "../hooks/useStreaks";
 import { StreakBadge } from "../components/StreakBadge";
 import { LegacyBadge } from "../components/LegacyBadge";
+import { RemintListModal } from "../components/RemintListModal";
+import { useListOriginal } from "../hooks/useListOriginal";
+import { badgeSignature, useListVerification } from "../hooks/useListVerification";
+import { buildListSnapshot } from "../lib/originals";
 import { StreakCelebration } from "../components/StreakCelebration";
 import { NoItemsEmptyState } from "../components/ui/EmptyState";
 import { ListViewSkeleton } from "../components/ui/Skeleton";
 import { CalendarView } from "../components/CalendarView";
+import { useBoardIssue } from "../components/board/useBoardIssue";
+import { BoardView } from "../components/board/BoardView";
+import { BoardSkeleton } from "../components/board/BoardSkeleton";
 import { BatchOperations } from "../components/BatchOperations";
-import { HeaderActionsMenu } from "../components/HeaderActionsMenu";
+import { HeaderActionsMenu, TOOLBAR_BUTTON } from "../components/HeaderActionsMenu";
+import { Icon } from "../components/ui/Icon";
 import { ListVerificationBadge, type VerificationState } from "../components/VerificationBadge";
 import { isNote } from "../../convex/lib/noteBody";
 
@@ -44,13 +52,14 @@ import { isNote } from "../../convex/lib/noteBody";
 const DeleteListDialog = lazy(() => import("../components/DeleteListDialog").then(m => ({ default: m.DeleteListDialog })));
 const ShareModal = lazy(() => import("../components/ShareModal").then(m => ({ default: m.ShareModal })));
 const PublishModal = lazy(() => import("../components/publish/PublishModal").then(m => ({ default: m.PublishModal })));
+const BoardIssuePanel = lazy(() => import("../components/board/BoardIssuePanel"));
 const ItemDetailsModal = lazy(() => import("../components/ItemDetailsModal").then(m => ({ default: m.ItemDetailsModal })));
 const SaveAsTemplateModal = lazy(() => import("../components/SaveAsTemplateModal").then(m => ({ default: m.SaveAsTemplateModal })));
 const RenameListDialog = lazy(() => import("../components/RenameListDialog").then(m => ({ default: m.RenameListDialog })));
 const ChangeCategoryDialog = lazy(() => import("../components/ChangeCategoryDialog").then(m => ({ default: m.ChangeCategoryDialog })));
 
-type ViewMode = "list" | "calendar";
-type ItemViewMode = "alphabetical" | "categorized";
+type ViewMode = "list" | "calendar" | "board";
+type ItemViewMode = "alphabetical" | "categorized" | "board";
 
 export function ListView() {
   const { id } = useParams<{ id: string }>();
@@ -70,7 +79,7 @@ export function ListView() {
   const [isCategoryDialogOpen, setIsCategoryDialogOpen] = useState(false);
   const [draggedItemId, setDraggedItemId] = useState<Id<"items"> | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<Id<"items"> | null>(null);
-  const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [selectedView, setViewMode] = useState<ViewMode>(() => new URLSearchParams(location.search).has("card") ? "board" : "list");
   const [doneCollapsed, setDoneCollapsed] = useState(true);
   // Store only IDs to avoid stale snapshots - we'll look up live items from the reactive items array
   const [selectedCalendarItemId, setSelectedCalendarItemId] = useState<Id<"items"> | null>(null);
@@ -83,7 +92,9 @@ export function ListView() {
   // Keyboard navigation state
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   // Store only ID to avoid stale snapshots - we'll look up live item from the reactive items array
-  const [editingItemId, setEditingItemId] = useState<Id<"items"> | null>(null);
+  const [editingItemId, setEditingItemId] = useState<Id<"items"> | null>(
+    () => new URLSearchParams(location.search).get("itemId") as Id<"items"> | null
+  );
   const addItemInputRef = useRef<HTMLInputElement>(null);
 
   const listId = id as Id<"lists">;
@@ -94,12 +105,6 @@ export function ListView() {
   const userIsOwner = access?.role === "owner";
   const canUserEdit = userIsOwner || access?.role === "editor";
 
-  // Same source of truth as the list index, asked for one id.
-  const legacyIds = useQuery(
-    api.lists.getLegacyListIds,
-    list ? { listIds: [list._id] } : "skip"
-  );
-  const isLegacyList = (legacyIds?.length ?? 0) > 0;
   const listLoadStartedAtRef = useRef(performance.now());
   const hasRecordedRenderLatencyRef = useRef(false);
 
@@ -115,7 +120,24 @@ export function ListView() {
     updateItem,
     isLoading: itemsLoading,
     usingCache,
+    serverReady: itemsServerReady,
   } = useOptimisticItems(listId);
+
+  const { issue, openIssue, closeIssue } = useBoardIssue(items);
+  const viewMode = issue ? "board" : selectedView;
+  const needsLabel = userIsOwner ? "Needs you to:" : `Waiting on ${access?.ownerName ?? "the list owner"}:`;
+
+  // Genesis commits to the list as it is when minted, so wait for its items.
+  const { isOnline } = useOffline();
+  const originalContent = useMemo(
+    () => list && !itemsLoading && !usingCache
+      ? { kind: "list" as const, snapshot: buildListSnapshot(list.name, items) }
+      : null,
+    [list, items, itemsLoading, usingCache]
+  );
+  const original = useListOriginal(list, userIsOwner, originalContent, isOnline);
+  const isLegacyList = original.isLegacy;
+  const verification = useListVerification(list);
   
   // Streak tracking
   const { streak, recordTaskCompletion } = useStreaks(did ?? undefined);
@@ -238,6 +260,17 @@ export function ListView() {
   const serverItemViewMode: ItemViewMode = list?.itemViewMode ?? (isGroceryList ? "categorized" : "alphabetical");
   const [localItemViewMode, setLocalItemViewMode] = useState<ItemViewMode | null>(null);
   const itemViewMode: ItemViewMode = localItemViewMode ?? serverItemViewMode;
+  // "board" is a whole-page mode; the list view under it sorts as it did before.
+  const listSortMode: "alphabetical" | "categorized" =
+    itemViewMode === "board" ? (isGroceryList ? "categorized" : "alphabetical") : itemViewMode;
+
+  // A list saved as a board opens as one (once; the toggle is free after that).
+  const openedAsBoardRef = useRef(false);
+  useEffect(() => {
+    if (openedAsBoardRef.current || list === undefined) return;
+    openedAsBoardRef.current = true;
+    if (list?.itemViewMode === "board") setViewMode("board");
+  }, [list]);
 
   // Sync local override back to null when server catches up
   useEffect(() => {
@@ -246,9 +279,11 @@ export function ListView() {
     }
   }, [localItemViewMode, serverItemViewMode]);
 
+  const listItemCategories = (list as unknown as { itemCategories?: Category[] } | null | undefined)?.itemCategories;
+
   // Grocery aisle grouping when in categorized mode - only top-level items
   const aisleGroups = useMemo(() => {
-    if (itemViewMode !== "categorized") return null;
+    if (listSortMode !== "categorized") return null;
     const unchecked = sortedItems.filter(item => !item.checked && !item.parentId);
     const checked = sortedItems.filter(item => item.checked && !item.parentId);
     const listRow = list as unknown as { itemCategories?: Category[]; customAisles?: Category[] } | undefined;
@@ -260,7 +295,7 @@ export function ListView() {
       checked,
       categories,
     };
-  }, [itemViewMode, sortedItems, list]);
+  }, [listSortMode, sortedItems, list]);
 
   // Look up live items by ID to avoid stale snapshots in modals
   // This ensures tags and other fields update in real-time
@@ -304,8 +339,6 @@ export function ListView() {
     }
   }, [did, favouritePending, haptic, isBookmarked, unbookmarkMutation, listId, bookmarkMutation]);
 
-  // Get online status for disabling destructive operations
-  const { isOnline } = useOffline();
 
   // Schedule notifications for items with due dates
   // Note: The actual items array type from useOptimisticItems includes Doc<"items"> properties
@@ -644,22 +677,31 @@ export function ListView() {
     (list !== null && access === undefined) ||
     (list !== null && itemsLoading)
   ) {
+    if (list?.itemViewMode === "board") {
+      return (
+        <div className="w-full">
+          <BoardSkeleton />
+        </div>
+      );
+    }
     return <ListViewSkeleton />;
   }
 
   if (list === null) {
     return (
       <div className="text-center py-16">
-        <div className="text-6xl mb-4">🔍</div>
-        <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-2">
+        <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-[var(--boop-panel)] text-[var(--boop-muted)]">
+          <Icon name="search" className="w-7 h-7" />
+        </div>
+        <h2 className="text-xl font-semibold text-[var(--boop-ink)] mb-2">
           List not found
         </h2>
-        <p className="text-gray-500 dark:text-gray-400 mb-6">
+        <p className="text-[var(--boop-muted)] mb-6">
           This list may have been deleted or you don't have access.
         </p>
         <Link 
           to="/d"
-          className="inline-flex items-center gap-2 px-6 py-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl font-semibold transition-colors"
+          className="inline-flex items-center gap-2 px-6 py-3 bg-[var(--boop-accent)] hover:bg-[var(--boop-accent-deep)] text-white dark:text-[var(--boop-bg)] rounded-xl font-semibold transition-colors"
         >
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10 19l-7-7m0 0l7-7m-7 7h18" />
@@ -683,111 +725,54 @@ export function ListView() {
   return (
     <div
 
-      className="max-w-3xl mx-auto"
+      // The board uses the page's full width; <main> clips horizontal overflow, so it cannot bleed past it.
+      className={viewMode === "board" ? "w-full" : "max-w-3xl mx-auto"}
     >
       {(access?.role === "viewer" || access?.role === "editor") && <Link to="/shared" className="inline-block mb-4 underline">Your access · Shared with me</Link>}
-      {/* Header - Redesigned for less crowding */}
-      <div className="mb-6">
-        <div className="flex items-start gap-3">
-          {/* Back button */}
-          <Link
-            to="/d"
-            onClick={() => haptic('light')}
-            className="flex-shrink-0 w-10 h-10 flex items-center justify-center text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-xl transition-colors"
-            aria-label="Back to lists"
-          >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-            </svg>
-          </Link>
+      {/* Header: back link, title row with toolbar, one progress line. */}
+      <div className="mb-5">
+        <Link
+          to="/d"
+          onClick={() => haptic('light')}
+          className="-ml-1.5 mb-2 inline-flex items-center gap-0.5 rounded-lg py-1 pl-0.5 pr-2 text-[14px] font-medium text-[var(--boop-muted)] hover:text-[var(--boop-ink)] hover:bg-[var(--boop-panel)] transition-colors"
+          aria-label="Back to lists"
+        >
+          <Icon name="chevronLeft" className="w-[18px] h-[18px]" />
+          Lists
+        </Link>
 
-          {/* Title and info - takes remaining space */}
-          <div className="flex-1 min-w-0">
+        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+          <div className="min-w-0 flex-1 basis-64">
             <div className="flex items-center gap-2 flex-wrap">
               <h1
-                className="text-gray-900 dark:text-gray-100 break-words min-w-0"
+                className="text-[var(--boop-ink)] break-words min-w-0"
                 style={{
-                  fontFamily: 'Nunito, system-ui, sans-serif',
-                  fontWeight: 700,
-                  fontSize: 'clamp(24px, 4.5vw, 32px)',
-                  letterSpacing: -0.9,
-                  lineHeight: 1.05,
+                  fontFamily: 'var(--font-sans)',
+                  fontWeight: 760,
+                  fontVariationSettings: '"wdth" 86',
+                  fontSize: 'clamp(28px, 4.5vw, 40px)',
+                  letterSpacing: '-0.035em',
+                  lineHeight: 1,
                   margin: 0,
                 }}
               >
                 {list.name}
               </h1>
               {streak > 0 && <StreakBadge streak={streak} size="sm" />}
-            {isLegacyList && <LegacyBadge />}
-            {/* Verification badge for list */}
-            <ListVerificationBadge
-              anchorStatus={(publicationStatus?.anchorStatus as VerificationState) ?? "none"}
-              did={list.assetDid}
-              anchorBlockHeight={publicationStatus?.anchorBlockHeight}
-              anchorTxId={publicationStatus?.anchorTxId}
-            />
+              {isLegacyList && <LegacyBadge />}
+              <ListVerificationBadge
+                anchorStatus={(publicationStatus?.anchorStatus as VerificationState) ?? "none"}
+                did={list.assetDid}
+                anchorBlockHeight={publicationStatus?.anchorBlockHeight}
+                anchorTxId={publicationStatus?.anchorTxId}
+                signature={badgeSignature(verification)}
+              />
             </div>
-
-            {/* Progress and collaborators info */}
-            <div
-              className="flex items-center gap-2 text-[12px] mt-1 text-stone-500 dark:text-stone-400"
-              style={{ fontFamily: 'Geist Mono, ui-monospace, monospace' }}
-            >
-            {totalCount > 0 && (
-              <span>
-                {checkedCount}/{totalCount} done
-              </span>
-            )}
-
-            {isPublished && (
-              <>
-                <span className="text-stone-300 dark:text-stone-600">·</span>
-                <span className="inline-flex items-center gap-1">
-                  <span
-                    style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: '50%',
-                      background: '#1a7a4c',
-                      display: 'inline-block',
-                    }}
-                    aria-hidden="true"
-                  />
-                  public
-                </span>
-              </>
-            )}
-            </div>
-
-            {/* Progress bar — only show if there are items */}
-            {totalCount > 0 && (
-              <div className="flex items-center gap-2.5 mt-3 max-w-md">
-                <div className="flex-1 h-[6px] rounded-full overflow-hidden bg-stone-200/70 dark:bg-stone-700/60">
-                  <div
-                    className="h-full rounded-full transition-[width] duration-300"
-                    style={{
-                      width: `${Math.round((checkedCount / totalCount) * 100)}%`,
-                      background: 'var(--boop-accent)',
-                    }}
-                  />
-                </div>
-                <span
-                  className="text-[11px] font-semibold tabular-nums"
-                  style={{
-                    color: 'var(--boop-accent)',
-                    fontFamily: 'Geist Mono, ui-monospace, monospace',
-                  }}
-                >
-                  {Math.round((checkedCount / totalCount) * 100)}%
-                </span>
-              </div>
-            )}
           </div>
 
-          {/* Compact action buttons */}
           <div className="flex items-center gap-2 flex-shrink-0">
           {/* View toggle - compact on mobile */}
-          <div className="inline-flex items-center bg-gray-100 dark:bg-gray-800 rounded-full p-0.5">
+          <div className="inline-flex items-center h-9 bg-[var(--boop-panel)] rounded-full p-0.5">
             <button
               onClick={() => {
                 haptic('light');
@@ -797,10 +782,10 @@ export function ListView() {
                   if (userIsOwner) updateItemViewModeMutation({ listId, itemViewMode: "alphabetical" });
                 }
               }}
-              className={`p-1.5 sm:px-2.5 sm:py-1.5 rounded-full transition-all active:scale-95 ${
-                viewMode === "list" && itemViewMode === "alphabetical"
-                  ? "bg-white dark:bg-gray-600 text-amber-600 dark:text-amber-400 shadow-sm"
-                  : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+              className={`h-8 w-9 inline-flex items-center justify-center rounded-full transition-all active:scale-95 ${
+                viewMode === "list" && listSortMode === "alphabetical"
+                  ? "bg-[var(--boop-card)] text-[var(--boop-accent)] shadow-[0_0_0_1px_var(--boop-line)]"
+                  : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]"
               }`}
               aria-label="Alphabetical view"
               title="Alphabetical view (A-Z)"
@@ -818,10 +803,10 @@ export function ListView() {
                   if (userIsOwner) updateItemViewModeMutation({ listId, itemViewMode: "categorized" });
                 }
               }}
-              className={`p-1.5 sm:px-2.5 sm:py-1.5 rounded-full transition-all active:scale-95 ${
-                viewMode === "list" && itemViewMode === "categorized"
-                  ? "bg-white dark:bg-gray-600 text-amber-600 dark:text-amber-400 shadow-sm"
-                  : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+              className={`h-8 w-9 inline-flex items-center justify-center rounded-full transition-all active:scale-95 ${
+                viewMode === "list" && listSortMode === "categorized"
+                  ? "bg-[var(--boop-card)] text-[var(--boop-accent)] shadow-[0_0_0_1px_var(--boop-line)]"
+                  : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]"
               }`}
               aria-label="Categorized view"
               title="Categorized view (grouped by category)"
@@ -835,10 +820,10 @@ export function ListView() {
                 haptic('light');
                 setViewMode("calendar");
               }}
-              className={`p-1.5 sm:px-2.5 sm:py-1.5 rounded-full transition-all active:scale-95 ${
+              className={`h-8 w-9 inline-flex items-center justify-center rounded-full transition-all active:scale-95 ${
                 viewMode === "calendar"
-                  ? "bg-white dark:bg-gray-600 text-amber-600 dark:text-amber-400 shadow-sm"
-                  : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                  ? "bg-[var(--boop-card)] text-[var(--boop-accent)] shadow-[0_0_0_1px_var(--boop-line)]"
+                  : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]"
               }`}
               aria-label="Calendar view"
               title="Calendar view"
@@ -847,43 +832,76 @@ export function ListView() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
               </svg>
             </button>
+            <button
+              onClick={() => {
+                haptic('light');
+                setViewMode("board");
+                // Remember it for the list once the board has columns to show.
+                if (userIsOwner && itemViewMode !== "board" && hasOwnCategories(listItemCategories)) {
+                  setLocalItemViewMode("board");
+                  updateItemViewModeMutation({ listId, itemViewMode: "board" });
+                }
+              }}
+              className={`h-8 w-9 inline-flex items-center justify-center rounded-full transition-all active:scale-95 ${
+                viewMode === "board"
+                  ? "bg-[var(--boop-card)] text-[var(--boop-accent)] shadow-[0_0_0_1px_var(--boop-line)]"
+                  : "text-[var(--boop-muted)] hover:text-[var(--boop-ink)]"
+              }`}
+              aria-label="Board"
+              aria-pressed={viewMode === "board"}
+              title="Board"
+            >
+              <Icon name="columns" className="w-4 h-4" />
+            </button>
           </div>
 
-          {/* Favourite button */}
+          {canUserEdit && totalCount > 0 && (
+            <button
+              onClick={() => {
+                haptic('light');
+                if (isSelectMode) clearSelection();
+                else setIsSelectMode(true);
+              }}
+              className={`${TOOLBAR_BUTTON} ${isSelectMode ? "!bg-[var(--boop-accent-soft)] !text-[var(--boop-accent-ink)]" : ""}`}
+              aria-label="Select"
+              aria-pressed={isSelectMode}
+              title="Select items"
+            >
+              <svg className="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+              </svg>
+            </button>
+          )}
+
           {did && (
             <button
               onClick={handleToggleFavourite}
               disabled={favouritePending}
-              className={`inline-flex items-center justify-center p-2 rounded-full transition-all active:scale-95 ${
-                isBookmarked
-                  ? "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700"
-                  : "bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700"
-              } ${favouritePending ? "opacity-50" : ""}`}
+              className={`${TOOLBAR_BUTTON} ${isBookmarked ? "!text-[var(--boop-accent)]" : ""}`}
               aria-label={isBookmarked ? "Remove from favourites" : "Add to favourites"}
+              aria-pressed={!!isBookmarked}
               title={isBookmarked ? "Remove from favourites" : "Add to favourites"}
             >
-              <span className="text-sm leading-none">{isBookmarked ? "⭐" : "☆"}</span>
+              <Icon name="star" className="w-[18px] h-[18px]" fill={isBookmarked ? "currentColor" : "none"} />
             </button>
           )}
 
-          {/* Share button - always visible as it's commonly used */}
           {canUserInvite && (
             <button
               onClick={() => {
                 haptic('light');
                 setIsShareModalOpen(true);
               }}
-              className="inline-flex items-center justify-center p-2 rounded-full bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700 transition-all active:scale-95"
+              className={TOOLBAR_BUTTON}
               aria-label="Share"
               title="Share list"
             >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-[18px] h-[18px]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
               </svg>
             </button>
           )}
 
-          {/* More actions menu - consolidates Publish, Template, Delete, Keyboard shortcuts */}
           <HeaderActionsMenu
             canShare={canUserInvite}
             canPublish={canUserDelete}
@@ -905,42 +923,65 @@ export function ListView() {
           />
           </div>
         </div>
+
+        {/* One progress line: bar, count, publication state. */}
+        {viewMode !== "board" && (totalCount > 0 || isPublished) && (
+          <div className="mt-4 flex items-center gap-3 text-[13px] tabular-nums text-[var(--boop-muted)]">
+            {totalCount > 0 && (
+              <>
+                <div
+                  className="flex-1 h-[5px] rounded-full overflow-hidden bg-[var(--boop-line)]"
+                  role="progressbar"
+                  aria-label="Items done"
+                  aria-valuemin={0}
+                  aria-valuemax={totalCount}
+                  aria-valuenow={checkedCount}
+                >
+                  <div
+                    className="h-full rounded-full bg-[var(--boop-accent)] transition-[width] duration-300"
+                    style={{ width: `${Math.round((checkedCount / totalCount) * 100)}%` }}
+                  />
+                </div>
+                <span className="whitespace-nowrap">
+                  <span className="font-semibold text-[var(--boop-ink)]">{checkedCount}</span> of {totalCount} done
+                </span>
+              </>
+            )}
+            {isPublished && (
+              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                {totalCount > 0 && <span aria-hidden="true">·</span>}
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--boop-accent)]" aria-hidden="true" />
+                public
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Cached data indicator */}
       {usingCache && (
-        <div className="mb-4 px-4 py-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl text-amber-700 dark:text-amber-400 text-sm flex items-center gap-3 animate-slide-up">
-          <span className="text-xl">📡</span>
+        <div className="mb-4 px-4 py-3 bg-[var(--boop-panel)] border border-[var(--boop-line)] rounded-xl text-[var(--boop-muted)] text-sm flex items-center gap-3 animate-slide-up">
+          <Icon name="clock" className="w-[18px] h-[18px]" />
           <span>Showing cached items. Some info may be outdated.</span>
-        </div>
-      )}
-
-      {/* Amber progress bar */}
-      {totalCount > 0 && (
-        <div className="mb-4 bg-amber-100 dark:bg-amber-900/30 rounded-full h-2.5 overflow-hidden">
-          <div 
-            className="h-full bg-amber-500 transition-all duration-500 ease-out rounded-full"
-            style={{ width: `${(checkedCount / totalCount) * 100}%` }}
-          />
         </div>
       )}
 
       {/* Select mode header */}
       {isSelectMode && canUserEdit && (
-        <div className="mb-4 px-4 py-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl flex items-center justify-between animate-slide-up">
-          <span className="text-sm font-medium text-amber-700 dark:text-amber-400">
+        <div className="mb-4 px-4 py-2.5 bg-[var(--boop-accent-soft)] rounded-xl flex items-center justify-between animate-slide-up">
+          <span className="text-sm font-semibold text-[var(--boop-accent-ink)] tabular-nums">
             {selectedIds.size} of {totalCount} selected
           </span>
           <div className="flex items-center gap-2">
             <button
               onClick={selectAll}
-              className="px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40 rounded-lg transition-colors"
+              className="px-3 py-1.5 text-[13px] font-semibold text-[var(--boop-accent-ink)] hover:bg-[var(--boop-card)] rounded-lg transition-colors"
             >
               Select all
             </button>
             <button
               onClick={clearSelection}
-              className="px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-900/40 rounded-lg transition-colors"
+              className="px-3 py-1.5 text-[13px] font-semibold text-[var(--boop-accent-ink)] hover:bg-[var(--boop-card)] rounded-lg transition-colors"
             >
               Cancel
             </button>
@@ -948,29 +989,11 @@ export function ListView() {
         </div>
       )}
 
-      {/* Select mode toggle button (when not in select mode) */}
-      {!isSelectMode && canUserEdit && totalCount > 0 && (
-        <div className="mb-4 flex justify-end">
-          <button
-            onClick={() => {
-              haptic('light');
-              setIsSelectMode(true);
-            }}
-            className="px-3 py-1.5 text-xs font-medium text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-colors flex items-center gap-1.5"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-            </svg>
-            Select
-          </button>
-        </div>
-      )}
-
       {/* Items - List View */}
       {viewMode === "list" && (
         <div className="overflow-hidden">
           {sortedItems.length === 0 ? (
-            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-lg">
+            <div className="boop-sheet">
               <NoItemsEmptyState />
             </div>
           ) : aisleGroups ? (
@@ -980,8 +1003,7 @@ export function ListView() {
               onTouchMove={canUserEdit ? groceryTouchDrag.handleTouchMove : undefined}
               onTouchEnd={canUserEdit ? groceryTouchDrag.handleTouchEnd : undefined}
             >
-              {canUserEdit && <div className="flex items-center justify-center gap-1.5 px-3 py-1.5 mb-2 text-xs text-gray-400 dark:text-gray-500">
-                <span>✨</span>
+              {canUserEdit && <div className="flex items-center justify-center gap-1.5 px-3 py-1.5 mb-2 text-xs text-[var(--boop-dim)]">
                 <span>Drag items between aisles to reclassify</span>
               </div>}
               {aisleGroups.groups.map(({ category: aisle, items: aisleItems }, groupIndex) => (
@@ -989,11 +1011,11 @@ export function ListView() {
                   {/* Aisle section header — highlights when dragging over */}
                   <div className={`flex items-center gap-2 px-3 py-2 rounded-t-xl border-b transition-colors duration-150 ${
                     dragOverAisleId === aisle.id && groceryTouchDrag.state.draggedId
-                      ? "bg-amber-100 dark:bg-amber-900/40 border-amber-400 dark:border-amber-600 ring-2 ring-amber-400 dark:ring-amber-600"
-                      : "bg-amber-50 dark:bg-gray-700 border-amber-100 dark:border-gray-600"
+                      ? "bg-[var(--boop-accent-soft)] border-[var(--boop-accent)] ring-2 ring-[var(--boop-accent)]"
+                      : "bg-[var(--boop-panel)] border-[var(--boop-line)]"
                   }`}>
                     <span className="text-lg">{aisle.emoji}</span>
-                    <span className="font-semibold text-sm text-gray-800 dark:text-gray-200">{aisle.name}</span>
+                    <span className="font-semibold text-sm text-[var(--boop-ink)]">{aisle.name}</span>
                     {canUserEdit ? (
                       <CategoryHeaderMenu
                         category={aisle}
@@ -1007,12 +1029,12 @@ export function ListView() {
                         onDelete={() => deleteCategoryMutation({ listId, categoryId: aisle.id })}
                       />
                     ) : (
-                      <span className="ml-auto text-xs text-gray-400 dark:text-gray-500 tabular-nums">
+                      <span className="ml-auto text-xs text-[var(--boop-muted)] tabular-nums">
                         {aisleItems.length} {aisleItems.length === 1 ? "item" : "items"}
                       </span>
                     )}
                   </div>
-                  <div className="bg-white dark:bg-gray-800 rounded-b-xl shadow-lg divide-y divide-gray-100 dark:divide-gray-700">
+                  <div className="bg-[var(--boop-card)] rounded-b-xl shadow-[0_0_0_1px_var(--boop-line)] divide-y divide-[var(--boop-line)]">
                     {aisleItems.map((item) => {
                       const globalIndex = sortedItems.findIndex(si => si._id === item._id);
                       const hasAisleOverride = !!(item as OptimisticItem & { groceryAisle?: string }).groceryAisle;
@@ -1023,7 +1045,7 @@ export function ListView() {
                           className="animate-slide-up relative"
                         >
                           {hasAisleOverride && (
-                            <span className="absolute top-1 right-1 z-10 text-[10px] opacity-60" title="Manually placed in this aisle">📌</span>
+                            <span className="absolute top-1.5 right-1.5 z-10 text-[var(--boop-dim)]" title="Manually placed in this aisle"><Icon name="pin" className="w-3 h-3" /></span>
                           )}
                           <NestedListItem
                             item={item}
@@ -1051,16 +1073,16 @@ export function ListView() {
               {/* Add custom aisle */}
               {canUserEdit && (
                 showAddAisle ? (
-                  <div className="mb-3 bg-white dark:bg-gray-800 rounded-xl shadow-lg p-3">
+                  <div className="mb-3 bg-[var(--boop-card)] rounded-xl shadow-[0_0_0_1px_var(--boop-line)] p-3">
                     <div className="flex items-center gap-2 mb-2">
-                      <span className="text-sm font-medium text-gray-700 dark:text-gray-300">New Aisle</span>
+                      <span className="text-sm font-medium text-[var(--boop-ink)]">New Aisle</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <input
                         type="text"
                         value={newAisleEmoji}
                         onChange={e => setNewAisleEmoji(e.target.value)}
-                        className="w-10 text-center text-lg bg-gray-100 dark:bg-gray-700 rounded-lg p-1"
+                        className="w-10 text-center text-lg bg-[var(--boop-panel)] rounded-lg p-1"
                         maxLength={2}
                       />
                       <input
@@ -1068,7 +1090,7 @@ export function ListView() {
                         value={newAisleName}
                         onChange={e => setNewAisleName(e.target.value)}
                         placeholder="Aisle name..."
-                        className="flex-1 text-sm bg-gray-100 dark:bg-gray-700 rounded-lg px-3 py-2 text-gray-800 dark:text-gray-200 placeholder-gray-400"
+                        className="flex-1 text-sm bg-[var(--boop-panel)] rounded-lg px-3 py-2 text-[var(--boop-ink)] placeholder:text-[var(--boop-dim)]"
                         autoFocus
                         onKeyDown={e => {
                           if (e.key === "Enter" && newAisleName.trim()) {
@@ -1091,24 +1113,25 @@ export function ListView() {
                             setShowAddAisle(false);
                           }
                         }}
-                        className="text-sm font-medium text-amber-700 dark:text-amber-400 px-2 py-1 hover:text-amber-800 dark:hover:text-amber-300"
+                        className="text-sm font-semibold text-[var(--boop-accent)] px-2 py-1 hover:text-[var(--boop-accent-deep)]"
                       >
                         Add
                       </button>
                       <button
                         onClick={() => { setShowAddAisle(false); setNewAisleName(""); }}
-                        className="text-sm text-gray-400 px-1"
+                        className="text-[var(--boop-dim)] hover:text-[var(--boop-ink)] px-1"
+                        aria-label="Cancel new aisle"
                       >
-                        ✕
+                        <Icon name="x" className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
                 ) : (
                   <button
                     onClick={() => setShowAddAisle(true)}
-                    className="w-full mb-3 py-2 text-sm text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-gray-200 dark:border-gray-700 hover:border-gray-300 dark:hover:border-gray-600 transition-colors"
+                    className="w-full mb-3 py-2 text-sm text-[var(--boop-muted)] hover:text-[var(--boop-ink)] flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--boop-line)] hover:border-[var(--boop-dim)] transition-colors"
                   >
-                    <span>＋</span>
+                    <Icon name="plus" className="w-4 h-4" />
                     <span>New Aisle</span>
                   </button>
                 )
@@ -1117,14 +1140,14 @@ export function ListView() {
               {/* Completed section */}
               {aisleGroups.checked.length > 0 && (
                 <div className="mb-3">
-                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-t-xl bg-gray-50 dark:bg-gray-700 border-b border-gray-100 dark:border-gray-600">
-                    <span className="text-xs">✅</span>
-                    <span className="font-medium text-xs text-gray-500 dark:text-gray-400">Completed</span>
-                    <span className="ml-auto text-xs text-gray-400 dark:text-gray-500 tabular-nums">
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-t-xl bg-[var(--boop-panel)] border-b border-[var(--boop-line)]">
+                    <Icon name="check" className="w-3.5 h-3.5 text-[var(--boop-accent)]" />
+                    <span className="font-medium text-xs text-[var(--boop-muted)]">Completed</span>
+                    <span className="ml-auto text-xs text-[var(--boop-muted)] tabular-nums">
                       {aisleGroups.checked.length}
                     </span>
                   </div>
-                  <div className="bg-white/50 dark:bg-gray-800/50 rounded-b-xl divide-y divide-gray-100 dark:divide-gray-700/50">
+                  <div className="bg-[color-mix(in_oklch,var(--boop-card)_55%,transparent)] rounded-b-xl shadow-[0_0_0_1px_var(--boop-line)] divide-y divide-[var(--boop-line)]">
                     {aisleGroups.checked.map((item) => {
                       const globalIndex = sortedItems.findIndex(si => si._id === item._id);
                       return (
@@ -1162,14 +1185,14 @@ export function ListView() {
               onTouchEnd={canUserEdit ? touchDrag.handleTouchEnd : undefined}
             >
               {/* Active (unchecked) items as rounded cards - only top-level items (no parentId) */}
-              <div className="space-y-2">
+              {sortedItems.some(item => !item.checked && !item.parentId) && <div className="boop-sheet divide-y divide-[var(--boop-line)]">
                 {sortedItems.filter(item => !item.checked && !item.parentId).map((item: OptimisticItem) => {
                   const globalIndex = sortedItems.findIndex(si => si._id === item._id);
                   return (
                     <div 
                       key={item._localKey ?? item._id}
                       data-item-id={item._id}
-                      className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-amber-100/60 dark:border-gray-700 overflow-hidden animate-slide-up"
+                      className="animate-slide-up"
                     >
                       <NestedListItem
                         item={item}
@@ -1194,7 +1217,7 @@ export function ListView() {
                     </div>
                   );
                 })}
-              </div>
+              </div>}
 
               {/* Collapsed Done section */}
               {checkedCount > 0 && (
@@ -1204,7 +1227,7 @@ export function ListView() {
                       haptic('light');
                       setDoneCollapsed(!doneCollapsed);
                     }}
-                    className="w-full flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 rounded-xl transition-colors"
+                    className="w-full flex items-center gap-2 px-4 py-2.5 text-[15px] font-semibold text-[var(--boop-ink)] hover:bg-[var(--boop-panel)] rounded-xl transition-colors"
                   >
                     <svg
                       className={`w-4 h-4 transition-transform duration-200 ${doneCollapsed ? "" : "rotate-90"}`}
@@ -1215,13 +1238,13 @@ export function ListView() {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                     </svg>
                     <span>Done</span>
-                    <span className="ml-1 px-2 py-0.5 bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400 rounded-full text-xs tabular-nums">
+                    <span className="ml-1 px-2 py-0.5 text-[var(--boop-muted)] rounded-full text-[13px] tabular-nums border border-[var(--boop-line)]">
                       {checkedCount}
                     </span>
                   </button>
 
                   {!doneCollapsed && (
-                    <div className="mt-1 bg-white/50 dark:bg-gray-800/50 rounded-xl border border-gray-100 dark:border-gray-700 overflow-hidden divide-y divide-gray-100 dark:divide-gray-700/50">
+                    <div className="mt-1 boop-sheet boop-sheet-quiet divide-y divide-[var(--boop-line)]">
                       {sortedItems.filter(item => item.checked && !item.parentId).map((item: OptimisticItem) => {
                         const globalIndex = sortedItems.findIndex(si => si._id === item._id);
                         return (
@@ -1263,8 +1286,41 @@ export function ListView() {
 
       {/* Add Item Input - sticky at bottom of viewport */}
       {canUserEdit && viewMode === "list" && (
-        <div className="sticky bottom-0 z-10 pt-2 pb-3 mt-4 bg-gradient-to-t from-white via-white dark:from-gray-900 dark:via-gray-900 to-transparent animate-slide-up">
-          <AddItemInput ref={addItemInputRef} assetDid={list.assetDid} onAddItem={addItem} />
+        <div className="sticky bottom-0 z-10 pt-2 pb-3 mt-4 bg-gradient-to-t from-[var(--boop-bg)] via-[var(--boop-bg)] to-transparent animate-slide-up">
+          <AddItemInput ref={addItemInputRef} onAddItem={addItem} />
+        </div>
+      )}
+
+      {/* Items - Board */}
+      {viewMode === "board" && did && (
+        <div className="mt-4">
+          <BoardView
+            key={listId}
+            listId={listId}
+            itemCategories={listItemCategories}
+            needsLabel={needsLabel}
+            items={items}
+            did={did}
+            legacyDid={legacyDid ?? undefined}
+            canEdit={canUserEdit}
+            addItem={addItem}
+            updateItem={updateItem}
+            checkItem={checkItemWithStreak}
+            uncheckItem={uncheckItem}
+            onOpenDetails={openIssue}
+            onShowAllDone={() => {
+              setViewMode("list");
+              setDoneCollapsed(false);
+            }}
+            itemsReady={itemsServerReady}
+            onBoardReady={() => {
+              if (userIsOwner && itemViewMode !== "board") {
+                setLocalItemViewMode("board");
+                updateItemViewModeMutation({ listId, itemViewMode: "board" });
+              }
+            }}
+            haptic={haptic}
+          />
         </div>
       )}
 
@@ -1282,7 +1338,7 @@ export function ListView() {
 
       {/* Viewer notice */}
       {!canUserEdit && (
-        <div className="mt-4 p-4 bg-gray-100 dark:bg-gray-800 rounded-xl text-center text-gray-500 dark:text-gray-400 text-sm flex items-center justify-center gap-2">
+        <div className="mt-4 p-4 bg-[var(--boop-panel)] rounded-xl text-center text-[var(--boop-muted)] text-sm flex items-center justify-center gap-2">
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
@@ -1303,6 +1359,10 @@ export function ListView() {
 
         {userIsOwner && isShareModalOpen && (
           <ShareModal list={list} onClose={() => setIsShareModalOpen(false)} />
+        )}
+
+        {userIsOwner && isLegacyList && (
+          <RemintListModal kind="list" state={original.state} error={original.error} onRemint={() => void original.remint()} />
         )}
 
         {userIsOwner && isPublishModalOpen && (
@@ -1329,6 +1389,24 @@ export function ListView() {
             listId={listId}
             listName={list.name}
             onClose={() => setIsSaveTemplateModalOpen(false)}
+          />
+        )}
+
+        {issue && !editingItem && did && (
+          <BoardIssuePanel
+            key={issue._localKey ?? issue._id}
+            item={issue}
+            boardName={list.name}
+            bots={list.boardBots}
+            manageBots={userIsOwner && hasOwnCategories(list.itemCategories) && (list.boardSetUpAt !== undefined || list.itemViewMode === "board")}
+            items={items}
+            categories={listItemCategories}
+            needsLabel={needsLabel}
+            did={did}
+            ownerDid={list.ownerDid}
+            canEdit={canUserEdit}
+            onClose={closeIssue}
+            onMore={() => setEditingItemId(issue._id)}
           />
         )}
 

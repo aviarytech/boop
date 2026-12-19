@@ -40,6 +40,9 @@ const PUBLIC = {
 const SELF_AUTHENTICATED = new Set([
   'actorSession:establish', 'actorSession:revoke',
   'auth:getUserByTurnkeyId', 'auth:getUserByEmail', 'auth:upsertUser',
+  'clientCapabilities:report',
+  // Sign in with 1Keep, Settings: requireSession first (scripts/onekeep-flows.test.mjs).
+  'oneKeep:linkStatus', 'oneKeep:unlink',
 ]);
 /** Compatibility names that reject every caller (#241/#251). */
 const REJECTING = new Set([
@@ -208,6 +211,9 @@ const PUBLIC_ROUTES = new Set([
   'POST /auth/initiate', 'POST /auth/verify', 'POST /auth/logout', 'POST /api/stripe/webhook',
   'GET /api/did/log', 'GET /api/sites/resolve-host', 'GET /api/sites/resolve-asset', 'GET /health',
   'GET /d/*', 'GET /api/attachments/download',
+  // Sign in with 1Keep (convex/oneKeepHttp.ts): 404 unless ONEKEEP_SIGNIN=true;
+  // a link needs the account's own session (scripts/onekeep-flows.test.mjs).
+  'POST /auth/1keep/begin', 'GET /auth/1keep/go', 'GET /auth/1keep/callback', 'POST /auth/1keep/redeem',
 ]);
 test('every non-public HTTP route rejects anonymous, forged-key and asserted-identity requests without writing', async () => {
   const routes = modules.http.default.getRoutes().filter(([, method]) => method !== 'OPTIONS');
@@ -219,7 +225,7 @@ test('every non-public HTTP route rejects anonymous, forged-key and asserted-ide
     if (PUBLIC_ROUTES.has(`${method} ${path}`)) continue;
     const url = new URL(`https://test${path === '/d/*' ? '/d/owner/resources/list-L1/items/I1/check' : path}`);
     // GET routes take one target; body routes get every field a handler might read.
-    if (method === 'GET') for (const [k, v] of Object.entries({ listId: 'L1', ...assertions })) url.searchParams.set(k, String(v));
+    if (method === 'GET') for (const [k, v] of Object.entries({ ...(path === '/api/v1/items' ? { itemId: 'I1' } : { listId: 'L1' }), ...assertions })) url.searchParams.set(k, String(v));
     for (const headers of [{}, { 'X-API-Key': 'forged-key' }, { Authorization: 'Bearer forged.jwt.token' }]) {
       const ctx = fixture();
       // A published list, so public-link writes reach the authenticated operation.

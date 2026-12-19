@@ -7,11 +7,14 @@ import { useState } from "react";
 import { useQuery, useMutation } from "../lib/authenticatedConvex";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { IssueMarkdown } from "./board/IssueMarkdown";
 import { useSettings } from "../hooks/useSettings";
 
 interface CommentsProps {
   itemId: Id<"items">;
   canEdit: boolean;
+  variant?: "details" | "activity";
+  offline?: boolean;
 }
 
 function formatRelativeTime(timestamp: number): string {
@@ -33,37 +36,32 @@ function truncateDid(did: string): string {
   return `${did.slice(0, 12)}...${did.slice(-6)}`;
 }
 
-export function Comments({ itemId, canEdit }: CommentsProps) {
+export function Comments({ itemId, canEdit, variant = "details", offline = false }: CommentsProps) {
   const { haptic } = useSettings();
   const [newComment, setNewComment] = useState("");
+  const [sendFailed, setSendFailed] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<Id<"comments"> | null>(null);
 
-  const comments = useQuery(api.comments.getItemComments, {
-    itemId,
-
-  });
+  const comments = useQuery(api.comments.getItemComments, { itemId });
 
   const addComment = useMutation(api.comments.addComment);
   const deleteComment = useMutation(api.comments.deleteComment);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit || !newComment.trim() || isSubmitting) return;
+    if (!canEdit || offline || !newComment.trim() || isSubmitting) return;
 
     haptic("light");
+    setSendFailed(false);
     setIsSubmitting(true);
 
     try {
-      await addComment({
-        itemId,
-
-        text: newComment.trim(),
-      });
+      await addComment({ itemId, text: newComment.trim() });
       setNewComment("");
       haptic("success");
-    } catch (err) {
-      console.error("Failed to add comment:", err);
+    } catch {
+      setSendFailed(true);
       haptic("error");
     } finally {
       setIsSubmitting(false);
@@ -91,9 +89,10 @@ export function Comments({ itemId, canEdit }: CommentsProps) {
   };
 
   if (comments === undefined) {
+    if (offline) return <p className="text-sm text-[var(--boop-muted)]">Reconnect to load comments.</p>;
     return (
       <div className="animate-pulse space-y-2">
-        <div className="h-16 bg-gray-100 dark:bg-gray-800 rounded-lg" />
+        <div className="h-16 bg-[var(--boop-panel)] rounded-lg" />
       </div>
     );
   }
@@ -102,29 +101,38 @@ export function Comments({ itemId, canEdit }: CommentsProps) {
     <div className="space-y-3">
       {/* Comment thread */}
       {comments.length > 0 ? (
-        <div className="space-y-2 max-h-48 overflow-y-auto">
+        <div className={variant === "activity" ? "space-y-3" : "space-y-2 max-h-48 overflow-y-auto"}>
           {comments.map((comment) => (
             <div
               key={comment._id}
-              className="group bg-gray-50 dark:bg-gray-800/50 rounded-lg p-3"
+              className="group bg-[var(--boop-panel)] rounded-lg p-3"
             >
               <div className="flex items-start justify-between gap-2">
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 mb-1">
+                  <div className="flex items-center gap-2 text-xs text-[var(--boop-muted)] mb-1">
                     <span
                       className="font-medium truncate"
                       title={comment.userDid}
                     >
-                      {truncateDid(comment.userDid)}
+                      {comment.agentName ? (
+                        <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-[var(--boop-accent-soft)] px-1.5 py-0.5 text-[var(--boop-accent-ink)]">
+                          <span className="truncate">{comment.agentName}</span>
+                          <span className="text-[10px] font-semibold uppercase tracking-wide">bot</span>
+                        </span>
+                      ) : truncateDid(comment.userDid)}
                     </span>
                     <span>•</span>
                     <span>{formatRelativeTime(comment.createdAt)}</span>
                   </div>
-                  <p className="text-sm text-gray-900 dark:text-gray-100 whitespace-pre-wrap break-words">
-                    {comment.text}
-                  </p>
+                  {variant === "activity" ? (
+                    <IssueMarkdown text={comment.text} compact />
+                  ) : (
+                    <p className="text-sm text-[var(--boop-ink)] whitespace-pre-wrap break-words">
+                      {comment.text}
+                    </p>
+                  )}
                 </div>
-                {canEdit && (
+                {canEdit && variant === "details" && (
                   <button
                     onClick={() => handleDelete(comment._id)}
                     disabled={deletingId === comment._id}
@@ -164,7 +172,7 @@ export function Comments({ itemId, canEdit }: CommentsProps) {
           ))}
         </div>
       ) : (
-        <p className="text-xs text-gray-400 dark:text-gray-500 text-center py-2">
+        <p className="text-xs text-[var(--boop-dim)] text-center py-2">
           No comments yet
         </p>
       )}
@@ -174,14 +182,20 @@ export function Comments({ itemId, canEdit }: CommentsProps) {
         <input
           type="text"
           value={newComment}
-          onChange={(e) => setNewComment(e.target.value)}
+          readOnly={isSubmitting || offline}
+          onChange={(e) => {
+            setNewComment(e.target.value);
+            setSendFailed(false);
+          }}
+          aria-label="Add a comment"
           placeholder="Add a comment..."
-          className="flex-1 px-3 py-2 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
+          className="min-w-0 min-h-11 flex-1 px-3 py-2 bg-[var(--boop-panel)] border border-[var(--boop-line)] rounded-lg text-sm text-[var(--boop-ink)] placeholder:text-[var(--boop-dim)] focus:outline-none focus:ring-2 focus:ring-[var(--boop-accent)]"
         />
         <button
           type="submit"
-          disabled={!newComment.trim() || isSubmitting}
-          className="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          aria-label="Send comment"
+          disabled={offline || !newComment.trim() || isSubmitting}
+          className="min-w-11 px-3 py-2 grid place-items-center bg-[var(--boop-accent-soft)] text-[var(--boop-accent-ink)] enabled:hover:brightness-95 rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isSubmitting ? (
             <svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">
@@ -211,6 +225,10 @@ export function Comments({ itemId, canEdit }: CommentsProps) {
           )}
         </button>
       </form>}
+      {canEdit && offline && <p role="status" className="text-sm text-[var(--boop-muted)]">Reconnect to send a comment.</p>}
+      {canEdit && sendFailed && !offline && (
+        <p role="alert" className="text-sm text-[var(--danger-ink)]">Couldn’t send your comment. Try again.</p>
+      )}
     </div>
   );
 }

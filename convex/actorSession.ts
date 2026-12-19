@@ -14,22 +14,32 @@ export const resolve = internalQuery({
 });
 
 // Establishing a record proves possession of a signed session, never a DID.
+// `fields` tags a new record, e.g. with the 1Keep link a sign-in came through
+// (convex/oneKeep.ts), so unlinking can end exactly those sessions.
+export async function establishSessionRecord(
+  ctx: import("./_generated/server").MutationCtx,
+  authToken: string,
+  fields: { oneKeepLinkId?: import("./_generated/dataModel").Id<"oneKeepLinks"> } = {},
+) {
+  const session = await verifyAuthToken(authToken).catch(() => {
+    throw new AuthError("Invalid or expired token", "INVALID_TOKEN");
+  });
+  const tokenHash = await hashApiKey(authToken);
+  const existing = await ctx.db.query("accessSessions").withIndex("by_hash", q => q.eq("tokenHash", tokenHash)).first();
+  if (existing) {
+    if (existing.revokedAt !== undefined) throw new AuthError("Invalid or expired token", "INVALID_TOKEN");
+    return session;
+  }
+  const user = await ctx.db.query("users").withIndex("by_turnkey_id", q => q.eq("turnkeySubOrgId", session.turnkeySubOrgId)).first();
+  if (!user) throw new AuthError("User not found", "UNAUTHORIZED");
+  const id = await ctx.db.insert("accessSessions", { tokenHash, subject: session.turnkeySubOrgId, expiresAt: session.expiresAt, ...fields });
+  if (session.expiresAt !== undefined) await ctx.scheduler.runAt(session.expiresAt, internal.actorSession.expire, { id });
+  return session;
+}
 const establishOperation = {
   args: { authToken: v.string() },
   handler: async (ctx: import("./_generated/server").MutationCtx, args: { authToken: string }) => {
-    const session = await verifyAuthToken(args.authToken).catch(() => {
-      throw new AuthError("Invalid or expired token", "INVALID_TOKEN");
-    });
-    const tokenHash = await hashApiKey(args.authToken);
-    const existing = await ctx.db.query("accessSessions").withIndex("by_hash", q => q.eq("tokenHash", tokenHash)).first();
-    if (existing) {
-      if (existing.revokedAt !== undefined) throw new AuthError("Invalid or expired token", "INVALID_TOKEN");
-      return;
-    }
-    const user = await ctx.db.query("users").withIndex("by_turnkey_id", q => q.eq("turnkeySubOrgId", session.turnkeySubOrgId)).first();
-    if (!user) throw new AuthError("User not found", "UNAUTHORIZED");
-    const id = await ctx.db.insert("accessSessions", { tokenHash, subject: session.turnkeySubOrgId, expiresAt: session.expiresAt });
-    if (session.expiresAt !== undefined) await ctx.scheduler.runAt(session.expiresAt, internal.actorSession.expire, { id });
+    await establishSessionRecord(ctx, args.authToken);
   },
 };
 export const establish = mutation(establishOperation);
@@ -84,7 +94,7 @@ export const authorize = internalQuery({
   args: {
     authToken: v.optional(v.string()), apiKey: v.optional(v.string()),
     authority: v.union(v.literal("read"), v.literal("edit"), v.literal("owner")),
-    scope: v.union(v.literal("lists:read"), v.literal("items:read"), v.literal("items:write"), v.literal("*")),
+    scope: v.union(v.literal("lists:read"), v.literal("lists:write"), v.literal("items:read"), v.literal("items:write"), v.literal("*")),
     resources: v.object({
       lists: v.optional(v.array(v.union(v.id("lists"), v.null()))),
       items: v.optional(v.array(v.union(v.id("items"), v.null()))),

@@ -5,12 +5,25 @@ on:
     branches: [main]
     paths:
       - 'convex/**'
+      - 'packages/onekeep-client/index.ts'
       - '.github/workflows/deploy-convex.yaml'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One production deploy at a time. Two runs deployed to production at once on
+# 2026-12-13. A run that arrives while one is deploying waits; if several are
+# waiting, GitHub keeps only the newest. Not shared with the dev workflow's group.
+concurrency:
+  group: convex-prod-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # Production deploy key lives in this environment, which only `main` can use.
+    environment: convex-production
     steps:
       - uses: actions/checkout@v4
 

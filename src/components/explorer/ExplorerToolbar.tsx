@@ -24,10 +24,10 @@ interface Props {
 
 const KIND_OPTIONS: { value: ExplorerSource; label: string }[] = [
   { value: "list", label: "List" },
-  { value: "site", label: "Site" },
+  { value: "site", label: "Page" },
 ];
 const LAYER_OPTIONS: { value: ExplorerLayer; label: string }[] = [
-  { value: "did:cel", label: "cel" },
+  { value: "did:vh", label: "vh" },
   { value: "did:webvh", label: "webvh" },
   { value: "did:btco", label: "btco" },
 ];
@@ -35,6 +35,7 @@ const VERIFY_OPTIONS: { value: ExplorerVerification; label: string }[] = [
   { value: "verified", label: "Verified" },
   { value: "anchored", label: "Anchored" },
   { value: "pending", label: "Pending" },
+  { value: "unverified", label: "Unverified" },
 ];
 
 const COLUMN_LABELS: Record<keyof ColumnPrefs, string> = {

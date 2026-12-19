@@ -1,9 +1,44 @@
+import { boardBot } from "../shared/boardBots";
+import { validAgentName } from "./lib/commentFields";
+import { resourceUnavailable } from "./lib/authError";
+import { hasOwnCategories } from "./lib/itemCategories";
 import { assignmentRows, changeAssignments, reconcileAssignments } from "./lib/assignments";
 import { internalMutation } from "./_generated/server";
 import { actorMutation, actorQuery } from "./lib/authenticated";
 import { v } from "convex/values";
 
 import { canUserEditList } from "./lib/permissions";
+
+// Only a signed-in owner can curate the roster. Editors and scoped keys
+// continue to use the same assignment operations as for people.
+export const { public: setBoardBot } = actorMutation({
+  resources: args => ({ lists: [args.listId] }),
+  authority: "owner",
+  scope: "*",
+  args: { listId: v.id("lists"), name: v.string(), remove: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    if (ctx.actor.viaApiKey) throw resourceUnavailable();
+    const list = await ctx.db.get(args.listId);
+    if (!list || !hasOwnCategories(list.itemCategories) ||
+      (list.boardSetUpAt === undefined && list.itemViewMode !== "board")) throw resourceUnavailable();
+    const name = args.name.normalize("NFC").trim();
+    if (!validAgentName(name)) return { error: "Use 1–64 characters. Start with a letter or number and use only letters, numbers, spaces, dots, underscores or hyphens." };
+    const bots = list.boardBots ?? [];
+    const existing = bots.find(bot => bot.name.toLowerCase() === name.toLowerCase());
+    if (args.remove) {
+      if (!existing) return { error: null };
+      const assigned = await ctx.db.query("itemAssignees")
+        .withIndex("by_assignee", q => q.eq("assigneeDid", existing.assigneeDid)).first();
+      if (assigned) return { error: "Unassign this bot from all cards before removing it." };
+      await ctx.db.patch(args.listId, { boardBots: bots.filter(bot => bot !== existing) });
+    } else {
+      if (existing) return { error: "This bot is already on the board." };
+      if (bots.length >= 100) return { error: "This board already has 100 bots." };
+      await ctx.db.patch(args.listId, { boardBots: [...bots, boardBot(args.listId, name)] });
+    }
+    return { error: null };
+  },
+});
 
 export const { public: assignItem, internal: assignItemInternal } = actorMutation({
   resources: args => ({ items: [args.itemId] }),

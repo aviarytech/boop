@@ -5,16 +5,20 @@
  * 1. User enters email, clicks "Send Code"
  * 2. User enters OTP code from email, clicks "Verify"
  *
- * On successful verification, user is redirected to Home.
+ * On successful verification, resume the intended page or selected runbook.
  */
 
+import { usePageTitle } from "../hooks/usePageTitle";
 import { useState, type FormEvent } from "react";
-import { useNavigate, useLocation, Link } from "react-router-dom";
+import { Navigate, useLocation, Link } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { OtpInput } from "../components/auth/OtpInput";
 import { trackSignupStarted, trackSignupCompleted } from "../lib/analytics";
 
-import { templateLoginDestination } from "../../convex/lib/templateCatalog";
+import { REFERRAL_CODE_KEY } from "./InviteLanding";
+import { loginDestination } from "../lib/loginDestination";
+import { ONEKEEP_SIGNIN_ENABLED } from "../lib/featureFlags";
+import { startOneKeep } from "../lib/oneKeep";
 
 type LoginStep = "email" | "otp";
 
@@ -33,19 +37,28 @@ function getGreeting(): string {
 }
 
 export function Login({ embedded = false }: LoginProps) {
+  usePageTitle(embedded ? undefined : "Sign in");
   const { startOtp, verifyOtp, isLoading, isAuthenticated } = useAuth();
-  const navigate = useNavigate();
   const location = useLocation();
 
+  const [invited] = useState(() => {
+    try {
+      return !embedded && Boolean(localStorage.getItem(REFERRAL_CODE_KEY));
+    } catch {
+      // Sign-in still works when browser storage is unavailable.
+      return false;
+    }
+  });
   const [step, setStep] = useState<LoginStep>("email");
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isSendingCode, setIsSendingCode] = useState(false);
+  const [isLeavingForOneKeep, setIsLeavingForOneKeep] = useState(false);
 
   // Redirect if already authenticated (unless embedded)
   if (isAuthenticated && !embedded) {
-    navigate(templateLoginDestination(location.search), { replace: true });
-    return null;
+    const destination = loginDestination(location.search, location.state);
+    return <Navigate to={destination.to} state={destination.state} replace />;
   }
 
   const validateEmail = (email: string): boolean => {
@@ -87,16 +100,28 @@ export function Login({ embedded = false }: LoginProps) {
     try {
       await verifyOtp(code);
       trackSignupCompleted("free");
-      // On successful verification, useAuth will update isAuthenticated
-      // If not embedded, redirect to app; if embedded, parent handles navigation
-      if (!embedded) {
-        navigate(templateLoginDestination(location.search), { replace: true });
-      }
+      // Auth state drives the redirect while this page is still mounted.
+      // A late OTP response must not override navigation away from login.
+      // Embedded callers own their navigation.
     } catch (err) {
       console.error("Failed to verify OTP:", err);
       // Server sanitizes /auth/verify errors, so its message is safe to show.
       const message = err instanceof Error ? err.message : "Verification failed";
       setError(message);
+    }
+  };
+
+  const handleOneKeep = async () => {
+    setError(null);
+    setIsLeavingForOneKeep(true);
+    try {
+      await startOneKeep("signin");
+      // On the web this page is leaving for 1Keep. In the app, 1Keep opened in
+      // the browser and this screen stays: let the button work again.
+      setTimeout(() => setIsLeavingForOneKeep(false), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't start signing in with 1Keep.");
+      setIsLeavingForOneKeep(false);
     }
   };
 
@@ -126,11 +151,11 @@ export function Login({ embedded = false }: LoginProps) {
         </Link>
       )}
 
-      <div className="bg-white dark:bg-gray-800 rounded-2xl border border-stone-200 dark:border-gray-700 max-w-md w-full p-8">
-        <h1 className="text-2xl font-bold text-stone-900 dark:text-gray-100 mb-2 text-center">
-          {step === "email" ? getGreeting() : "Check your email"}
+      <div className="boop-sheet max-w-md w-full p-8">
+        <h1 className="text-2xl font-bold text-[var(--boop-ink)] mb-2 text-center">
+          {step === "otp" ? "Check your email" : invited ? "You were invited to boop" : getGreeting()}
         </h1>
-        <p className="text-stone-500 dark:text-gray-400 mb-6 text-center text-sm">
+        <p className="text-[var(--boop-muted)] mb-6 text-center text-sm">
           {step === "email"
             ? "Sign in with your email to get started"
             : `We sent a code to ${email}`}
@@ -140,31 +165,53 @@ export function Login({ embedded = false }: LoginProps) {
           <form onSubmit={handleEmailSubmit}>
             <label
               htmlFor="email"
-              className="block text-sm font-medium text-stone-700 dark:text-gray-300 mb-1"
+              className="block text-sm font-medium text-[var(--boop-ink)] mb-1"
             >
               Email address
             </label>
+            {/* Keep the raw input in React. Native email fields can strip spaces
+                before React sees the change, leaving the previous address in state. */}
             <input
               id="email"
-              type="email"
+              type="text"
+              inputMode="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="w-full px-4 py-3 border border-stone-200 dark:border-gray-700 rounded-xl text-stone-900 dark:text-gray-100 bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500"
+              className="w-full px-4 py-3 border border-[var(--boop-line)] rounded-xl text-[var(--boop-ink)] bg-[var(--boop-card)] focus:outline-none focus:ring-2 focus:ring-amber-500 focus:border-amber-500"
               disabled={isLoading}
               autoFocus
               autoComplete="email"
             />
 
-            {error && <p className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
+            {error && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p>}
 
             <button
               type="submit"
-              disabled={isLoading || !email.trim()}
-              className="mt-4 w-full bg-amber-500 text-white py-3 px-4 rounded-full font-semibold hover:bg-amber-600 active:bg-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              disabled={isLoading || isSendingCode || !email.trim()}
+              className="mt-4 w-full bg-amber-500 text-white py-3 px-4 rounded-xl font-semibold hover:bg-amber-600 active:bg-amber-700 disabled:bg-[var(--boop-panel)] disabled:text-[var(--boop-dim)] disabled:cursor-not-allowed transition-colors"
             >
               {isSendingCode ? "Sending code..." : "Send Code"}
             </button>
+
+            {ONEKEEP_SIGNIN_ENABLED && (
+              <>
+                <div className="my-5 flex items-center gap-3 text-xs text-[var(--boop-dim)]" aria-hidden="true">
+                  <span className="h-px flex-1 bg-[var(--boop-line)]" />or<span className="h-px flex-1 bg-[var(--boop-line)]" />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOneKeep}
+                  disabled={isLoading || isLeavingForOneKeep}
+                  className="w-full border border-[var(--boop-line)] bg-[var(--boop-card)] text-[var(--boop-ink)] py-3 px-4 rounded-xl font-semibold hover:bg-[var(--boop-panel)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  {isLeavingForOneKeep ? "Opening 1Keep..." : "Sign in with 1Keep"}
+                </button>
+              </>
+            )}
           </form>
         ) : (
           <div>
@@ -179,17 +226,18 @@ export function Login({ embedded = false }: LoginProps) {
               type="button"
               onClick={handleBackToEmail}
               disabled={isLoading}
-              className="mt-4 w-full text-stone-600 dark:text-gray-300 py-2 px-4 rounded-xl font-medium hover:text-stone-900 dark:hover:text-gray-100 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 disabled:opacity-50"
+              className="mt-4 w-full text-[var(--boop-muted)] py-2 px-4 rounded-xl font-medium hover:text-[var(--boop-ink)] disabled:opacity-50"
             >
               Use a different email
             </button>
           </div>
         )}
 
-        <p className="mt-6 text-xs text-stone-500 dark:text-gray-400 text-center">
+        <p className="mt-6 text-xs text-[var(--boop-muted)] text-center">
           Your keys are securely managed by Turnkey
         </p>
       </div>
     </div>
   );
 }
+

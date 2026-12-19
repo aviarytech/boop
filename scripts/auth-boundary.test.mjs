@@ -8,7 +8,7 @@ import { ConvexError, convexToJson, jsonToConvex } from 'convex/values';
 import { createHash } from 'node:crypto';
 
 process.env.JWT_SECRET = 'boundary-test-secret-not-a-deployed-credential';
-const names = ['items','lists','publication','attachments','activity','assignees','presence','comments','tags','itemCategories','auth','authSessions','actorSession','didResources','itemsHttp','listsHttp','agentReadHttp','users','bitcoinAnchors','siteActions','siteInternals','sites','siteAssets','didCreation','billing','referrals','feedback','notificationActions','categories','templates','notifications','lib/httpResponses','http','rateLimits'];
+const names = ['apiKeys','apiKeysHttp','notes','items','lists','originalsHost','publication','attachments','activity','assignees','presence','comments','tags','itemCategories','auth','authSessions','actorSession','didResources','itemsHttp','listsHttp','agentReadHttp','users','bitcoinAnchors','siteActions','siteInternals','sites','siteAssets','billing','referrals','feedback','notificationActions','categories','templates','notifications','lib/httpResponses','http','rateLimits','clientCapabilities'];
 await build({ entryPoints: names.map(n => `convex/${n}.ts`), outdir: 'tmp/auth-boundary-test', define: { 'process.env.NODE_ENV': '"production"' }, bundle: true, platform: 'node', format: 'esm', outExtension: { '.js': '.mjs' }, external: ['convex/*','@originals/*','@turnkey/*','didwebvh-ts','@noble/*'] });
 const modules = Object.fromEntries(await Promise.all(names.map(async n => [n, await import(pathToFileURL(`${process.cwd()}/tmp/auth-boundary-test/${n}.mjs`))])));
 const call = (module, name, ctx, args) => modules[module][name]._handler(ctx, args);
@@ -66,7 +66,7 @@ test('forged current, legacy, and wallet identities never confer access', async 
   }
 });
 test('anonymous and unrelated authenticated callers cannot read private list surfaces', async () => {
-  const reads = [ ['lists','getList',{listId:'L1'}], ['lists','getListEnvelope',{listId:'L1'}], ['lists','getLegacyListIds',{listIds:['L1']}], ['items','getListItems',{listId:'L1'}], ['items','getItemForSync',{itemId:'I1'}], ['items','getSubItems',{parentId:'I1'}], ['attachments','getAttachmentUrls',{itemId:'I1'}], ['activity','getListActivity',{listId:'L1'}], ['presence','getListPresence',{listId:'L1'}], ['assignees','getItemAssignees',{itemId:'I1'}], ['comments','getCommentCount',{itemId:'I1'}], ['bitcoinAnchors','getListDataForAnchor',{listId:'L1'}] ];
+  const reads = [ ['lists','getList',{listId:'L1'}], ['originalsHost','getAccepted',{listId:'L1'}], ['originalsHost','getOriginalStatus',{listIds:['L1']}], ['items','getListItems',{listId:'L1'}], ['items','getItemForSync',{itemId:'I1'}], ['items','getSubItems',{parentId:'I1'}], ['attachments','getAttachmentUrls',{itemId:'I1'}], ['activity','getListActivity',{listId:'L1'}], ['presence','getListPresence',{listId:'L1'}], ['assignees','getItemAssignees',{itemId:'I1'}], ['comments','getCommentCount',{itemId:'I1'}], ['bitcoinAnchors','getListDataForAnchor',{listId:'L1'}] ];
   for (const [mod,fn,args] of reads) for (const authToken of [undefined,strangerToken]) {
     if(fn==='getList' && authToken){assert.equal(await call(mod,fn,fixture(),{...args,authToken}),null);continue;}
     await assert.rejects(() => call(mod,fn,fixture(),{...args,authToken}), /auth|token/i, `${mod}.${fn}`);
@@ -97,6 +97,57 @@ test('scopes apply equally to direct and internal operations, and revocation is 
   ctx.rows.agentApiKeys[0].revokedAt=Date.now();
   await assert.rejects(() => call('lists','getUserListsInternal',ctx,{apiKey:'valid-key'}),/API key/);
 });
+test('key creation defaults to reads and only grants explicitly requested writes', async () => {
+  const ctx = fixture();
+  const mint = scopes => call('apiKeysHttp', 'createApiKey', ctx, new Request('https://fixture.invalid/api/v1/keys', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + ownerToken },
+    body: JSON.stringify({label: 'Agent', scopes}),
+  }));
+  for (const scopes of [[], null, 'lists:write', ['*'], ['unknown']]) {
+    assert.equal((await mint(scopes)).status, 400);
+  }
+  assert.equal(ctx.rows.agentApiKeys.length, 1);
+  for (const [requested, expected] of [
+    [undefined, ['lists:read','items:read']],
+    [['lists:write','*','unknown'], ['lists:write']],
+    [['items:write'], ['items:write']],
+  ]) {
+    const response = await mint(requested);
+    assert.equal(response.status, 200);
+    const {id} = await response.json();
+    assert.deepEqual(ctx.rows.agentApiKeys.find(row => row._id === id).scopes, expected);
+  }
+});
+
+test('legacy item keys cannot change list structure through direct, internal or replay calls', async () => {
+  const ctx = fixture({keyScopes: ['lists:read','items:read','items:write']});
+  const auth = {apiKey: 'valid-key'};
+  assert.equal((await call('lists','getList',ctx,{...auth,listId:'L1'})).canEdit, false);
+  for (const [mod, fn, args] of [
+    ['lists','createList',{name:'Copy',createdAt:1}],
+    ['lists','renameList',{listId:'L1',name:'Changed'}],
+    ['lists','deleteList',{listId:'L1'}],
+    ['categories','setListCategory',{listId:'L1'}],
+    ['notes','updateNoteBody',{listId:'L1',body:'Changed'}],
+    ['itemCategories','setUpBoard',{listId:'L1',columns:[{name:'Ready',emoji:''}]}],
+    ['templates','createListFromTemplate',{builtinId:'packing',listName:'Copy',creationKey:'test'}],
+  ]) {
+    for (const suffix of mod === 'lists' ? ['', 'Internal', 'Replay'] : ['', 'Internal']) {
+      await assert.rejects(() => call(mod,fn+suffix,ctx,{...auth,...args}), /Missing scope: lists:write/);
+    }
+  }
+  assert.equal(ctx.rows.lists.length, 2);
+  assert.equal(ctx.rows.lists[0].name, 'Private');
+  ctx.rows.agentApiKeys[0].scopes = ['lists:write'];
+  await assert.rejects(() => call('templates','updateTemplate',ctx,{...auth,templateId:'T',isPublic:true}), /Missing scope: lists:read/);
+  await assert.rejects(() => call('notes','updateNoteBody',ctx,{...auth,listId:'L1',body:'new',expectedBody:''}), /Missing scope: lists:read/);
+  ctx.rows.agentApiKeys[0].scopes = ['lists:write','lists:read'];
+  assert.equal((await call('lists','getList',ctx,{...auth,listId:'L1'})).canEdit, true);
+  await assert.rejects(() => call('templates','createListFromTemplate',ctx,auth), /Missing scope: items:write/);
+  await assert.rejects(() => call('templates','createFromList',ctx,{...auth,listId:'L1'}), /Missing scope: items:read/);
+  await assert.rejects(() => call('publication','publishList',ctx,{...auth,listId:'L1'}), /Missing scope: [*]/);
+});
+
 test('published reads remain public, outsider editing is denied, and unpublishing removes public access', async () => {
   const ctx=fixture({published:true});
   assert.ok(await call('publication','getPublicList',ctx,{webvhDid:'did:webvh:public'}));
@@ -253,7 +304,6 @@ test('site publication and signing actions reject forged owner and signing ident
   }
   await assert.rejects(()=>call('siteActions','replaceSiteFile',actionCtx,{authToken:strangerToken,siteId:'site1',bucketKey:'known'}),/not found/i);
   await assert.rejects(()=>call('siteActions','createSiteFromUpload',actionCtx,{authToken:ownerToken,bucketKey:'attachments/I2/private.html'}),/upload key/i);
-  await assert.rejects(()=>call('didCreation','createListDID',actionCtx,{authToken:strangerToken,subOrgId:'owner',domain:'example.test',slug:'list'}),/signing identity/i);
 });
 test('account-id callers cannot bypass the authenticated boundary through billing, referrals or feedback', async()=>{
   for(const [mod,fn] of [['billing','getUserPlan'],['referrals','getReferralCode'],['feedback','submit']]) {
@@ -507,7 +557,7 @@ test('OTP HTTP signup stores neutral attribution and returning login preserves s
     }];
     ctx.runAction = async (ref) => {
       switch (getFunctionName(ref)) {
-        case 'authInternal:verifyAuth': return { verified: true, email: 'owner@example.test', subOrgId: 'owner' };
+        case 'authInternal:verifyAuth': return { verified: true, email: 'owner@example.test', subOrgId: 'owner', verificationToken: 'client-bound' };
         case 'authInternal:createAuthToken': return { token: ownerToken, cookieValue: 'fixture' };
         default: assert.fail(`Unexpected action ${getFunctionName(ref)}`);
       }
@@ -515,10 +565,11 @@ test('OTP HTTP signup stores neutral attribution and returning login preserves s
     const [verify] = modules.http.default.lookup('/auth/verify', 'POST');
     const response = await verify._handler(ctx, new Request('https://test/auth/verify', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: 'signup-session', code: '123456' }),
+      body: JSON.stringify({ sessionId: 'signup-session', encryptedOtpBundle: 'sealed-code' }),
     }));
     assert.equal(response.status, 200);
     const body = await response.json();
+    assert.deepEqual(body.turnkey, { verificationToken: 'client-bound', subOrgId: 'owner' });
     const user = ctx.rows.users.find(u => u.turnkeySubOrgId === 'owner');
     assert.equal(user.displayName, existingName ?? 'boop user');
     assert.equal(user.email, 'owner@example.test');
@@ -565,4 +616,158 @@ test('all anonymous attribution masks historical owner and current/legacy creato
     }
     assert.deepEqual(ctx.rows.users, before, 'Public reads must not rewrite private profiles');
   }
+});
+
+// plans/002 D13 (#286 P2b): builds say whether they parse the tolerated DID
+// shape. The server only records it; no value of it changes a sign-in.
+async function signIn(ctx, extra = {}) {
+  ctx.rows.authSessions = [{
+    _id: 'otp', sessionId: 'signin', email: 'owner@example.test', subOrgId: 'owner', otpId: 'verified-otp',
+    timestamp: Date.now(), verified: false, expiresAt: Date.now() + 60000,
+  }];
+  ctx.runAction = async (ref) => {
+    switch (getFunctionName(ref)) {
+      case 'authInternal:verifyAuth': return { verified: true, email: 'owner@example.test', subOrgId: 'owner', verificationToken: 'client-bound' };
+      case 'authInternal:createAuthToken': return { token: ownerToken, cookieValue: 'fixture' };
+      default: assert.fail(`Unexpected action ${getFunctionName(ref)}`);
+    }
+  };
+  const [verify] = modules.http.default.lookup('/auth/verify', 'POST');
+  const response = await verify._handler(ctx, new Request('https://test/auth/verify', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId: 'signin', encryptedOtpBundle: 'sealed-code', ...extra }),
+  }));
+  return { status: response.status, body: await response.json(), cookie: response.headers.get('set-cookie') };
+}
+const CAPABILITY = 'did-capability-relationships';
+const reportsOf = ctx => (ctx.rows.clientCapabilityReports ?? []).map(({ subject, platform, capabilities }) => ({ subject, platform, capabilities }));
+
+test('/auth/verify answers every build the same and records what it declared', async () => {
+  const old = await signIn(fixture());
+  assert.equal(old.status, 200, 'a build that sends no clientCapabilities still signs in');
+  for (const [extra, recorded] of [
+    [{}, { platform: 'unknown', capabilities: [] }],
+    [{ platform: 'ios' }, { platform: 'ios', capabilities: [] }],
+    [{ platform: 'web', clientCapabilities: [CAPABILITY] }, { platform: 'web', capabilities: [CAPABILITY] }],
+    [{ platform: 'android', clientCapabilities: ['zeta', CAPABILITY, CAPABILITY, 'Not A Name', 7, null, { a: 1 }] }, { platform: 'android', capabilities: [CAPABILITY, 'zeta'] }],
+    [{ platform: 'plan9', clientCapabilities: [] }, { platform: 'unknown', capabilities: [] }],
+    [{ clientCapabilities: CAPABILITY }, { platform: 'unknown', capabilities: [] }],
+    [{ clientCapabilities: { length: 1, 0: CAPABILITY } }, { platform: 'unknown', capabilities: [] }],
+    [{ clientCapabilities: Array.from({ length: 500 }, (_, i) => `cap-${i}`) }, null],
+  ]) {
+    const ctx = fixture();
+    const answer = await signIn(ctx, extra);
+    assert.deepEqual(answer, old, JSON.stringify(extra).slice(0, 80));
+    const reports = reportsOf(ctx);
+    assert.equal(reports.length, 1);
+    if (recorded) assert.deepEqual(reports[0], { subject: 'owner', ...recorded });
+    else assert.equal(reports[0].capabilities.length, 16, 'a long list is cut, not refused');
+  }
+});
+
+test('/auth/verify signs in even when the capability report cannot be stored', async () => {
+  const old = await signIn(fixture());
+  const ctx = fixture();
+  const run = ctx.runMutation;
+  ctx.runMutation = async (ref, args) => {
+    if (getFunctionName(ref) === 'clientCapabilities:recordInternal') throw new Error('table unavailable');
+    return run(ref, args);
+  };
+  const errors = console.error;
+  console.error = () => {};
+  try { assert.deepEqual(await signIn(ctx, { clientCapabilities: [CAPABILITY] }), old); }
+  finally { console.error = errors; }
+  assert.deepEqual(reportsOf(ctx), []);
+});
+
+test('a restored session reports its capabilities for its own account only', async () => {
+  const ctx = fixture();
+  const report = args => call('clientCapabilities', 'report', ctx, args);
+  for (const authToken of [undefined, 'forged', await token('owner', { secret: 'another-secret' }), await token('nobody')]) {
+    await assert.rejects(() => report({ authToken, clientCapabilities: [CAPABILITY], platform: 'ios' }), /auth|token|session/i);
+  }
+  assert.deepEqual(reportsOf(ctx), []);
+
+  await report({ authToken: ownerToken, clientCapabilities: [], platform: 'ios' });
+  await report({ authToken: strangerToken, clientCapabilities: [CAPABILITY], platform: 'ios' });
+  assert.deepEqual(reportsOf(ctx), [
+    { subject: 'owner', platform: 'ios', capabilities: [] },
+    { subject: 'stranger', platform: 'ios', capabilities: [CAPABILITY] },
+  ]);
+
+  // The same build again writes nothing until the row is hours old; an updated build is recorded at once.
+  const row = ctx.rows.clientCapabilityReports[0];
+  row.lastSeenAt -= 60_000;
+  const seen = row.lastSeenAt;
+  await report({ authToken: ownerToken, clientCapabilities: [], platform: 'ios' });
+  assert.equal(row.lastSeenAt, seen);
+  row.lastSeenAt -= 7 * 3600_000;
+  await report({ authToken: ownerToken, clientCapabilities: [], platform: 'ios' });
+  assert.ok(row.lastSeenAt > seen);
+  row.lastSeenAt = seen;
+  await report({ authToken: ownerToken, clientCapabilities: [CAPABILITY], platform: 'ios' });
+  assert.deepEqual(row.capabilities, [CAPABILITY]);
+  assert.ok(row.lastSeenAt > seen);
+  assert.equal(ctx.rows.clientCapabilityReports.length, 2, 'one row per account and platform');
+});
+
+test('adoption is the share of recently seen builds, and of accounts, that declare the capability', async () => {
+  const ctx = fixture();
+  const day = 86400_000, now = Date.now();
+  const seen = (subject, platform, capable, daysAgo) => ({ _id: `${subject}-${platform}`, subject, platform, capabilities: capable ? [CAPABILITY] : [], lastSeenAt: now - daysAgo * day });
+  ctx.rows.clientCapabilityReports = [
+    seen('a', 'web', true, 1), seen('a', 'ios', false, 2),   // one platform behind: not a ready account
+    seen('b', 'web', true, 3),
+    seen('c', 'android', true, 10),
+    seen('d', 'ios', false, 20),
+    seen('e', 'ios', true, 45),                              // outside both windows
+  ];
+  ctx.rows.accessSessions = [
+    { _id: 'P1', tokenHash: 'p1', subject: 'a' },                       // native, never expires, old build
+    { _id: 'P2', tokenHash: 'p2', subject: 'e' },                       // reported capable
+    { _id: 'P3', tokenHash: 'p3', subject: 'silent' },                  // never reported
+    { _id: 'P4', tokenHash: 'p4', subject: 'gone', revokedAt: now },    // signed out
+    { _id: 'W1', tokenHash: 'w1', subject: 'b', expiresAt: now + day }, // web
+  ];
+  const result = await call('clientCapabilities', 'adoption', ctx, {});
+  assert.equal(result.capability, CAPABILITY);
+  assert.equal(result.truncated, false);
+  const [week, month] = result.windows;
+  assert.deepEqual([week.days, month.days], [7, 30]);
+  assert.deepEqual(week.installs, { total: 3, withCapability: 2, share: 2 / 3 });
+  assert.deepEqual(week.accounts, { total: 2, withCapability: 1, share: 0.5 });
+  assert.deepEqual(week.byPlatform, { web: { total: 2, withCapability: 2, share: 1 }, ios: { total: 1, withCapability: 0, share: 0 } });
+  assert.deepEqual(month.installs, { total: 5, withCapability: 3, share: 0.6 });
+  assert.deepEqual(month.accounts, { total: 4, withCapability: 2, share: 0.5 });
+  assert.deepEqual(result.persistentSessions, { accounts: 3, withoutCapability: 2 });
+
+  const { formatAdoption } = await import('./client-capability-adoption.mjs');
+  const printed = formatAdoption(result);
+  assert.match(printed, /Last 7 days\n  accounts with every platform ready: 50\.0% \(1 of 2\)\n  installs \(account and platform\):    66\.7% \(2 of 3\)/);
+  assert.match(printed, /Last 30 days\n  accounts with every platform ready: 50\.0% \(2 of 4\)/);
+  assert.match(printed, /ios:\s+0\.0% \(0 of 1\)/);
+  assert.match(printed, /3 accounts, 2 with no native build/);
+  assert.ok(!printed.includes('WARNING'));
+
+  const empty = await call('clientCapabilities', 'adoption', fixture(), { days: [1] });
+  assert.match(formatAdoption(empty), /accounts with every platform ready: none seen/);
+  assert.deepEqual(empty.windows, [{ days: 1, installs: { total: 0, withCapability: 0, share: null }, byPlatform: {}, accounts: { total: 0, withCapability: 0, share: null } }]);
+});
+
+// #286: relaying a plaintext code would let the backend finish a Turnkey login
+// with a key of its choosing, so an old client's code is refused unread.
+test('/auth/verify refuses a plaintext OTP code without calling Turnkey', async () => {
+  const ctx = fixture();
+  ctx.rows.authSessions = [{
+    _id: 'otp', sessionId: 'old-client', email: 'owner@example.test', subOrgId: 'owner', otpId: 'otp',
+    timestamp: Date.now(), verified: false, expiresAt: Date.now() + 60000,
+  }];
+  ctx.runAction = async (ref) => assert.fail(`Unexpected action ${getFunctionName(ref)}`);
+  const [verify] = modules.http.default.lookup('/auth/verify', 'POST');
+  const response = await verify._handler(ctx, new Request('https://test/auth/verify', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionId: 'old-client', code: '123456' }),
+  }));
+  assert.equal(response.status, 426);
+  assert.match((await response.json()).error, /update/);
 });

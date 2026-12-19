@@ -16,6 +16,7 @@ import {
   AuthError,
   unauthorizedResponseWithCors,
 } from "./lib/auth";
+import { extractTokenFromRequest } from "./lib/jwt";
 import { jsonResponse, errorResponse, handlerErrorResponse } from "./lib/httpResponses";
 import {
   generateApiKey,
@@ -23,6 +24,7 @@ import {
   formatKeyPrefix,
   sanitizeScopes,
   AGENT_SCOPES,
+  DEFAULT_AGENT_SCOPES,
 } from "./lib/apiKeyHelpers";
 
 type UserInfo = { did?: string } | null;
@@ -66,10 +68,8 @@ export const createApiKey = httpAction(async (ctx, request) => {
     }
     // Never trust caller-supplied scopes: strip "*"/unknown so a key can't be
     // minted with more authority than the agent surface grants.
-    const scopes =
-      Array.isArray(body.scopes) && body.scopes.length > 0
-        ? sanitizeScopes(body.scopes)
-        : [...AGENT_SCOPES];
+    const requested = body.scopes === undefined ? [...DEFAULT_AGENT_SCOPES] : body.scopes;
+    const scopes = Array.isArray(requested) ? sanitizeScopes(requested) : [];
     if (scopes.length === 0) {
       return errorResponse(
         request,
@@ -81,7 +81,11 @@ export const createApiKey = httpAction(async (ctx, request) => {
     const keyHash = await hashApiKey(rawKey);
     const prefix = formatKeyPrefix(rawKey);
 
+    // requireAuth above already accepted this token; a missing one is still a 401, not a 500.
+    const authToken = extractTokenFromRequest(request);
+    if (!authToken) throw new AuthError("Authentication required", "UNAUTHORIZED");
     const id = await ctx.runMutation(internal.apiKeys.createKey, {
+      authToken,
       ownerDid,
       keyHash,
       prefix,

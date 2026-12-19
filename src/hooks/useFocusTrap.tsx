@@ -87,6 +87,9 @@ export function useFocusTrap<T extends HTMLElement>(
     // Set initial focus after a small delay to ensure the modal is rendered
     const timeoutId = setTimeout(() => {
       if (!containerRef.current) return;
+      // Focus is already inside (React's autoFocus, or the person has already
+      // tabbed on): a late timer on a busy device must not pull it back.
+      if (containerRef.current.contains(document.activeElement)) return;
 
       // First, check if there's an element with autoFocus
       const autoFocusElement =

@@ -9,7 +9,7 @@ import { extractTokenFromRequest } from "./lib/jwt";
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { createList, deleteList } from "./listsHttp";
+import { createList, deleteList, setUpBoard } from "./listsHttp";
 import {
   createCategory,
   renameCategory,
@@ -22,6 +22,7 @@ import {
   uncheckItem,
   removeItem,
   reorderItems,
+  updateItem as updateItemHttp,
 } from "./itemsHttp";
 import { updateUserDID, remintUserDID } from "./userHttp";
 import { storeDidLog, getDidLog } from "./didLogsHttp";
@@ -29,10 +30,14 @@ import { didResourceHandler } from "./didResourcesHttp";
 import { assignItem as assignItemHttp, unassignItem as unassignItemHttp, getItemAssignees as getItemAssigneesHttp } from "./assigneesHttp";
 import { heartbeat as presenceHeartbeatHttp, listPresence as listPresenceHttp } from "./presenceHttp";
 import { getListActivity as getListActivityHttp } from "./activityHttp";
+import { githubWebhook } from "./githubWebhook";
 import { stripeWebhook, createCheckout, createPortal, getSubscription } from "./billingHttp";
 import { resolveSiteHost, resolveSiteAsset } from "./sitesHttp";
 import { createApiKey, listApiKeys, revokeApiKey } from "./apiKeysHttp";
-import { getLists, getListWithItems } from "./agentReadHttp";
+import { addCommentHttp, progressHttp, listCommentsHttp, setCommentWebhookHttp } from "./commentsHttp";
+import { getActionRecords, getLists, getListWithItems, getItem } from "./agentReadHttp";
+import { clientPlatform, declaredCapabilities } from "../shared/clientCapabilities";
+import { oneKeepBegin, oneKeepCallback, oneKeepGo, oneKeepPreflight, oneKeepRedeem } from "./oneKeepHttp";
 const RATE_LIMITS = {
   initiate: { windowMs: 60000, maxAttempts: 5 },
   verify: { windowMs: 60000, maxAttempts: 5 },
@@ -165,6 +170,7 @@ const initiate = httpAction(async (ctx, request) => {
     return jsonResponse({
       sessionId: result.sessionId,
       message: result.message,
+      otpEncryptionTargetBundle: result.otpEncryptionTargetBundle,
     }, 200, {}, request);
   } catch (error) {
     console.error("[authHttp] Initiate error:", error);
@@ -178,15 +184,19 @@ const initiate = httpAction(async (ctx, request) => {
 });
 
 /**
- * POST /auth/verify - Verify OTP and issue JWT
+ * POST /auth/verify - Verify the encrypted OTP bundle and issue JWT.
+ *
+ * The client encrypts the code to Turnkey's enclave with its own session key
+ * (encryptOtpCodeToBundle). Plaintext codes are refused: relaying one would let
+ * this backend complete a Turnkey login with a key of its own choosing.
  */
 const verify = httpAction(async (ctx, request) => {
   try {
     const body = await request.json();
     const sessionId = body.sessionId as string;
-    const code = body.code as string;
+    const encryptedOtpBundle = body.encryptedOtpBundle as string;
 
-    if (!sessionId || !code) {
+    if (!sessionId || (!encryptedOtpBundle && !body.code)) {
       return jsonResponse({ error: "Session ID and code are required" }, 400, {}, request);
     }
 
@@ -202,6 +212,15 @@ const verify = httpAction(async (ctx, request) => {
       }
     }
 
+    if (!encryptedOtpBundle) {
+      return jsonResponse(
+        { error: "This version of boop can no longer sign in. Please update or reload the app." },
+        426,
+        {},
+        request
+      );
+    }
+
     console.log(`[authHttp] Verifying OTP for session: ${sessionId}`);
 
     // Get session from database
@@ -211,14 +230,14 @@ const verify = httpAction(async (ctx, request) => {
     }
 
     // Validate required session fields
-    if (!dbSession.subOrgId || !dbSession.otpId) {
+    if (!dbSession.otpId) {
       return jsonResponse({ error: "Invalid session state" }, 400, {}, request);
     }
 
     // Call internal Node.js action
     const result = await ctx.runAction(internal.authInternal.verifyAuth, {
       sessionId,
-      code,
+      encryptedOtpBundle,
       session: {
         email: dbSession.email,
         subOrgId: dbSession.subOrgId,
@@ -228,7 +247,7 @@ const verify = httpAction(async (ctx, request) => {
       },
     });
 
-    if (!result.verified || !result.email || !result.subOrgId) {
+    if (!result.verified || !result.email || !result.subOrgId || !result.verificationToken) {
       return jsonResponse({ error: "That code didn't work. Check it, or send a new one." }, 400, {}, request);
     }
 
@@ -240,9 +259,9 @@ const verify = httpAction(async (ctx, request) => {
       subOrgId: result.subOrgId,
     });
 
-    // DID creation happens client-side after auth completes: for a NEW account
-    // the client mints a did:webvh with BrowserWebVHSigner and posts it to
-    // /api/user/updateDID.
+    // DID creation happens client-side after auth completes: the client mints
+    // an author did:webvh through its own Turnkey session (#286,
+    // src/lib/authorIdentity.ts), stores its log, then posts /api/user/updateDID.
     await ctx.runMutation(internal.auth.upsertUserInternal, {
       turnkeySubOrgId: result.subOrgId,
       email: result.email,
@@ -268,6 +287,19 @@ const verify = httpAction(async (ctx, request) => {
 
     await ctx.runMutation(internal.actorSession.establishInternal, { authToken: authResult.token });
 
+    // Report-only (plans/002 D13): which builds sign in, for the owner's
+    // adoption read. A build that sends nothing is recorded with none, and a
+    // failure here never reaches the sign-in.
+    try {
+      await ctx.runMutation(internal.clientCapabilities.recordInternal, {
+        subject: result.subOrgId,
+        clientCapabilities: declaredCapabilities(body.clientCapabilities),
+        platform: clientPlatform(body.platform),
+      });
+    } catch (error) {
+      console.error("[authHttp] Could not record client capabilities:", error);
+    }
+
     // Clean up session
     await ctx.runMutation(internal.authSessions.deleteSessionInternal, { sessionId });
 
@@ -276,6 +308,8 @@ const verify = httpAction(async (ctx, request) => {
     return jsonResponse(
       {
         token: authResult.token,
+        // Bound to the client's Turnkey session key; useless to anyone else.
+        turnkey: { verificationToken: result.verificationToken, subOrgId: result.subOrgId },
         user: {
           turnkeySubOrgId: result.subOrgId,
           email: result.email,
@@ -351,6 +385,14 @@ http.route({ path: "/auth/initiate", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/auth/verify", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/auth/logout", method: "OPTIONS", handler: corsHandler });
 
+// Sign in with 1Keep (convex/oneKeepHttp.ts). 404 unless ONEKEEP_SIGNIN=true.
+http.route({ path: "/auth/1keep/begin", method: "POST", handler: oneKeepBegin });
+http.route({ path: "/auth/1keep/begin", method: "OPTIONS", handler: oneKeepPreflight });
+http.route({ path: "/auth/1keep/go", method: "GET", handler: oneKeepGo });
+http.route({ path: "/auth/1keep/callback", method: "GET", handler: oneKeepCallback });
+http.route({ path: "/auth/1keep/redeem", method: "POST", handler: oneKeepRedeem });
+http.route({ path: "/auth/1keep/redeem", method: "OPTIONS", handler: oneKeepPreflight });
+
 // ============================================================================
 // Protected API endpoints (Phase 8.3)
 // All endpoints below require JWT authentication via Authorization header.
@@ -361,6 +403,8 @@ http.route({ path: "/api/lists/create", method: "POST", handler: createList });
 http.route({ path: "/api/lists/create", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/lists/delete", method: "POST", handler: deleteList });
 http.route({ path: "/api/lists/delete", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/lists/board/setup", method: "POST", handler: setUpBoard });
+http.route({ path: "/api/lists/board/setup", method: "OPTIONS", handler: corsHandler });
 
 // --- Category endpoints ---
 http.route({ path: "/api/categories/create", method: "POST", handler: createCategory });
@@ -373,12 +417,23 @@ http.route({ path: "/api/categories/setListCategory", method: "POST", handler: s
 http.route({ path: "/api/categories/setListCategory", method: "OPTIONS", handler: corsHandler });
 
 // --- Item endpoints ---
+http.route({ path: "/api/comments/list", method: "POST", handler: listCommentsHttp });
+http.route({ path: "/api/comments/list", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/comments/add", method: "POST", handler: addCommentHttp });
+http.route({ path: "/api/comments/add", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/items/progress", method: "POST", handler: progressHttp });
+http.route({ path: "/api/items/progress", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/comments/webhook", method: "POST", handler: setCommentWebhookHttp });
+http.route({ path: "/api/comments/webhook", method: "OPTIONS", handler: corsHandler });
+
 http.route({ path: "/api/items/add", method: "POST", handler: addItem });
 http.route({ path: "/api/items/add", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/items/check", method: "POST", handler: checkItem });
 http.route({ path: "/api/items/check", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/items/uncheck", method: "POST", handler: uncheckItem });
 http.route({ path: "/api/items/uncheck", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/items/update", method: "POST", handler: updateItemHttp });
+http.route({ path: "/api/items/update", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/items/remove", method: "POST", handler: removeItem });
 http.route({ path: "/api/items/remove", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/items/reorder", method: "POST", handler: reorderItems });
@@ -413,6 +468,8 @@ http.route({ path: "/api/presence/list", method: "OPTIONS", handler: corsHandler
 http.route({ path: "/api/activity/list", method: "POST", handler: getListActivityHttp });
 http.route({ path: "/api/activity/list", method: "OPTIONS", handler: corsHandler });
 
+http.route({ path: "/api/github/webhook", method: "POST", handler: githubWebhook });
+
 // --- Billing endpoints ---
 http.route({ path: "/api/stripe/webhook", method: "POST", handler: stripeWebhook });
 http.route({ path: "/api/billing/checkout", method: "POST", handler: createCheckout });
@@ -440,8 +497,12 @@ http.route({ path: "/api/v1/keys", method: "OPTIONS", handler: corsHandler });
 
 http.route({ path: "/api/v1/lists", method: "GET", handler: getLists });
 http.route({ path: "/api/v1/lists", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/v1/items", method: "GET", handler: getItem });
+http.route({ path: "/api/v1/items", method: "OPTIONS", handler: corsHandler });
 http.route({ path: "/api/v1/lists/items", method: "GET", handler: getListWithItems });
 http.route({ path: "/api/v1/lists/items", method: "OPTIONS", handler: corsHandler });
+http.route({ path: "/api/v1/action-records", method: "GET", handler: getActionRecords });
+http.route({ path: "/api/v1/action-records", method: "OPTIONS", handler: corsHandler });
 
 // ============================================================================
 // Health check endpoint (public, no auth)
@@ -462,7 +523,8 @@ http.route({ path: "/health", method: "GET", handler: healthCheck });
 // These MUST come after all /api/ routes to avoid conflicts.
 // ============================================================================
 // DID paths are proxied via /d/ prefix to satisfy Convex's pathPrefix-must-end-with-/ rule.
-// The production server (server.ts) rewrites /user-*/did.jsonl → /d/user-*/did.jsonl
+// The app server proxies /user-*/did.jsonl (and resolver reads of
+// /user-*/resources/list-*) to these routes: see didProxy.ts.
 http.route({ pathPrefix: "/d/", method: "GET", handler: didResourceHandler });
 http.route({ pathPrefix: "/d/", method: "POST", handler: didResourceHandler });
 http.route({ pathPrefix: "/d/", method: "OPTIONS", handler: didResourceHandler });

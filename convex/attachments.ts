@@ -1,3 +1,4 @@
+import { preserveColumnTime } from "../shared/boardCard";
 import { resourceUnavailable } from "./lib/authError";
 import { isDirectChildKey } from "./lib/bucketKeys";
 import { canUserEditList } from "./lib/permissions";
@@ -102,6 +103,7 @@ export const { public: addAttachment, internal: addAttachmentInternal } = actorM
           sha256: args.sha256,
         },
       ],
+      ...preserveColumnTime(item),
       updatedAt: Date.now(),
     });
   },
@@ -182,6 +184,7 @@ export const { internal: dropAttachment } = actorMutation({
     );
     await ctx.db.patch(args.itemId, {
       attachments: remaining,
+      ...preserveColumnTime(item),
       updatedAt: Date.now(),
     });
   },
