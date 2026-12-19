@@ -370,3 +370,33 @@ test('Save closes a reverted details form without sending a second edit for sepa
     assert.deepEqual(queued, []);
   } finally { view.unmount(); cleanup(); }
 });
+
+for (const change of ['tags', 'notes', 'competing rename']) {
+  test('a dirty title survives a separate write to ' + change + ' without overwriting another title', async () => {
+    const f = await replayFixture(modules), store = modules.offline, account = f.session.accountId;
+    globalThis.__detailFixture = { did: f.owner.user.did,
+      offline: { accountId: account, isOnline: true, queueMutation: (m, snapshots) => store.queueMutation(account, m, snapshots) },
+      query: (ref, args) => args === 'skip' ? undefined : getFunctionName(ref) === 'lists:getList' ? f.rows.lists[0] : getFunctionName(ref) === 'users:getUsersByDids' ? {} : [],
+      mutate() { throw Error('Use queue'); },
+    };
+    const tree = () => h(MemoryRouter, null, h(ItemDetailsModal, {
+      item: structuredClone(f.rows.items[0]), userDid: f.owner.user.did, canEdit: true, onClose() {},
+    }));
+    const view = render(tree());
+    try {
+      fireEvent.change(view.getByDisplayValue('Milk'), { target: { value: 'Renamed' } });
+      if (change === 'notes') await f.call('items', 'updateItem', { itemId: 'I1', description: 'Already saved' });
+      else Object.assign(f.rows.items[0], { tags: ['T1'], updatedAt: Date.now() });
+      const conflict = change === 'competing rename';
+      if (conflict) await f.call('items', 'updateItem', { itemId: 'I1', name: 'Their title' }, f.collaborator);
+      view.rerender(tree());
+      fireEvent.click(view.getByRole('button', { name: 'Save' }));
+      await waitFor(async () => assert.equal((await store.getQueuedMutations(account)).length, 1));
+      await new modules.sync.SyncManager().sync(f.client, f.session);
+      assert.equal(f.rows.items[0].name, conflict ? 'Their title' : 'Renamed');
+      assert.deepEqual((await store.getQueuedMutations(account)).map(m => m.state), conflict ? ['conflict'] : []);
+      if (change === 'notes') assert.equal(f.rows.items[0].description, 'Already saved');
+      else assert.deepEqual(f.rows.items[0].tags, ['T1']);
+    } finally { view.unmount(); cleanup(); }
+  });
+}

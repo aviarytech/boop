@@ -1,3 +1,5 @@
+import { canonical } from "../../shared/replay";
+import { preserveColumnTime } from "../../shared/boardCard";
 import { botLabel } from "../../shared/boardBots";
 import { localMidnight } from "../lib/localDate";
 import { retainItemDraft } from "../lib/offline";
@@ -47,6 +49,21 @@ const PRIORITY_COLORS = {
   low: "bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-400 border-amber-300 dark:border-amber-700",
 };
 
+// Tag changes and the notes editor save independently of this form. Use
+// the live revision only when those writes explain the entire difference.
+// Keep the original for concurrent edits, optimistic chains and ID changes.
+function saveSource(source: ItemDetailsModalProps["item"], live: typeof source, editingNotes: boolean) {
+  if (source === live || source._id.startsWith("temp-")) return source;
+  const expected = {
+    ...source,
+    ...(live.columnEnteredAt !== undefined ? preserveColumnTime(source) : {}),
+    updatedAt: live.updatedAt,
+    tags: live.tags,
+    ...(!editingNotes ? { description: live.description } : {}),
+  };
+  return canonical(expected) === canonical(live) ? live : source;
+}
+
 export function ItemDetailsModal({
   item,
   userDid,
@@ -73,6 +90,7 @@ export function ItemDetailsModal({
   const close = () => { abandon.current = undefined; onClose(); };
   const { name, description, url, dueDate, hasRecurrence, recurrenceFrequency,
     recurrenceInterval, recurrenceEndDate, priority, selectedCategory, assigneeDids } = draft;
+  const [savingTag, setSavingTag] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -133,7 +151,7 @@ export function ItemDetailsModal({
 
 
   const handleSave = async () => {
-    if (!canEdit || isSaving) return;
+    if (!canEdit || isSaving || savingTag) return;
     // Notes and tags save separately. Closing a clean form needs no replay.
     const changed = getUnsent();
     if (!Object.keys(changed).length) {
@@ -165,7 +183,7 @@ export function ItemDetailsModal({
         payload,
         timestamp: Date.now(),
         retryCount: 0,
-      }, [draftSource.current]);
+      }, [saveSource(draftSource.current, item, "description" in changed)]);
       
       haptic("success");
       close();
@@ -204,7 +222,7 @@ export function ItemDetailsModal({
       </button>
       <button
         onClick={handleSave}
-        disabled={isSaving || !name.trim()}
+        disabled={isSaving || savingTag || !name.trim()}
         className="px-4 py-2 text-sm bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-medium transition-colors disabled:opacity-50"
       >
         {isSaving ? "Saving..." : "Save"}
@@ -488,9 +506,10 @@ export function ItemDetailsModal({
             listId={item.listId}
             itemId={item._id}
             selectedTagIds={item.tags ?? []}
+            onSaving={setSavingTag}
             userDid={userDid}
             legacyDid={legacyDid}
-            canEdit={canEdit}
+            canEdit={canEdit && !isSaving && !savingTag}
           />
         </div>
 

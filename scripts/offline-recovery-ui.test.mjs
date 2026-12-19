@@ -27,7 +27,11 @@ function App() { const state = useOffline(); return React.createElement(React.Fr
 async function setup(edits = ['Root', 'Child', 'Grandchild'].map(name => ({ name }))) {
   const f = await replayFixture(modules), account = f.session.accountId;
   fixture.user = f.owner.user; fixture.token = f.session.token;
-  fixture.client = { query: (_ref, args) => f.call('items', 'getItemForSync', args) };
+  fixture.client = { query: async (_ref, args) => {
+    if (args.listId) return [{ _id: 'T1', name: 'Produce' }];
+    if (args.dids) return { 'did:helper': { displayName: 'Alex' } };
+    return f.call('items', 'getItemForSync', args);
+  } };
   const source = structuredClone(f.rows.items);
   for (const fields of edits) await store.queueMutation(account, { type: 'updateItem', payload: { itemId: 'I1', ...fields } }, source);
   const operations = await store.getOperations(account);
@@ -46,7 +50,7 @@ for (const unavailable of ['deleted', 'inaccessible']) test(`rendered ${unavaila
     await waitFor(() => assert.match(view.getByRole('status').textContent, /deleted or are no longer available/));
     assert.equal(view.queryByText('Apply saved edit to this version'), null);
     fireEvent.click(view.getByText('Discard saved edit'));
-    assert.match(view.getByRole('alertdialog').textContent, /3 saved edit\(s\).*2 dependent edit\(s\)/);
+    assert.match(view.getByRole('alertdialog').textContent, /3 saved edits.*2 dependent edits/);
     assert.ok(view.getByText('Export these edits'));
     fireEvent.click(view.getByText('Cancel discard'));
     assert.equal((await store.getOperations(account)).length, 3);
@@ -127,6 +131,7 @@ test('an old ID-only conflict can be removed locally without retrying or rewriti
     assert.match(view.container.textContent, /Already saved notes/);
     assert.equal(view.queryByText('Apply saved edit to this version'), null);
     fireEvent.click(view.getByText('Discard saved edit'));
+    assert.doesNotMatch(view.getByRole('alertdialog').textContent, /0 dependent|edit\(s\)/);
     assert.match(view.getByRole('alertdialog').textContent, /notes and tags on the server unchanged/);
     assert.equal((await store.getQueuedMutations(account)).length, 1);
     fireEvent.click(view.getByText('Discard edits'));
@@ -170,5 +175,20 @@ test('an empty older entry with a dependent change never offers to discard it as
     assert.match(dialog, /1 dependent edit/);
     assert.match(dialog, /Keep these notes/);
     assert.equal((await store.getQueuedMutations(account)).length, 2);
+  } finally { view.unmount(); cleanup(); }
+});
+
+test('review resolves current names and shows missing values beside clears', async () => {
+  const { f, view } = await setup([{ clearUrl: true, name: 'Rename' }]);
+  try {
+    Object.assign(f.rows.items[0], { tags: ['T1'], assigneeDid: 'did:helper', recurrence: { frequency: 'weekly', interval: 2 } });
+    fireEvent.click(view.getByText('Review conflict'));
+    await waitFor(() => assert.ok(view.getByText('Current server version')));
+    const text = view.container.textContent;
+    assert.match(text, /TagsProduce/);
+    assert.match(text, /AssigneesAlex/);
+    assert.match(text, /RecurrenceEvery 2 weeks/);
+    assert.match(text, /LinkNone/);
+    assert.match(text, /LinkClear this field/);
   } finally { view.unmount(); cleanup(); }
 });

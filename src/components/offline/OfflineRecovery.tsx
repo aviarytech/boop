@@ -4,13 +4,14 @@ import { useAuth } from '../../hooks/useAuth';
 import { useOffline } from '../../hooks/useOffline';
 import { api } from '../../../convex/_generated/api';
 import type { Id } from '../../../convex/_generated/dataModel';
+import { botLabel } from '../../../shared/boardBots';
 import { localDateValue } from '../../lib/localDate';
 import { itemUpdateEntries, exportSavedEdits, rebaseOperation, resolveOperationId, discardCascade, discardOperation, type OfflineItem, type QueuedMutation } from '../../lib/offline';
 import { authErrorData } from '../../../convex/lib/authError';
 import { exportIdentifiedLegacyWork, hasLegacyWork } from '../../lib/legacyOffline';
 
 const labels: Record<string, string> = {
-  checked: 'Completed', tags: 'Tag IDs', name: 'Title', description: 'Notes', dueDate: 'Due date', url: 'Link', priority: 'Priority',
+  checked: 'Completed', tags: 'Tags', name: 'Title', description: 'Notes', dueDate: 'Due date', url: 'Link', priority: 'Priority',
   recurrence: 'Recurrence', groceryAisle: 'Column or aisle', order: 'Position',
   assigneeDids: 'Assignees', assigneeDid: 'Assignee', draftFields: 'Unsent fields',
 };
@@ -19,38 +20,53 @@ function emptyUpdate(m: QueuedMutation) {
   return m.type === 'updateItem' && !m.legacyRecoveryPending && !itemUpdateEntries(m.payload).length;
 }
 
-function SavedEdit({ edit }: { edit: QueuedMutation }) {
+type Names = { tags: Map<string, string>; people: Map<string, string> };
+
+function displayField(field: string, value: unknown, names?: Names) {
+  if (field === 'dueDate' && typeof value === 'number') return localDateValue(value);
+  if (field === 'tags' && Array.isArray(value)) return value.map(id => names?.tags.get(id) ?? 'Unknown tag').join(', ');
+  if (field === 'assigneeDids' || field === 'assigneeDid') {
+    return [value].flat().map(String).map(did => botLabel(did) ?? names?.people.get(did) ?? `Person …${did.slice(-8)}`).join(', ');
+  }
+  if (field === 'recurrence' && value && typeof value === 'object') {
+    const { frequency, interval = 1, endDate, nextDue } = value as NonNullable<OfflineItem['recurrence']>;
+    const unit = { daily: 'day', weekly: 'week', monthly: 'month' }[frequency];
+    const every = interval === 1 ? 'Every ' + unit : `Every ${interval} ${unit}s`;
+    return every + (nextDue ? ' from ' + localDateValue(nextDue) : '') + (endDate ? ' until ' + localDateValue(endDate) : '');
+  }
+  return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+}
+
+function SavedEdit({ edit, names }: { edit: QueuedMutation; names?: Names }) {
   if (edit.legacyRecoveryPending) return <p>Older edit retained for recovery</p>;
   if (edit.type !== 'updateItem') return <pre className="whitespace-pre-wrap break-all">{edit.type}: {JSON.stringify(edit.payload, null, 2)}</pre>;
   const entries = itemUpdateEntries(edit.payload);
   return <>
     <p className="font-semibold">Item {String(edit.payload.itemId ?? '')}</p>
-    {entries.length ? <ItemFields entries={entries} saved /> : <p>No field changes saved. Tags are saved separately.</p>}
+    {entries.length ? <ItemFields entries={entries} names={names} saved /> : <p>No field changes saved. Tags are saved separately.</p>}
   </>;
 }
 
-function ItemFields({ entries, saved = false }: { entries: [string, unknown][]; saved?: boolean }) {
+function ItemFields({ entries, names, saved = false }: { names?: Names; entries: [string, unknown][]; saved?: boolean }) {
   return <dl className="space-y-1">
     {entries.map(([key, value]) => {
-      if (value === undefined) return null;
       const field = key.replace(/^clear([A-Z])/, (_, initial: string) => initial.toLowerCase());
-      const empty = field !== key || value === '' || (Array.isArray(value) && value.length === 0);
-      const display = field === 'dueDate' && typeof value === 'number' ? localDateValue(value)
-        : typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+      const empty = value == null || field !== key || value === '' || (Array.isArray(value) && value.length === 0);
       return <div key={key}>
         <dt className="font-semibold">{labels[field] ?? field}</dt>
         <dd className="max-h-40 overflow-auto whitespace-pre-wrap break-words">
-          {empty ? <em>{saved ? 'Clear this field' : 'None'}</em> : display}
+          {empty ? <em>{saved ? 'Clear this field' : 'None'}</em> : displayField(field, value, names)}
         </dd>
       </div>;
     })}
   </dl>;
 }
 
-function CurrentItem({ item }: { item: OfflineItem }) {
+function CurrentItem({ item, names }: { item: OfflineItem; names: Names }) {
   const { name, checked, description, url, priority, dueDate, recurrence, groceryAisle, order, assigneeDids, tags } = item;
-  return <ItemFields entries={Object.entries({
-    name, checked, description, url, priority, dueDate, recurrence, groceryAisle, order, assigneeDids, tags,
+  return <ItemFields names={names} entries={Object.entries({
+    name, checked, description, url, priority, dueDate, recurrence, groceryAisle, order, tags,
+    assigneeDids: assigneeDids ?? (item.assigneeDid ? [item.assigneeDid] : []),
   })} />;
 }
 
@@ -71,7 +87,7 @@ export function OfflineRecovery() {
   const reviewPanel = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const [review, setReview] = useState<{ accountId: string; mutation: QueuedMutation; items: OfflineItem[] }>();
+  const [review, setReview] = useState<{ accountId: string; mutation: QueuedMutation; items: OfflineItem[]; names: Names }>();
   useEffect(() => { if (discard) discardPanel.current?.focus(); }, [discard]);
   useEffect(() => { if (review) reviewPanel.current?.focus(); }, [review]);
   const current = useRef({ accountId, token }); current.current = { accountId, token };
@@ -87,7 +103,32 @@ export function OfflineRecovery() {
     setReview(undefined); setMessage('');
     try {
       const items = await Promise.all(mutation.expected.map(e => convex.query(api.items.getItemForSync, { itemId: resolveOperationId(e.id, operations) as Id<'items'>, authToken: token ?? undefined })));
-      if (isCurrent()) setReview({ accountId, mutation, items });
+      if (!isCurrent()) return;
+      // Resolve labels separately. Keep the exact reviewed snapshot for replay.
+      const names: Names = { tags: new Map(), people: new Map() };
+      const lists = new Set(items.filter(item => item.tags?.length).map(item => item.listId));
+      const people = new Set(items.flatMap(item => item.assigneeDids ?? (item.assigneeDid ? [item.assigneeDid] : [])));
+      for (const edit of discardCascade(operations, mutation.operationId)) {
+        const { assigneeDids, assigneeDid } = edit.payload;
+        if (typeof assigneeDid === 'string') people.add(assigneeDid);
+        if (Array.isArray(assigneeDids)) for (const did of assigneeDids) if (typeof did === 'string') people.add(did);
+      }
+      const dids = [...people].filter(did => !botLabel(did));
+      await Promise.allSettled([
+        ...[...lists].map(async listId => {
+          const tags = await convex.query(api.tags.getListTags, { listId, authToken: token ?? undefined });
+          for (const tag of tags) names.tags.set(tag._id, tag.name);
+        }),
+        (async () => {
+          if (!dids.length) return;
+          const profiles = await convex.query(api.users.getUsersByDids, { dids });
+          for (const did of dids) {
+            const name = profiles[did]?.displayName;
+            if (name) names.people.set(did, name);
+          }
+        })(),
+      ]);
+      if (isCurrent()) setReview({ accountId, mutation, items, names });
     } catch (error) { if (isCurrent()) setMessage(authErrorData(error)?.code === 'FORBIDDEN'
       ? 'One or more items were deleted or are no longer available to your account. Export the saved edits, or discard this edit and its dependent edits.'
       : 'Cannot load the current version. The saved edit is still available to export.'); }
@@ -125,7 +166,7 @@ export function OfflineRecovery() {
       </>}
       {pending.map(m => <div key={m.operationId} className="border-t pt-2">
         {m.type === 'updateItem' || m.legacyRecoveryPending
-          ? <SavedEdit edit={m} />
+          ? <SavedEdit edit={m} names={review?.accountId === accountId ? review.names : undefined} />
           : <p>{m.type}: {String(m.payload.name ?? m.payload.itemId ?? 'Selected items')}</p>}
         <p>{m.error ?? 'Waiting for sync or a preceding edit'}</p>
         {m.state === 'conflict' && !m.denied && <button className="underline mr-3" onClick={() => void inspect(m)}>Review conflict</button>}
@@ -135,8 +176,9 @@ export function OfflineRecovery() {
         <p id="discard-edits-title">Discard saved edits?</p>
         {discardRoot ? <>
           {emptyUpdate(discardRoot) && discardEdits.length === 1 && <p>This entry contains no field changes. Discarding it leaves your saved notes and tags on the server unchanged.</p>}
-          <p>This permanently removes {discardEdits.length} saved edit(s) from this device, including {discardEdits.length - 1} dependent edit(s). You cannot undo this or retry discarded edits.</p>
-          {discardEdits.map(m => <div key={m.operationId} className="border-t pt-1"><SavedEdit edit={m} /></div>)}
+          <p>This permanently removes {discardEdits.length === 1 ? '1 saved edit from this device' :
+            `${discardEdits.length} saved edits from this device, including ${discardEdits.length - 1} dependent ${discardEdits.length === 2 ? 'edit' : 'edits'}`}. You cannot undo this or retry discarded edits.</p>
+          {discardEdits.map(m => <div key={m.operationId} className="border-t pt-1"><SavedEdit edit={m} names={review?.accountId === accountId ? review.names : undefined} /></div>)}
           {discardEdits.some(m => m.legacyRecoveryPending) && <p>Some older edits cannot be exported safely. Discarding also permanently removes their retained values.</p>}
           <p>This does not undo edits already sent to the server. A request sent before a connection failure may still finish. Export these edits first if you want to keep a copy.</p>
           <button className="underline mr-3" onClick={() => download(exportSavedEdits(discardEdits), 'boop-discarded-edits-backup.json')}>Export these edits</button>
@@ -146,12 +188,12 @@ export function OfflineRecovery() {
       </div>}
       {review?.accountId === accountId && operations.some(m => m.operationId === review.mutation.operationId && !m.denied && m.state === 'conflict') && <div ref={reviewPanel} tabIndex={-1} className="border p-2">
         <p className="font-bold">Current server version</p>
-        {review.items.map(item => <CurrentItem key={item._id} item={item} />)}
+        {review.items.map(item => <CurrentItem key={item._id} item={item} names={review.names} />)}
         <p className="mt-3 font-bold">Your saved edit</p>
-        <SavedEdit edit={review.mutation} />
+        <SavedEdit edit={review.mutation} names={review.names} />
         {/* Later edits that build on this one are reapplied with it. Show them,
             so none overwrites the newer server version without being reviewed. */}
-        {reviewDependents.length > 0 && <><p>Later edits applied with it</p>{reviewDependents.map(m => <div key={m.operationId} className="border-t pt-1"><SavedEdit edit={m} /></div>)}</>}
+        {reviewDependents.length > 0 && <><p>Later edits applied with it</p>{reviewDependents.map(m => <div key={m.operationId} className="border-t pt-1"><SavedEdit edit={m} names={review?.accountId === accountId ? review.names : undefined} /></div>)}</>}
         {emptyUpdate(review.mutation) && !reviewDependents.length
           ? <p>There is nothing to apply. Choose “Discard saved edit” to remove this empty entry from this device.</p>
           : <button className="underline" onClick={async () => {
