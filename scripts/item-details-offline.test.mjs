@@ -406,17 +406,18 @@ for (const change of ['tags', 'notes', 'competing rename']) {
   });
 }
 
-for (const scenario of ['offline', 'disconnect during write', 'socket lost', 'competing rename']) {
-  test('pending tag write allows a durable details save on connection loss: ' + scenario, async () => {
+for (const scenario of ['offline', 'tag after reopening', 'disconnect during write', 'socket lost', 'competing rename']) {
+  test('offline title and tag edits survive reconnect: ' + scenario, async () => {
     const f = await replayFixture(modules), store = modules.offline, accountId = f.session.accountId;
-    const item = structuredClone(f.rows.items[0]);
+    const reopen = scenario === 'tag after reopening';
+    let item = structuredClone(f.rows.items[0]);
     f.rows.tags = [{ _id: 'T1', listId: 'L1', name: 'Shopping', color: '#ef4444' }];
     const calls = [];
     let releaseTag;
     const pending = new Promise(resolve => { releaseTag = resolve; });
     const state = globalThis.__detailFixture = {
       did: f.owner.user.did,
-      offline: { accountId, isOnline: scenario !== 'offline', queueMutation: (m, snapshots) => store.queueMutation(accountId, m, snapshots) },
+      offline: { accountId, isOnline: !reopen && scenario !== 'offline', queueMutation: (m, snapshots) => store.queueMutation(accountId, m, snapshots) },
       query(ref, args) {
         if (args === 'skip') return undefined;
         const name = getFunctionName(ref);
@@ -429,12 +430,21 @@ for (const scenario of ['offline', 'disconnect during write', 'socket lost', 'co
     };
     let closed = false;
     const tree = () => h(MemoryRouter, null, h(ItemDetailsModal, {
-      item, userDid: f.owner.user.did, canEdit: true, onClose() { closed = true; },
+      item, userDid: f.owner.user.did, canEdit: true, onClose() { closed = true; view.rerender(null); },
     }));
     const view = render(tree());
     try {
       fireEvent.change(view.getByDisplayValue('Milk'), { target: { value: 'Renamed' } });
       const button = name => view.getByRole('button', { name });
+      if (reopen) {
+        fireEvent.click(button('Save'));
+        await waitFor(() => assert.ok(closed));
+        closed = false;
+        const operations = await store.getQueuedMutations(accountId);
+        item = modules.optimistic.projectItems(structuredClone(f.rows.items), operations, 'L1')[0];
+        view.rerender(tree());
+        assert.ok(view.getByDisplayValue('Renamed'));
+      }
       fireEvent.click(button('Shopping'));
       assert.deepEqual(calls, [['tags:addTagToItem', { itemId: 'I1', tagId: 'T1' }]]);
       if (state.offline.isOnline) {

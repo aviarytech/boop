@@ -95,7 +95,8 @@ export function ItemDetailsModal({
   // Convex holds tag writes until reconnect. Never make a local save wait
   // for that promise. Multiple tag writes can be pending after a disconnect.
   const [pendingTags, setPendingTags] = useState(0);
-  const waitingForTag = pendingTags > 0 && isOnline && isWebSocketConnected;
+  const connected = isOnline && isWebSocketConnected;
+  const waitingForTag = pendingTags > 0 && connected;
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -186,7 +187,9 @@ export function ItemDetailsModal({
       await queueMutation({
         type: "updateItem",
         payload,
-        pendingTagWrite: pendingTags > 0,
+        // A tag can also be added after reopening this card offline. Pin
+        // the comparison now so a later click never rewrites a queued edit.
+        allowTagChanges: !connected,
         timestamp: Date.now(),
         retryCount: 0,
       }, [saveSource(draftSource.current, item, "description" in changed)]);

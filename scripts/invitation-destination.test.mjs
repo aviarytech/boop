@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { pathToFileURL } from 'node:url';
 import { getFunctionName } from 'convex/server';
+import { ConvexProvider } from 'convex/react';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { fixture, credentials, PRIVATE_SHARING_JWT_SECRET } from './helpers/private-sharing-fixture.mjs';
 if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
@@ -23,7 +24,7 @@ const modules = Object.fromEntries(await Promise.all(backendNames.map(async name
 // acceptance and list authority/read results come from production backend handlers.
 await build({ stdin: { contents: 'export { Invitations } from "./src/pages/Invitations"; export { ListView } from "./src/pages/ListView";', resolveDir: process.cwd() },
   outfile: 'tmp/invitation-destination-ui.mjs', bundle: true, jsx: 'automatic', platform: 'node', format: 'esm', packages: 'external',
-  define: { 'import.meta.env.MODE': '"test"' },
+  define: { 'import.meta.env': JSON.stringify({ MODE: 'test' }) },
   plugins: [{ name: 'invitation-destination-contexts', setup(b) {
     b.onResolve({ filter: /\/(authenticatedConvex|useOffline|useOptimisticItems|useSettings|useCurrentUser|useAuth|useNotifications|useStreaks|useCategories|originals|observability|analytics|share)$/ }, args => ({ path: args.path, namespace: 'destination-fixture' }));
     b.onLoad({ filter: /.*/, namespace: 'destination-fixture' }, ({ path }) => ({ resolveDir: process.cwd(), contents:
@@ -114,10 +115,14 @@ async function setup({ role = 'viewer', published = false, actor = 'pending', ac
   return state;
 }
 function mount(path = '/invitations', navigationState) {
+  // The real details panel observes the socket independently of device connectivity.
+  const connection = { isWebSocketConnected: true };
+  const client = { connectionState: () => connection, subscribeToConnectionState: () => () => {} };
+  const wrapper = ({ children }) => h(ConvexProvider, { client }, children);
   return render(h(MemoryRouter, { initialEntries: [{ pathname: path, state: navigationState }] }, h(Routes, null,
     h(Route, { path: '/invitations', element: h(Invitations) }),
     h(Route, { path: '/list/:id', element: h(ListView) }),
-  )));
+  )), { wrapper });
 }
 async function assertNoOwnerControls(view) {
   fireEvent.click(view.getByRole('button', { name: 'More actions' }));

@@ -125,8 +125,8 @@ export function queueMutation(...args: Parameters<typeof enqueueMutation>): Prom
   enqueueTails.set(accountId, next);
   return next;
 }
-async function enqueueMutation(accountId: string, { pendingTagWrite, ...input }: {
-  type: MutationType; payload: unknown; timestamp?: number; retryCount?: number; pendingTagWrite?: boolean;
+async function enqueueMutation(accountId: string, { allowTagChanges, ...input }: {
+  type: MutationType; payload: unknown; timestamp?: number; retryCount?: number; allowTagChanges?: boolean;
 }, snapshots: OfflineItem[] = []): Promise<number | undefined> {
   const db = await getOfflineDB(accountId);
   const payload = { ...input.payload as Record<string, unknown> };
@@ -152,7 +152,7 @@ async function enqueueMutation(accountId: string, { pendingTagWrite, ...input }:
     const source = snapshots.find(i => resolveOperationId(i._id, identities, aliases) === resolvedId || (i._id.startsWith('temp-') && cached?._localKey === i._id.slice(5)));
     const doc = source ?? cached ?? await db.get('lists', resolvedId);
     if (input.type === 'updateItem' && source) {
-      if (pendingTagWrite) revisionWithoutTags = await revision(cleanDocument(withoutTagChanges(source)));
+      if (allowTagChanges) revisionWithoutTags = await revision(cleanDocument(withoutTagChanges(source)));
       for (const key of ['name', 'description', 'dueDate', 'url', 'recurrence', 'priority', 'groceryAisle', 'order', 'assigneeDids']) {
         if (canonical(payload[key]) === canonical((source as unknown as Record<string, unknown>)[key])) delete payload[key];
       }
