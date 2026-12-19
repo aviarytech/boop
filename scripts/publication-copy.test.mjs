@@ -9,7 +9,7 @@ const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'
 for (const path of ['src/components/ShareModal.tsx', 'src/components/publish/PublishModal.tsx']) {
   test(`${path}: both publication states explain mutable public contents`, () => {
     const source = read(path);
-    assert.match(source, /The public link shows the current list and can change after publication\./);
+    assert.match(source, /The public link shows the current list, which can change after publication\./);
     assert.match(source, /It does not show or verify a sealed snapshot\./);
     assert.doesNotMatch(source, /verify who added each item|verifiable DID|with a verifiable/);
   });

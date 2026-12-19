@@ -190,16 +190,19 @@ self.addEventListener('push', (event) => {
 
   try {
     const data = event.data.json();
+    const listId = data.data?.listId ?? data.listId;
+    const itemId = data.data?.itemId ?? data.itemId;
     const title = data.title || 'boop';
     const options = {
       body: data.body || 'You have a notification',
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
-      tag: data.tag || 'boop-notification',
+      tag: data.tag || (itemId ? `boop-card-${itemId}` : 'boop-notification'),
       data: {
-        url: data.url || '/',
-        itemId: data.itemId,
-        listId: data.listId,
+        url: listId && itemId
+          ? `/list/${encodeURIComponent(listId)}?itemId=${encodeURIComponent(itemId)}`
+          : data.url || (listId ? `/list/${encodeURIComponent(listId)}` : '/'),
+        itemId, listId,
       },
       requireInteraction: data.requireInteraction || false,
       vibrate: [100, 50, 100],
@@ -227,15 +230,12 @@ self.addEventListener('notificationclick', (event) => {
   const urlToOpen = notifData?.url || (listId ? `/list/${listId}` : '/d');
 
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clientList) => {
       // Try to focus an existing window
       for (const client of clientList) {
         if ('focus' in client) {
-          client.focus();
-          if ('navigate' in client) {
-            (client as WindowClient).navigate(urlToOpen);
-          }
-          return;
+          await client.focus();
+          if ('navigate' in client && await (client as WindowClient).navigate(urlToOpen)) return;
         }
       }
       // Open a new window if none exists

@@ -7,6 +7,8 @@ import { useQuery, useMutation } from "../lib/authenticatedConvex";
 import { api } from "../../convex/_generated/api";
 import type { Id, Doc } from "../../convex/_generated/dataModel";
 import { useSettings } from "../hooks/useSettings";
+import { showGlobalToast } from "../lib/toast";
+import { findTagNamed, tagErrorMessage } from "../../convex/lib/itemTags";
 
 const TAG_COLORS = [
   { name: "Red", value: "#ef4444" },
@@ -48,9 +50,16 @@ export function TagSelector({
   const addTagToItem = useMutation(api.tags.addTagToItem);
   const removeTagFromItem = useMutation(api.tags.removeTagFromItem);
 
+  // A name the list already has, ignoring case, is refused here as on the server (convex/tags.ts).
+  const sameNameTag = findTagNamed(tags, newTagName);
+
   const handleCreateTag = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTagName.trim() || !canEdit) return;
+    if (sameNameTag) {
+      haptic("error");
+      return;
+    }
     haptic("medium");
     
     try {
@@ -73,6 +82,9 @@ export function TagSelector({
       setShowCreateForm(false);
     } catch (err) {
       console.error("Failed to create tag:", err);
+      // A tag rule (a name the rule refuses, 50 per list, 10 per item) says so; other failures stay quiet as before.
+      const limit = tagErrorMessage(err);
+      if (limit) showGlobalToast(limit, "error");
       haptic("error");
     }
   };
@@ -99,6 +111,9 @@ export function TagSelector({
       }
     } catch (err) {
       console.error("Failed to toggle tag:", err);
+      // A tag rule (a name the rule refuses, 50 per list, 10 per item) says so; other failures stay quiet as before.
+      const limit = tagErrorMessage(err);
+      if (limit) showGlobalToast(limit, "error");
       haptic("error");
     }
   };
@@ -144,7 +159,7 @@ export function TagSelector({
               haptic("light");
               setShowCreateForm(true);
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--boop-panel)] text-[var(--boop-muted)] hover:bg-[color-mix(in_oklch,var(--boop-ink)_7%,var(--boop-panel))] transition-colors"
           >
             <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
@@ -156,16 +171,24 @@ export function TagSelector({
 
       {/* Create tag form */}
       {showCreateForm && canEdit && (
-        <form onSubmit={handleCreateTag} className="space-y-2 p-3 bg-gray-50 dark:bg-gray-900 rounded-lg">
+        <form onSubmit={handleCreateTag} className="space-y-2 p-3 bg-[var(--boop-panel)] rounded-lg">
           <input
             type="text"
             value={newTagName}
             onChange={(e) => setNewTagName(e.target.value)}
             placeholder="Tag name..."
+            aria-label="New tag name"
+            aria-invalid={sameNameTag ? true : undefined}
+            aria-describedby={sameNameTag ? "tag-name-taken" : undefined}
             autoFocus
-            className="w-full px-3 py-1.5 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
+            className="w-full px-3 py-1.5 bg-[var(--boop-card)] border border-[var(--boop-line)] rounded text-sm focus:outline-none focus:ring-2 focus:ring-amber-500"
           />
-          
+          {sameNameTag && (
+            <p id="tag-name-taken" role="alert" className="text-xs text-red-600 dark:text-red-400">
+              This list already has the tag “{sameNameTag.name}”. Tag names ignore capitals, so use that tag above.
+            </p>
+          )}
+
           <div className="flex flex-wrap gap-1">
             {TAG_COLORS.map((color) => (
               <button
@@ -189,13 +212,13 @@ export function TagSelector({
                 setShowCreateForm(false);
                 setNewTagName("");
               }}
-              className="px-3 py-1 text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+              className="px-3 py-1 text-xs text-gray-500 hover:text-[var(--boop-ink)]"
             >
               Cancel
             </button>
             <button
               type="submit"
-              disabled={!newTagName.trim()}
+              disabled={!newTagName.trim() || !!sameNameTag}
               className="px-3 py-1 text-xs bg-amber-500 hover:bg-amber-600 text-white rounded disabled:opacity-50"
             >
               Create
@@ -205,7 +228,7 @@ export function TagSelector({
       )}
 
       {tags.length === 0 && !showCreateForm && (
-        <p className="text-xs text-gray-400 dark:text-gray-500">
+        <p className="text-xs text-[var(--boop-dim)]">
           No tags yet. Create one to categorize items.
         </p>
       )}

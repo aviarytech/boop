@@ -97,6 +97,8 @@ export const { public: listOwnedOriginals, internal: listOwnedOriginalsInternal 
       assigneesByList,
     };
 
-    return deriveExplorerRows(input);
+    // Anchors get the provenance panel's record check. If the hash cannot be computed here, a row
+    // that claims to be on chain shows as unverified, never as anchored.
+    return await deriveExplorerRows(input);
   },
 });

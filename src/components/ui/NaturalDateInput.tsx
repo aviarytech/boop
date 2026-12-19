@@ -1,10 +1,11 @@
+import { localMidnight, localDateValue } from "../../lib/localDate";
 /**
  * Natural language date input component.
  * Allows users to type dates like "tomorrow at 3pm", "next Friday", etc.
  * Uses a lightweight built-in parser (no external dependencies).
  */
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 
 const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 
@@ -50,7 +51,7 @@ function parseNaturalDate(text: string, ref: Date = new Date()): Date | null {
   }
 
   // Try native Date.parse as fallback (handles "Feb 21", "2026-03-01", etc.)
-  const parsed = new Date(t);
+  const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(t) ? localMidnight(t) : t);
   if (!isNaN(parsed.getTime())) return parsed;
 
   return null;
@@ -69,19 +70,8 @@ export function NaturalDateInput({
   disabled = false,
   placeholder = "e.g., tomorrow at 3pm, next Friday, today...",
 }: NaturalDateInputProps) {
-  const [inputText, setInputText] = useState("");
-  const [parsedDate, setParsedDate] = useState<Date | null>(null);
+  const [typed, setTyped] = useState<string | null>(null);
   const [showDatePicker, setShowDatePicker] = useState(false);
-
-  // Initialize input text from value
-  useEffect(() => {
-    if (value && !inputText) {
-      // If we have a value but no input text, format it nicely
-      const date = new Date(value);
-      setInputText(formatDateForDisplay(date));
-      setParsedDate(date);
-    }
-  }, [value, inputText]);
 
   const formatDateForDisplay = (date: Date): string => {
     const today = new Date();
@@ -106,52 +96,19 @@ export function NaturalDateInput({
     }
   };
 
+  const parsedDate = value ? new Date(localMidnight(value)) : null;
+  const inputText = typed ?? (parsedDate ? formatDateForDisplay(parsedDate) : "");
+
   const handleInputChange = (text: string) => {
-    setInputText(text);
-
-    if (!text.trim()) {
-      setParsedDate(null);
-      onChange("");
-      return;
-    }
-
-    // Try to parse the natural language input
+    setTyped(text || null);
     const parsed = parseNaturalDate(text);
-
-    if (parsed) {
-      setParsedDate(parsed);
-      
-      // Convert to YYYY-MM-DD format
-      const yyyy = parsed.getFullYear();
-      const mm = String(parsed.getMonth() + 1).padStart(2, "0");
-      const dd = String(parsed.getDate()).padStart(2, "0");
-      onChange(`${yyyy}-${mm}-${dd}`);
-    } else {
-      // No parse - clear the parsed date but keep the input
-      setParsedDate(null);
-      onChange("");
-    }
+    onChange(parsed ? localDateValue(parsed.getTime()) : "");
   };
 
   const handleDatePickerChange = (dateString: string) => {
-    if (!dateString) {
-      setInputText("");
-      setParsedDate(null);
-      onChange("");
-      return;
-    }
-
-    const date = new Date(dateString);
-    setInputText(formatDateForDisplay(date));
-    setParsedDate(date);
+    setTyped(null);
     onChange(dateString);
     setShowDatePicker(false);
-  };
-
-  const handleClear = () => {
-    setInputText("");
-    setParsedDate(null);
-    onChange("");
   };
 
   return (
@@ -164,14 +121,14 @@ export function NaturalDateInput({
           onChange={(e) => handleInputChange(e.target.value)}
           disabled={disabled}
           placeholder={placeholder}
-          className="w-full px-3 py-2 pr-20 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50"
+          className="w-full px-3 py-2 pr-20 bg-[var(--boop-panel)] border border-[var(--boop-line)] rounded-lg text-sm text-[var(--boop-ink)] placeholder:text-[var(--boop-dim)] focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50"
         />
         <div className="absolute right-2 top-1/2 -translate-y-1/2 flex gap-1">
           {inputText && !disabled && (
             <button
               type="button"
-              onClick={handleClear}
-              className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+              onClick={() => handleDatePickerChange("")}
+              className="p-1 text-gray-400 hover:text-[var(--boop-muted)] transition-colors"
               aria-label="Clear date"
             >
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -183,7 +140,7 @@ export function NaturalDateInput({
             type="button"
             onClick={() => setShowDatePicker(!showDatePicker)}
             disabled={disabled}
-            className="p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+            className="p-1 text-gray-400 hover:text-[var(--boop-muted)] transition-colors"
             aria-label="Toggle date picker"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -196,8 +153,8 @@ export function NaturalDateInput({
       {/* Parsed date preview */}
       {parsedDate && (
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-green-600 dark:text-green-400">✓</span>
-          <span className="text-gray-600 dark:text-gray-400">
+          <span className="text-[var(--boop-accent-ink)]">✓</span>
+          <span className="text-[var(--boop-muted)]">
             {parsedDate.toLocaleDateString("en-US", {
               weekday: "long",
               year: "numeric",
@@ -216,7 +173,7 @@ export function NaturalDateInput({
             value={value}
             onChange={(e) => handleDatePickerChange(e.target.value)}
             disabled={disabled}
-            className="w-full px-3 py-2 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50"
+            className="w-full px-3 py-2 bg-[var(--boop-panel)] border border-[var(--boop-line)] rounded-lg text-sm text-[var(--boop-ink)] focus:outline-none focus:ring-2 focus:ring-amber-500 disabled:opacity-50"
           />
         </div>
       )}

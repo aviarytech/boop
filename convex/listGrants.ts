@@ -1,10 +1,17 @@
 import { chosenPublicDisplayName } from "./lib/publicDisplayName";
+import type { QueryCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { actorMutation, actorQuery } from "./lib/authenticated";
 import { resourceUnavailable } from "./lib/authError";
 import { canUserViewList, listRole } from "./lib/permissions";
 
 const role = v.union(v.literal("viewer"), v.literal("editor"));
+
+async function ownerDisplayName(ctx: QueryCtx, did: string) {
+  const owner = await ctx.db.query("users").withIndex("by_did", q => q.eq("did", did)).unique()
+    ?? await ctx.db.query("users").withIndex("by_legacy_did", q => q.eq("legacyDid", did)).unique();
+  return chosenPublicDisplayName(owner);
+}
 
 /** Full recipient roster is owner-only. Recipients get only their own role. */
 export const { public: getListGrants, internal: getListGrantsInternal } = actorQuery({
@@ -20,7 +27,9 @@ export const { public: getMyListAccess, internal: getMyListAccessInternal } = ac
   args: { listId: v.id("lists") },
   handler: async (ctx, args) => {
     const list = await ctx.db.get(args.listId);
-    return { ownerDid: list!.ownerDid, role: await listRole(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid) };
+    const role = await listRole(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid);
+    const ownerDid = list!.ownerDid;
+    return { ownerDid, role, ownerName: role === "owner" ? null : await ownerDisplayName(ctx, ownerDid) };
   },
 });
 
@@ -80,11 +89,9 @@ export const { public: getSharedWithMe, internal: getSharedWithMeInternal } = ac
       const list = await ctx.db.get(grant.listId);
       if (!list || list.ownerDid === ctx.actor.did || list.ownerDid === ctx.actor.legacyDid) continue;
       if (!await canUserViewList(ctx, list._id, ctx.actor.did, ctx.actor.legacyDid)) continue;
-      const owner = await ctx.db.query("users").withIndex("by_did", q => q.eq("did", list.ownerDid)).unique()
-        ?? await ctx.db.query("users").withIndex("by_legacy_did", q => q.eq("legacyDid", list.ownerDid)).unique();
       const publication = await ctx.db.query("publications").withIndex("by_list", q => q.eq("listId", list._id)).unique();
       resources.push({ listId: list._id, name: list.name, kind: list.kind ?? "list",
-        role: grant.role, owner: chosenPublicDisplayName(owner) ?? "Owner",
+        role: grant.role, owner: await ownerDisplayName(ctx, list.ownerDid) ?? "Owner",
         published: publication?.status === "active", acceptedAt: grant.acceptedAt });
     }
     return resources.sort((a, b) => b.acceptedAt - a.acceptedAt);

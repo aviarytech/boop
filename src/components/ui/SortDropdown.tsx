@@ -6,11 +6,11 @@ import { useState, useRef, useEffect } from 'react';
 import { useSettings } from '../../hooks/useSettings';
 import type { SortOption } from '../../lib/storage';
 
-const sortOptions: { value: SortOption; label: string; icon: string }[] = [
-  { value: 'newest', label: 'Newest First', icon: '🆕' },
-  { value: 'oldest', label: 'Oldest First', icon: '📅' },
-  { value: 'name-asc', label: 'A → Z', icon: '🔤' },
-  { value: 'name-desc', label: 'Z → A', icon: '🔠' },
+const sortOptions: { value: SortOption; label: string }[] = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'name-asc', label: 'A → Z' },
+  { value: 'name-desc', label: 'Z → A' },
 ];
 
 export function SortDropdown() {
@@ -55,7 +55,7 @@ export function SortDropdown() {
           haptic('light');
           setIsOpen(!isOpen);
         }}
-        className="flex items-center gap-2 px-4 py-3 text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-700 rounded-xl hover:bg-gray-50 dark:hover:bg-gray-700 focus:outline-none focus:border-amber-500 dark:focus:border-amber-500 focus:ring-4 focus:ring-amber-500/10 transition-all"
+        className="flex items-center gap-2 px-3 py-1.5 text-[14px] font-medium text-[var(--boop-ink)] border border-[var(--boop-line)] rounded-lg hover:bg-[var(--boop-panel)] focus:outline-none focus-visible:ring-4 focus-visible:ring-[color-mix(in_oklch,var(--boop-accent)_25%,transparent)] transition-all"
         aria-haspopup="listbox"
         aria-expanded={isOpen}
       >
@@ -69,7 +69,7 @@ export function SortDropdown() {
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-48 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-lg overflow-hidden z-50 animate-dropdown">
+        <div className="absolute right-0 mt-2 w-48 bg-[var(--boop-card)] border border-[var(--boop-line)] rounded-xl shadow-lg overflow-hidden z-50 animate-dropdown">
           <ul role="listbox" aria-label="Sort options">
             {sortOptions.map((option) => (
               <li key={option.value}>
@@ -82,12 +82,11 @@ export function SortDropdown() {
                   className={`w-full flex items-center gap-3 px-4 py-3 text-left transition-colors ${
                     listSort === option.value
                       ? 'bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400'
-                      : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700'
+                      : 'text-[var(--boop-ink)] hover:bg-[var(--boop-panel)]'
                   }`}
                   role="option"
                   aria-selected={listSort === option.value}
                 >
-                  <span>{option.icon}</span>
                   <span>{option.label}</span>
                   {listSort === option.value && (
                     <svg className="w-4 h-4 ml-auto text-amber-500" fill="currentColor" viewBox="0 0 20 20">

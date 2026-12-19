@@ -1,9 +1,11 @@
 /**
- * VerificationBadge - Shows identifier presence and separate anchor status
- * 
- * Displays visual indicators for:
- * - DID present (unverified identifier, not ownership/authorship proof)
- * - ⚓ Anchored to Bitcoin (if anchor proof exists)
+ * VerificationBadge - one chip for identifier presence and anchor status
+ *
+ * The label keeps both evidence boundaries (docs/action-records.md):
+ * - an identifier is "unverified ID" (presence is not ownership/authorship
+ *   proof) unless this device verified its signed history: then "signed"
+ * - the Bitcoin anchor is stated separately: anchored, anchoring, or not anchored
+ * The tooltip explains each part.
  * 
  * Used on both list headers and individual items.
  */
@@ -21,6 +23,11 @@ export interface VerificationStatus {
   anchorBlockHeight?: number;
   /** Optional: Transaction ID for the anchor */
   anchorTxId?: string;
+  /**
+   * The list's Original as verified on this device (useListVerification).
+   * Only "signed" makes a claim; without it an identifier stays unverified.
+   */
+  signature?: { status: "signed"; checkpoint: string } | { status: "checking" } | { status: "failed" };
 }
 
 interface VerificationBadgeProps {
@@ -96,7 +103,7 @@ function BadgeTooltip({
       {children}
       {isVisible && (
         <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50 animate-fade-in">
-          <div className="bg-gray-900 dark:bg-gray-700 text-white text-xs rounded-lg px-3 py-2 shadow-lg whitespace-nowrap max-w-xs">
+          <div className="bg-gray-900 dark:bg-gray-700 text-white text-xs rounded-lg px-3 py-2 shadow-lg w-64 whitespace-normal">
             {content}
             <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-gray-900 dark:border-t-gray-700" />
           </div>
@@ -125,16 +132,16 @@ function BadgeIndicator({
   tooltip: React.ReactNode;
 }) {
   const sizeClasses = size === "sm" 
-    ? "text-[10px] px-1.5 py-0.5" 
-    : "text-xs px-2 py-1";
+    ? "text-[12px] px-1.5 py-0.5" 
+    : "text-[13px] px-2 py-0.5";
   
   const iconSize = size === "sm" ? "w-3 h-3" : "w-3.5 h-3.5";
 
   const stateStyles = {
-    verified: "bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-gray-700",
-    unverified: "bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-gray-700",
-    pending: "bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 border-amber-200 dark:border-amber-800",
-    none: "bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-500 border-gray-200 dark:border-gray-700",
+    verified: "bg-transparent text-[var(--boop-muted)] border-[var(--boop-line)]",
+    unverified: "bg-transparent text-[var(--boop-muted)] border-[var(--boop-line)]",
+    pending: "bg-amber-50 dark:bg-amber-900/30 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800",
+    none: "bg-transparent text-[var(--boop-muted)] border-dashed border-[var(--boop-line)]",
   };
 
   if (state === "none" && compact) {
@@ -145,7 +152,7 @@ function BadgeIndicator({
     <BadgeTooltip content={tooltip}>
       <span
         aria-label={label}
-        className={`inline-flex items-center gap-1 rounded-full border font-medium ${sizeClasses} ${stateStyles[state]}`}
+        className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border font-medium ${sizeClasses} ${stateStyles[state]}`}
       >
         <span className={iconSize}>{icon}</span>
         {!compact && <span>{label}</span>}
@@ -163,12 +170,33 @@ export function VerificationBadge({
   size = "sm",
 }: VerificationBadgeProps) {
   const hasDid = Boolean(status.did);
-  
-  const identifierTooltip = hasDid ? (
+  const signed = hasDid && status.signature?.status === "signed" ? status.signature : null;
+  const checking = hasDid && status.signature?.status === "checking";
+
+  const identifierTooltip = signed ? (
     <div>
-      <div className="font-semibold mb-1">DID (unverified)</div>
+      <div className="font-semibold mb-1">Signed</div>
       <div className="text-gray-300">
-        An identifier is recorded for this data. Its presence does not verify authenticity, ownership, or authorship.
+        Its history is signed by its owner&apos;s key. This device checked every signature, the owner&apos;s key and the content, as of version {signed.checkpoint.split("-")[0]}.
+      </div>
+      {status.did && (
+        <div className="mt-1 text-gray-400 text-[10px] font-mono truncate max-w-[200px]">
+          {status.did}
+        </div>
+      )}
+    </div>
+  ) : checking ? (
+    <div>
+      <div className="font-semibold mb-1">Checking signatures</div>
+      <div className="text-gray-300">
+        This device is checking the signed history recorded for this data.
+      </div>
+    </div>
+  ) : hasDid ? (
+    <div>
+      <div className="font-semibold mb-1">Unverified ID</div>
+      <div className="text-gray-300">
+        A decentralized identifier (DID) is recorded for this data. Its presence does not verify authenticity, ownership, or authorship.
       </div>
       {status.did && (
         <div className="mt-1 text-gray-400 text-[10px] font-mono truncate max-w-[200px]">
@@ -178,7 +206,7 @@ export function VerificationBadge({
     </div>
   ) : (
     <div>
-      <div className="font-semibold mb-1">No DID</div>
+      <div className="font-semibold mb-1">No ID</div>
       <div className="text-gray-300">
         No decentralized identifier is recorded for this data.
       </div>
@@ -188,7 +216,7 @@ export function VerificationBadge({
   const anchorTooltip = {
     verified: (
       <div>
-        <div className="font-semibold mb-1">⚓ Anchored to Bitcoin</div>
+        <div className="font-semibold mb-1">Anchored to Bitcoin</div>
         <div className="text-gray-300">
           This data is timestamped and anchored to the Bitcoin blockchain, providing immutable proof of existence.
         </div>
@@ -206,7 +234,7 @@ export function VerificationBadge({
     ),
     pending: (
       <div>
-        <div className="font-semibold mb-1">⏳ Anchor Pending</div>
+        <div className="font-semibold mb-1">Anchoring to Bitcoin</div>
         <div className="text-gray-300">
           This data has been submitted for anchoring to Bitcoin and is awaiting confirmation.
         </div>
@@ -214,7 +242,7 @@ export function VerificationBadge({
     ),
     none: (
       <div>
-        <div className="font-semibold mb-1">Not Anchored</div>
+        <div className="font-semibold mb-1">Not anchored</div>
         <div className="text-gray-300">
           This data has not been anchored to Bitcoin.
         </div>
@@ -227,25 +255,18 @@ export function VerificationBadge({
     return null;
   }
 
+  const identifierLabel = signed ? "Signed" : checking ? "Checking" : hasDid ? "Unverified ID" : "No ID";
+  const anchorLabel = { verified: "anchored", pending: "anchoring", none: "not anchored" }[status.anchorStatus];
+
   return (
-    <div className="inline-flex items-center gap-1">
-      <BadgeIndicator
-        icon={<IdentifierIcon className="w-full h-full" />}
-        label={hasDid ? "DID (unverified)" : "No DID"}
-        state={hasDid ? "unverified" : "none"}
-        compact={compact}
-        size={size}
-        tooltip={identifierTooltip}
-      />
-      <BadgeIndicator
-        icon={<AnchorIcon className="w-full h-full" />}
-        label={status.anchorStatus === "verified" ? "Anchored" : status.anchorStatus === "pending" ? "Pending" : "Not anchored"}
-        state={status.anchorStatus}
-        compact={compact}
-        size={size}
-        tooltip={anchorTooltip[status.anchorStatus]}
-      />
-    </div>
+    <BadgeIndicator
+      icon={status.anchorStatus === "verified" ? <AnchorIcon className="w-full h-full" /> : <IdentifierIcon className="w-full h-full" />}
+      label={`${identifierLabel} · ${anchorLabel}`}
+      state={status.anchorStatus === "none" ? (hasDid ? "unverified" : "none") : status.anchorStatus}
+      compact={compact}
+      size={size}
+      tooltip={<div className="space-y-2">{identifierTooltip}{anchorTooltip[status.anchorStatus]}</div>}
+    />
   );
 }
 
@@ -281,15 +302,17 @@ export function ListVerificationBadge({
   did,
   anchorBlockHeight,
   anchorTxId,
+  signature,
 }: {
   anchorStatus?: VerificationState;
   did?: string;
   anchorBlockHeight?: number;
   anchorTxId?: string;
+  signature?: VerificationStatus["signature"];
 }) {
   return (
     <VerificationBadge
-      status={{ anchorStatus, did, anchorBlockHeight, anchorTxId }}
+      status={{ anchorStatus, did, anchorBlockHeight, anchorTxId, signature }}
       compact={false}
       size="md"
     />

@@ -12,7 +12,7 @@ const baseList: ExplorerRowType = {
   sourceId: "L1",
   title: "Groceries",
   identifier: null,
-  layer: "did:cel",
+  layer: "did:vh",
   verification: "none",
   createdAt: 1,
   updatedAt: 1,
@@ -61,7 +61,7 @@ test("renders title", () => {
 test("renders kind badge and layer for list", () => {
   const { container, cleanup } = renderRow(baseList);
   expect(container.textContent).toContain("list");
-  expect(container.textContent).toContain("did:cel");
+  expect(container.textContent).toContain("did:vh");
   cleanup();
 });
 
@@ -131,5 +131,15 @@ test("anchor txid column shows prefix when 'anchored'", () => {
   });
   const col = container.querySelector("[data-column='anchorTxidPrefix']");
   expect(col?.textContent).toContain("abcdef01");
+  cleanup();
+});
+
+test("anchor txid column empty for an unverified anchor", () => {
+  const { container, cleanup } = renderRow(
+    { ...baseList, verification: "unverified", anchorTxId: "abcdef0123456789" },
+    { ...DEFAULT_COLUMN_PREFS, anchorTxidPrefix: true },
+  );
+  expect(container.querySelector("[data-column='anchorTxidPrefix']")?.textContent).toBe("");
+  expect(container.textContent).toContain("Unverified");
   cleanup();
 });

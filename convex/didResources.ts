@@ -1,5 +1,7 @@
+import { clearProgress, enterColumn, preserveColumnTime } from "../shared/boardCard";
 import { resourceUnavailable } from "./lib/authError";
 import { actorMutation } from "./lib/authenticated";
+import { itemCompleted, itemReopened, recordActions } from "./lib/actionRecords";
 /**
  * Queries for serving list resources publicly.
  *
@@ -127,12 +129,16 @@ export const { public: checkSharedItem, internal: checkSharedItemInternal } = ac
       throw resourceUnavailable();
     }
 
+    const now = Date.now();
     await ctx.db.patch(args.itemId, {
       checked: true,
+      ...(item.checked ? preserveColumnTime(item) : { ...clearProgress, needsBrianTo: undefined }),
       checkedByDid: ctx.actor.did,
-      checkedAt: Date.now(),
-      updatedAt: Date.now(),
+      checkedAt: now,
+      updatedAt: now,
     });
+    const list = await ctx.db.get(item.listId);
+    await recordActions(ctx, [itemCompleted(list ?? { _id: item.listId }, item, now)]);
 
     return { ok: true };
   },
@@ -154,12 +160,16 @@ export const { public: uncheckSharedItem, internal: uncheckSharedItemInternal } 
       throw resourceUnavailable();
     }
 
+    const now = Date.now();
     await ctx.db.patch(args.itemId, {
       checked: false,
+      ...(item.checked && !item.parentId ? enterColumn(now) : preserveColumnTime(item)),
       checkedByDid: undefined,
       checkedAt: undefined,
-      updatedAt: Date.now(),
+      updatedAt: now,
     });
+    const list = await ctx.db.get(item.listId);
+    await recordActions(ctx, [itemReopened(list ?? { _id: item.listId }, item)]);
 
     return { ok: true };
   },

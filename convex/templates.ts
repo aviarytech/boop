@@ -1,3 +1,4 @@
+import { requireScope } from "./lib/actor";
 import { actorMutation, actorQuery } from "./lib/authenticated";
 /**
  * List templates - save and reuse list structures.
@@ -6,9 +7,8 @@ import { actorMutation, actorQuery } from "./lib/authenticated";
 import { v } from "convex/values";
 import { query } from "./_generated/server";
 import { BUILTIN_TEMPLATES } from "./lib/templateCatalog";
-import { assertListQuota, createListOwnershipVC, grantFirstListReferral } from "./lists";
-import { createItemAuthorshipVC } from "./items";
-import { upsertListEnvelope } from "./lib/listEnvelope";
+import { assertListQuota, grantFirstListReferral } from "./lists";
+import { itemCreated, listCreated, recordActions } from "./lib/actionRecords";
 // Id type used in function arguments via v.id()
 
 const templateItemValidator = v.object({
@@ -23,7 +23,7 @@ const templateItemValidator = v.object({
  */
 export const { public: createFromList, internal: createFromListInternal } = actorMutation({
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     templateName: v.string(),
@@ -31,6 +31,7 @@ export const { public: createFromList, internal: createFromListInternal } = acto
     isPublic: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    requireScope(ctx.actor, "items:read"); // A template copies item contents and can be public.
     const list = await ctx.db.get(args.listId);
     if (!list) throw new Error("List not found");
 
@@ -67,7 +68,7 @@ export const { public: createFromList, internal: createFromListInternal } = acto
  */
 export const { public: createTemplate, internal: createTemplateInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     name: v.string(),
     description: v.optional(v.string()),
@@ -91,7 +92,7 @@ export const { public: createTemplate, internal: createTemplateInternal } = acto
  */
 export const { public: updateTemplate, internal: updateTemplateInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     templateId: v.id("listTemplates"),
     name: v.optional(v.string()),
@@ -100,6 +101,8 @@ export const { public: updateTemplate, internal: updateTemplateInternal } = acto
     isPublic: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
+    // Publishing an existing template makes its saved contents readable.
+    if (args.isPublic) requireScope(ctx.actor, "lists:read");
     const template = await ctx.db.get(args.templateId);
     if (!template) throw new Error("Template not found");
     if (![ctx.actor.did, ctx.actor.legacyDid].includes(template.ownerDid)) {
@@ -122,7 +125,7 @@ export const { public: updateTemplate, internal: updateTemplateInternal } = acto
  */
 export const { public: deleteTemplate, internal: deleteTemplateInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     templateId: v.id("listTemplates"),
   },
@@ -183,17 +186,18 @@ export const { public: getTemplate, internal: getTemplateInternal } = actorQuery
  */
 export const { public: createListFromTemplate, internal: createListFromTemplateInternal } = actorMutation({
   resources: () => ({}),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     templateId: v.optional(v.id("listTemplates")),
     builtinId: v.optional(v.string()),
     expectedOwnerDid: v.optional(v.string()),
     listName: v.string(),
-    // Genesis happens client-side (only the client holds the key), same as lists.createList.
-    assetDid: v.string(),
-    celEnvelope: v.optional(v.string()),
+    // Chosen by the client and kept across transport retries, so a retry
+    // returns the list the first attempt created.
+    creationKey: v.string(),
   },
   handler: async (ctx, args) => {
+    requireScope(ctx.actor, "items:write"); // This operation also creates the template’s items.
     if (args.expectedOwnerDid && args.expectedOwnerDid !== ctx.actor.did) throw new Error("Account changed; select the template again");
     const templateSource = args.builtinId ? `builtin:${args.builtinId}` : `saved:${args.templateId}`;
     if (!!args.templateId === !!args.builtinId) throw new Error("Choose exactly one template");
@@ -205,11 +209,11 @@ export const { public: createListFromTemplate, internal: createListFromTemplateI
       throw new Error("Not authorized to use this template");
     }
     if (!args.listName.trim() || args.listName.length > 200) throw new Error("List name must be between 1 and 200 characters");
-    // A client retains the minted asset across transport retries. Convex serializes
-    // this indexed read with insertion, so concurrent retries create one list.
-    const existing = await ctx.db.query("lists").withIndex("by_asset_did", q => q.eq("assetDid", args.assetDid)).first();
+    // Convex serializes this indexed read with insertion, so concurrent retries
+    // create one list.
+    const existing = await ctx.db.query("lists").withIndex("by_creation_key", q => q.eq("creationKey", args.creationKey)).first();
     if (existing) {
-      if (existing.ownerDid !== ctx.actor.did || existing.templateSource !== templateSource) throw new Error("Asset already used");
+      if (existing.ownerDid !== ctx.actor.did || existing.templateSource !== templateSource) throw new Error("Creation key already used");
       return existing._id;
     }
     const { owner, isFirstList } = await assertListQuota(ctx, ctx.actor.did);
@@ -218,17 +222,16 @@ export const { public: createListFromTemplate, internal: createListFromTemplateI
 
     // Create the list
     const listId = await ctx.db.insert("lists", {
-      assetDid: args.assetDid,
+      creationKey: args.creationKey,
       templateSource,
       name: args.listName,
       ownerDid: ctx.actor.did,
       createdAt: now,
     });
 
-    await ctx.db.patch(listId, { vcProof: createListOwnershipVC(listId, args.assetDid, ctx.actor.did, args.listName, now) });
-    if (args.celEnvelope) {
-      await upsertListEnvelope(ctx, listId, args.assetDid, args.celEnvelope);
-    }
+    const origin = { kind: "template" as const, source: templateSource };
+    const listRef = { _id: listId };
+    const actions = [listCreated({ ...listRef, name: args.listName, createdAt: now }, origin)];
 
     // Create items from template
     for (const templateItem of template.items) {
@@ -241,15 +244,14 @@ export const { public: createListFromTemplate, internal: createListFromTemplateI
         createdByDid: ctx.actor.did,
         createdAt: now,
         updatedAt: now,
+        columnEnteredAt: now,
         assignmentsVersion: 1,
         order: templateItem.order,
       });
-      // Preserve the same historical authorship record as ordinary item creation.
-      // This is the existing unsigned placeholder, not a new signature claim.
-      await ctx.db.patch(itemId, {
-        vcProofs: [createItemAuthorshipVC(itemId, listId, ctx.actor.did, templateItem.name, now)],
-      });
+      // Same creation record as ordinary addItem, tagged with its template origin.
+      actions.push(itemCreated(listRef, itemId, templateItem.name, origin));
     }
+    await recordActions(ctx, actions);
 
     await grantFirstListReferral(ctx, owner, isFirstList);
     return listId;

@@ -14,6 +14,10 @@ import { createPortal } from "react-dom";
 interface PanelProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Called immediately when dismissal begins, before the closing animation. */
+  onCloseStart?: () => void;
+  /** Called before any close (Escape, backdrop, swipe). Return false to keep the panel open. */
+  beforeClose?: () => boolean;
   children: ReactNode;
   title?: string;
   /** If true, panel takes full height minus safe area */
@@ -31,6 +35,8 @@ interface PanelProps {
 export function Panel({
   isOpen,
   onClose,
+  onCloseStart,
+  beforeClose,
   children,
   title,
   fullHeight = false,
@@ -39,10 +45,11 @@ export function Panel({
   footer,
   ariaLabelledBy,
 }: PanelProps) {
-  const [isAnimating, setIsAnimating] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const closeRequestedRef = useRef(false);
   const dragState = useRef<{
     startY: number;
     startTime: number;
@@ -52,26 +59,36 @@ export function Panel({
 
   // Handle open/close animation
   useEffect(() => {
+    closeRequestedRef.current = false;
     if (isOpen) {
-      setIsAnimating(true);
       setIsClosing(false);
       // Lock body scroll
       document.body.style.overflow = "hidden";
     }
     return () => {
+      closeRequestedRef.current = true;
+      if (closeTimerRef.current !== null) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       document.body.style.overflow = "";
     };
   }, [isOpen]);
 
   // Close with animation
-  const handleClose = useCallback(() => {
+  const handleClose = useCallback((): boolean => {
+    if (!isOpen || closeRequestedRef.current) return false;
+    if (beforeClose && !beforeClose()) return false;
+    closeRequestedRef.current = true;
     setIsClosing(true);
-    setTimeout(() => {
-      setIsAnimating(false);
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null;
       setIsClosing(false);
       onClose();
     }, 200); // Match animation duration
-  }, [onClose]);
+    onCloseStart?.();
+    return true;
+  }, [isOpen, onClose, onCloseStart, beforeClose]);
 
   // Escape key handler
   useEffect(() => {
@@ -131,8 +148,8 @@ export function Panel({
       const velocity = deltaY / duration;
 
       // Close if dragged far enough or with enough velocity
-      if (deltaY > 100 || velocity > 0.5) {
-        handleClose();
+      if ((deltaY > 100 || velocity > 0.5) && handleClose()) {
+        // Closing; the slide-out animation takes over.
       } else {
         // Snap back
         panelRef.current.style.transform = "";
@@ -143,7 +160,7 @@ export function Panel({
     dragState.current = null;
   }, [handleClose]);
 
-  if (!isOpen && !isAnimating) return null;
+  if (!isOpen) return null;
 
   return createPortal(
     <div
@@ -158,7 +175,7 @@ export function Panel({
       <div
         ref={panelRef}
         className={`
-          bg-white dark:bg-gray-800 
+          bg-[var(--boop-card)] 
           rounded-t-2xl shadow-2xl 
           w-full 
           ${fullHeight ? "h-[90vh]" : "max-h-[90vh]"}
@@ -174,24 +191,24 @@ export function Panel({
         {/* Drag Handle */}
         {showHandle && (
           <div className="flex justify-center pt-3 pb-1 cursor-grab active:cursor-grabbing">
-            <div className="w-10 h-1 bg-gray-300 dark:bg-gray-600 rounded-full" />
+            <div className="w-10 h-1 bg-[color-mix(in_oklch,var(--boop-ink)_20%,transparent)] rounded-full" />
           </div>
         )}
 
         {/* Header */}
         {(header || title) && (
-          <div className="flex items-center justify-between px-5 py-3 border-b border-gray-200 dark:border-gray-700">
+          <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--boop-line)]">
             {header || (
               <>
                 <h2
                   id={ariaLabelledBy}
-                  className="text-lg font-semibold text-gray-900 dark:text-gray-100"
+                  className="text-lg font-semibold text-[var(--boop-ink)]"
                 >
                   {title}
                 </h2>
                 <button
                   onClick={handleClose}
-                  className="p-2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 rounded-lg transition-colors"
+                  className="p-2 text-[var(--boop-dim)] hover:text-[var(--boop-muted)] rounded-lg transition-colors"
                   aria-label="Close panel"
                 >
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -213,7 +230,7 @@ export function Panel({
 
         {/* Footer */}
         {footer && (
-          <div className="border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
+          <div className="border-t border-[var(--boop-line)] bg-[var(--boop-card)]">
             {footer}
           </div>
         )}

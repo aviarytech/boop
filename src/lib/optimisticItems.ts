@@ -1,3 +1,4 @@
+import { clearProgress, enterColumn } from '../../shared/boardCard';
 import type { ReplayAck } from '../../shared/replay';
 import type { Id } from '../../convex/_generated/dataModel';
 import type { OptimisticItem } from '../hooks/useOptimisticItems';
@@ -23,7 +24,7 @@ export function projectItems(base: OfflineItem[], operations: QueuedMutation[], 
     const p = m.payload;
     if (m.type === 'addItem' && p.listId === listId) {
       const id = (typeof receipts.get(m.operationId)?.result === 'string' ? receipts.get(m.operationId)!.result : `temp-${m.operationId}`) as Id<'items'>;
-      items.set(id, { ...p, _id: id, _creationTime: m.timestamp, listId, name: String(p.name), createdAt: Number(p.createdAt), createdByDid: String(p.createdByDid), checked: false, order: -m.timestamp, _isOptimistic: true, _syncError: m.error, _localKey: m.operationId, _operationId: m.operationId } as OptimisticItem);
+      items.set(id, { ...p, columnEnteredAt: m.timestamp, _id: id, _creationTime: m.timestamp, listId, name: String(p.name), createdAt: Number(p.createdAt), createdByDid: String(p.createdByDid), checked: false, order: typeof p.order === 'number' ? p.order : -m.timestamp, ...(Array.isArray(p.tagIds) ? { tags: p.tagIds as Id<'tags'>[] } : {}), _isOptimistic: true, _syncError: m.error, _localKey: m.operationId, _operationId: m.operationId } as OptimisticItem);
       continue;
     }
     const targets = typeof p.itemId === 'string' ? [p.itemId] : Array.isArray(p.itemIds) ? p.itemIds as string[] : [];
@@ -34,7 +35,7 @@ export function projectItems(base: OfflineItem[], operations: QueuedMutation[], 
       const item = { ...original };
       items.set(id, item);
       if (m.type === 'removeItem' || m.type === 'batchDeleteItems') { items.delete(id); continue; }
-      if (m.type === 'checkItem' || m.type === 'batchCheckItems') Object.assign(item, { checked: true, checkedByDid: p.checkedByDid, checkedAt: p.checkedAt ?? m.timestamp });
+      if (m.type === 'checkItem' || m.type === 'batchCheckItems') Object.assign(item, { ...clearProgress, checked: true, checkedByDid: p.checkedByDid, checkedAt: p.checkedAt ?? m.timestamp });
       if (m.type === 'uncheckItem' || m.type === 'batchUncheckItems') Object.assign(item, { checked: false, checkedByDid: undefined, checkedAt: undefined });
       if (m.type === 'reorderItem') item.order = index;
       if (m.type === 'updateItem') {
@@ -49,10 +50,13 @@ export function projectItems(base: OfflineItem[], operations: QueuedMutation[], 
           item.assigneeDid = p.clearAssigneeDid ? item.assigneeDids[0] : String(p.assigneeDid);
         }
 
-        for (const key of ['name', 'description', 'dueDate', 'url', 'recurrence', 'priority', 'groceryAisle']) {
+        for (const key of ['name', 'description', 'dueDate', 'url', 'recurrence', 'priority', 'groceryAisle', 'order']) {
           if (p[key] !== undefined) Object.assign(item, { [key]: p[key] });
           if (p[`clear${key[0].toUpperCase()}${key.slice(1)}`]) Object.assign(item, { [key]: undefined });
         }
+      }
+      if (!item.parentId && ((item.groceryAisle ?? 'other') !== (original.groceryAisle ?? 'other') || (original.checked && !item.checked))) {
+        Object.assign(item, enterColumn(m.timestamp));
       }
       item._isOptimistic = true;
       item._operationId = m.operationId;

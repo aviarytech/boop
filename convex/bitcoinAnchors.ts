@@ -16,68 +16,15 @@ import { actorMutation, actorQuery, actorAction } from "./lib/authenticated";
  */
 
 import { v } from "convex/values";
+import { anchorVerdict, type AnchorVerdict, buildCanonicalState, noteBodyHash, sha256Hex, SNAPSHOT_VERSION } from "./lib/anchorSnapshot";
 
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 
 /**
  * Network configuration for Bitcoin anchoring
  */
 const BITCOIN_NETWORK = "signet" as const;
-
-/**
- * Compute SHA-256 hash of a string
- * Uses Web Crypto API available in Convex runtime
- */
-async function computeSha256(data: string): Promise<string> {
-  const encoder = new TextEncoder();
-  const dataBuffer = encoder.encode(data);
-  const hashBuffer = await crypto.subtle.digest("SHA-256", dataBuffer);
-  const hashArray = Array.from(new Uint8Array(hashBuffer));
-  return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/**
- * Build a canonical representation of list state for hashing.
- * Ensures consistent ordering for deterministic hashes.
- */
-function buildCanonicalState(
-  list: Doc<"lists">,
-  items: Doc<"items">[]
-): string {
-  // Sort items by ID for deterministic ordering
-  const sortedItems = [...items].sort((a, b) =>
-    a._id.toString().localeCompare(b._id.toString())
-  );
-
-  const state = {
-    version: 2, // State schema version - v2 removes collaborators
-    list: {
-      id: list._id.toString(),
-      assetDid: list.assetDid,
-      name: list.name,
-      ownerDid: list.ownerDid,
-      createdAt: list.createdAt,
-    },
-    items: sortedItems.map((item) => ({
-      id: item._id.toString(),
-      name: item.name,
-      checked: item.checked,
-      createdByDid: item.createdByDid,
-      checkedByDid: item.checkedByDid,
-      createdAt: item.createdAt,
-      checkedAt: item.checkedAt,
-      order: item.order,
-      description: item.description,
-      dueDate: item.dueDate,
-      priority: item.priority,
-    })),
-    anchoredAt: Date.now(),
-  };
-
-  // Use JSON.stringify with sorted keys for deterministic output
-  return JSON.stringify(state, Object.keys(state).sort());
-}
 
 /**
  * Internal mutation to create an anchor record.
@@ -87,7 +34,7 @@ function buildCanonicalState(
 export const { internal: createAnchorRecordInternal } = actorMutation({
   authority: "owner",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
     stateHash: v.string(),
@@ -102,6 +49,8 @@ export const { internal: createAnchorRecordInternal } = actorMutation({
       requestedByDid: ctx.actor.did,
       createdAt: Date.now(),
       stateSnapshot: args.stateSnapshot,
+      // Set here and nowhere else: verification counts only rows this server wrote in the current format.
+      snapshotVersion: SNAPSHOT_VERSION,
     });
   },
 });
@@ -114,7 +63,7 @@ export const { internal: createAnchorRecordInternal } = actorMutation({
 export const { internal: updateAnchorStatusInternal } = actorMutation({
   authority: "owner",
   resources: args => ({ anchors: [args.anchorId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     anchorId: v.id("bitcoinAnchors"),
     status: v.union(
@@ -158,7 +107,18 @@ export const { public: getListDataForAnchor, internal: getListDataForAnchorInter
       .withIndex("by_list", (q) => q.eq("listId", args.listId))
       .collect();
 
-    return { list, items };
+    const assignees = (await ctx.db
+      .query("itemAssignees")
+      .withIndex("by_list", (q) => q.eq("listId", args.listId))
+      .collect()).map((row) => ({ itemId: row.itemId, assigneeDid: row.assigneeDid }));
+
+    // A note list's text lives in noteBodies, one row per list.
+    const noteBody = (await ctx.db
+      .query("noteBodies")
+      .withIndex("by_list", (q) => q.eq("listId", args.listId))
+      .first())?.body ?? null;
+
+    return { list, items, assignees, noteBody };
   },
 });
 
@@ -179,7 +139,7 @@ export const { public: getListDataForAnchor, internal: getListDataForAnchorInter
 export const { public: anchorListState, internal: anchorListStateInternal } = actorAction({
   authority: "owner",
   resources: args => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: {
     listId: v.id("lists"),
   },
@@ -194,7 +154,7 @@ export const { public: anchorListState, internal: anchorListStateInternal } = ac
       throw new Error("List not found");
     }
 
-    const { list, items } = data;
+    const { list, items, assignees, noteBody } = data;
 
     // 2. Verify user has access (owner)
     if (![ctx.actor.did, ctx.actor.legacyDid].includes(list.ownerDid)) {
@@ -202,8 +162,8 @@ export const { public: anchorListState, internal: anchorListStateInternal } = ac
     }
 
     // 3. Build canonical state and compute hash
-    const canonicalState = buildCanonicalState(list, items);
-    const stateHash = await computeSha256(canonicalState);
+    const canonicalState = buildCanonicalState(list, items, assignees, await noteBodyHash(noteBody));
+    const stateHash = await sha256Hex(canonicalState);
 
     // 4. Create anchor record
     const anchorId = await ctx.runMutation(internal.bitcoinAnchors.createAnchorRecordInternal, {
@@ -383,7 +343,7 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
   args: {
     anchorId: v.id("bitcoinAnchors"),
   },
-  handler: async (ctx, args): Promise<{ valid: boolean; currentHash: string; anchoredHash: string; stateChanged: boolean }> => {
+  handler: async (ctx, args): Promise<AnchorVerdict & { currentHash: string; anchoredHash: string }> => {
     // Get the anchor
     const anchor = await ctx.runQuery(internal.bitcoinAnchors.getAnchorInternal, {
       ...ctx.credentials,
@@ -409,15 +369,17 @@ export const { public: verifyAnchorState, internal: verifyAnchorStateInternal } 
     }
 
     // Compute current state hash
-    const { list, items } = data;
-    const canonicalState = buildCanonicalState(list, items);
-    const currentHash = await computeSha256(canonicalState);
+    const { list, items, assignees, noteBody } = data;
+    const canonicalState = buildCanonicalState(list, items, assignees, await noteBodyHash(noteBody));
+    const currentHash = await sha256Hex(canonicalState);
 
+    // `valid` means the anchor proves the list as it is now; `recordValid` alone says the anchor is
+    // genuine. Neither is ever true for a simulated anchor, a row without the server-written v3
+    // snapshotVersion, or a snapshot whose SHA-256 is not the anchored contentHash.
     return {
-      valid: anchor.status === "inscribed" || anchor.status === "confirmed",
+      ...(await anchorVerdict(anchor, currentHash)),
       currentHash,
       anchoredHash: anchor.contentHash,
-      stateChanged: currentHash !== anchor.contentHash,
     };
   },
 });

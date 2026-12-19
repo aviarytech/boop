@@ -5,6 +5,7 @@
  * Shows current items with recorded attribution and unverified identifier details.
  */
 
+import { usePageTitle } from "../hooks/usePageTitle";
 import { useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery } from "../lib/authenticatedConvex";
@@ -27,6 +28,8 @@ export function PublicList() {
     api.publication.getPublicList,
     webvhDid ? { webvhDid } : "skip"
   );
+
+  usePageTitle(publicList === undefined ? "Public list" : publicList?.list.name ?? "List not found");
 
   // Loading state
   if (publicList === undefined) {
@@ -103,9 +106,9 @@ export function PublicList() {
           </div>
         </div>
 
-        <section aria-label="Publication evidence" className="mb-6 p-4 bg-gray-100 dark:bg-gray-700 rounded-lg">
-          <h2 className="text-sm font-medium text-gray-900 dark:text-gray-100">Live list · not a sealed snapshot</h2>
-          <p className="text-sm text-gray-600 dark:text-gray-300">
+        <section aria-label="Publication evidence" className="mb-6 p-4 bg-[var(--boop-panel)] rounded-lg">
+          <h2 className="text-sm font-medium text-[var(--boop-ink)]">Live list · not a sealed snapshot</h2>
+          <p className="text-sm text-[var(--boop-muted)]">
             This page shows the current list, which can change after publication.
             It does not verify a sealed snapshot or who added each item.
             Contributor names are recorded attribution.
@@ -128,7 +131,7 @@ export function PublicList() {
                 <div className="flex-shrink-0 pt-0.5">
                   {item.checked ? (
                     <svg
-                      className="w-5 h-5 text-green-600 dark:text-green-400"
+                      className="w-5 h-5 text-[var(--boop-accent)]"
                       fill="none"
                       stroke="currentColor"
                       viewBox="0 0 24 24"

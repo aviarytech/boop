@@ -25,14 +25,14 @@ test("KindBadge renders 'list' label", () => {
   cleanup();
 });
 
-test("KindBadge renders 'site' label", () => {
+test("KindBadge renders 'page' label for sites", () => {
   const { container, cleanup } = renderInto(<KindBadge kind="site" />);
-  expect(container.textContent).toContain("site");
+  expect(container.textContent).toContain("page");
   cleanup();
 });
 
-test("LayerBadge renders did:cel / did:webvh / did:btco", () => {
-  for (const layer of ["did:cel", "did:webvh", "did:btco"] as const) {
+test("LayerBadge renders did:vh / did:webvh / did:btco", () => {
+  for (const layer of ["did:vh", "did:webvh", "did:btco"] as const) {
     const { container, cleanup } = renderInto(<LayerBadge layer={layer} />);
     expect(container.textContent).toContain(layer);
     cleanup();
@@ -51,4 +51,21 @@ test("RowVerificationBadge renders for 'verified', 'anchored', 'pending'", () =>
     expect(container.textContent?.length).toBeGreaterThan(0);
     cleanup();
   }
+});
+
+// #319/#321 follow-up: a list whose anchor fails the record check shows "Unverified", with no Bitcoin or anchor wording.
+test("RowVerificationBadge renders 'Unverified' for an anchor the record check rejects", () => {
+  const { container, cleanup } = renderInto(<RowVerificationBadge verification="unverified" />);
+  expect(container.textContent).toBe("Unverified");
+  expect(container.textContent).not.toMatch(/Bitcoin|Anchored/);
+  cleanup();
+});
+
+// Loupe on #323, finding 3: the Unverified badge says why and where to look.
+test("RowVerificationBadge 'Unverified' has a title pointing to Provenance", () => {
+  const { container, cleanup } = renderInto(<RowVerificationBadge verification="unverified" />);
+  const title = container.querySelector("[title]")?.getAttribute("title") ?? "";
+  expect(title).toMatch(/Provenance/);
+  expect(title).not.toMatch(/Bitcoin|Anchored/);
+  cleanup();
 });

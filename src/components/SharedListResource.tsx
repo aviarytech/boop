@@ -12,6 +12,7 @@ import { useMutation, useQuery } from "../lib/authenticatedConvex";
 import { api } from "../../convex/_generated/api";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import { useAuth } from "../hooks/useAuth";
+import { Icon } from "./ui/Icon";
 import type { Id } from "../../convex/_generated/dataModel";
 
 interface ListItem {
@@ -197,7 +198,7 @@ export function SharedListResource() {
     return (
       <div className="min-h-screen bg-gray-50 dark:bg-gray-950 flex items-center justify-center">
         <div className="text-center p-8">
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-2" style={{ fontFamily: 'Nunito, system-ui, sans-serif', letterSpacing: -0.5 }}>
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100 mb-2" style={{ fontFamily: 'var(--font-sans)', letterSpacing: -0.5 }}>
             {error === "List not found" ? "List not found" : "Something went wrong"}
           </h1>
           <p className="text-gray-500 dark:text-gray-400 mb-4">{error}</p>
@@ -221,7 +222,7 @@ export function SharedListResource() {
           <div className="flex items-center justify-between mb-1">
             <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
               <span className="boop-dot" aria-hidden="true" style={{ width: 10, height: 10 }} />
-              <span style={{ fontFamily: 'Geist Mono, ui-monospace, monospace', fontSize: 12 }}>shared list</span>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>shared list</span>
             </div>
             {/* Favourite button — only for logged-in users */}
             {did && convexListId && (
@@ -234,7 +235,7 @@ export function SharedListResource() {
                     : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400 border border-gray-200 dark:border-gray-700 hover:bg-amber-50 dark:hover:bg-amber-900/20 hover:text-amber-600 dark:hover:text-amber-400 hover:border-amber-200 dark:hover:border-amber-800"
                 } ${favouritePending ? "opacity-50" : ""}`}
               >
-                <span>{isBookmarked ? "⭐" : "☆"}</span>
+                <Icon name="star" className="w-4 h-4" fill={isBookmarked ? "currentColor" : "none"} />
                 <span>{isBookmarked ? "Saved" : "Save"}</span>
               </button>
             )}
@@ -263,9 +264,9 @@ export function SharedListResource() {
           )}
         </div>
 
-        <section aria-label="Publication evidence" className="mb-4 p-4 bg-gray-100 dark:bg-gray-800 rounded-xl">
-          <h2 className="text-sm font-medium text-gray-900 dark:text-gray-100">Live list · not a sealed snapshot</h2>
-          <p className="text-sm text-gray-600 dark:text-gray-400">
+        <section aria-label="Publication evidence" className="mb-4 p-4 bg-[var(--boop-panel)] rounded-xl">
+          <h2 className="text-sm font-medium text-[var(--boop-ink)]">Live list · not a sealed snapshot</h2>
+          <p className="text-sm text-[var(--boop-muted)]">
             This page shows the current list, which can change after publication.
             It does not verify a sealed snapshot or who added each item.
           </p>
@@ -275,7 +276,6 @@ export function SharedListResource() {
         {bookmarkPlanLimit && (
           <div className="mb-4 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-xl text-sm space-y-2">
             <div className="flex items-center gap-2 font-semibold text-amber-800 dark:text-amber-300">
-              <span>🚀</span>
               <span>This list has reached its bookmark limit</span>
             </div>
             <p className="text-amber-700 dark:text-amber-400">The list owner needs to upgrade to Pro to allow more bookmarks. Bookmarks do not grant editing access.</p>
@@ -291,7 +291,7 @@ export function SharedListResource() {
         {/* Not logged in — nudge to sign up */}
         {!token && (
           <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 rounded-xl text-sm text-amber-700 dark:text-amber-400 flex items-center gap-2">
-            <span>✓</span>
+            <Icon name="check" className="w-4 h-4" />
             <span>
               <Link to="/login" className="font-medium underline">Sign in</Link>
               {" "}to save this list or use an accepted invitation. Editing requires an editor invitation from the owner.
@@ -336,7 +336,7 @@ export function SharedListResource() {
             >
               <div className={`mt-0.5 w-5 h-5 rounded-full border-2 flex items-center justify-center flex-shrink-0 ${
                 item.checked
-                  ? "border-green-500 bg-green-500"
+                  ? "border-amber-500 bg-amber-500"
                   : "border-gray-300 dark:border-gray-600"
               }`}>
                 {item.checked && (
@@ -364,7 +364,7 @@ export function SharedListResource() {
                       ? "bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400"
                       : item.priority === "medium"
                       ? "bg-yellow-100 dark:bg-yellow-900/30 text-yellow-600 dark:text-yellow-400"
-                      : "bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400"
+                      : "bg-[var(--boop-panel)] text-[var(--boop-muted)]"
                   }`}>
                     {item.priority}
                   </span>
@@ -376,17 +376,17 @@ export function SharedListResource() {
 
         {/* Provenance */}
         {resource.credential?.proof && (
-          <div className="mt-6 p-4 bg-gray-100 dark:bg-gray-800 rounded-xl">
-            <div className="flex items-center gap-2 text-gray-700 dark:text-gray-300 mb-2">
+          <div className="mt-6 p-4 bg-[var(--boop-panel)] rounded-xl">
+            <div className="flex items-center gap-2 text-[var(--boop-ink)] mb-2">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 16v-4m0-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0" />
               </svg>
               <span className="text-sm font-medium">Supplied proof (unverified)</span>
             </div>
-            <p className="mb-2 text-xs text-gray-600 dark:text-gray-400">
+            <p className="mb-2 text-xs text-[var(--boop-muted)]">
               These supplied details have not been cryptographically verified by this page.
             </p>
-            <div className="space-y-1 text-xs text-gray-600 dark:text-gray-400">
+            <div className="space-y-1 text-xs text-[var(--boop-muted)]">
               <p><span className="font-medium">Declared issuer:</span> <span className="font-mono break-all">{resource.credential.issuer}</span></p>
               <p><span className="font-medium">Date:</span> {new Date(resource.credential.proof.created).toLocaleString()}</p>
               <p><span className="font-medium">Cryptosuite:</span> {resource.credential.proof.cryptosuite}</p>

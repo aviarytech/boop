@@ -13,14 +13,29 @@ import { initNativePlatform, initKeyboardHandling } from './lib/native'
 import { initNetworkMonitoring } from './lib/network'
 import { initAnalyticsIfConsented } from './lib/analyticsConsent'
 import { initSentry } from './lib/sentry'
+import { holdOneKeepReturn } from './lib/oneKeepBoot'
+import { setListAuthorSource } from './lib/originals'
+import { turnkeyListAuthorSource } from './lib/authorIdentity'
+import { setActionSigner } from './lib/actionSigner'
+import { signActions } from './lib/actionSigning'
 import './index.css'
 import './pages/Landing.css'
 import App from './App.tsx'
 
+// A 1Keep return carries a one-time code in the fragment: take it off the address bar
+// before Sentry or PostHog can record the page URL.
+holdOneKeepReturn();
+
 // Initialize Sentry before anything else (no-op if VITE_SENTRY_DSN is not set)
 initSentry();
 
+// Lists' Originals are signed with the owner's Turnkey assertion key, through
+// their own Turnkey session (#286); boop's server never signs.
+setListAuthorSource(turnkeyListAuthorSource);
+
 const convex = new ConvexReactClient(import.meta.env.VITE_CONVEX_URL as string)
+// Action records are signed on this device with the author's Turnkey assertion key (#237).
+setActionSigner(signActions)
 
 // Initialize dark mode early to avoid a flash on load
 initDarkMode();

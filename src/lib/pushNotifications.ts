@@ -1,7 +1,5 @@
 /**
- * Push notification registration for native (iOS) and web platforms.
- * Uses APNs directly for iOS via Capacitor, Web Push for Android/web.
- * No Firebase dependency.
+ * Capacitor returns an APNs token on iOS and an FCM token on Android.
  */
 
 import { Capacitor } from '@capacitor/core';
@@ -22,10 +20,7 @@ export async function initPushNotifications() {
     return;
   }
 
-  await PushNotifications.register();
-
   PushNotifications.addListener('registration', (token) => {
-    console.log('Push registration success, token:', token.value);
     // Token will be sent to Convex via registerNativePushToken
     // Store it for later registration
     window.__boopAPNsToken = token.value;
@@ -35,21 +30,18 @@ export async function initPushNotifications() {
     console.error('Push registration error:', error);
   });
 
-  PushNotifications.addListener('pushNotificationReceived', (notification) => {
-    console.log('Push notification received:', notification);
-  });
-
   PushNotifications.addListener('pushNotificationActionPerformed', (action) => {
-    console.log('Push notification action:', action);
     const data = action.notification.data;
     if (data?.listId) {
-      window.location.href = `/list/${data.listId}`;
+      const query = data.itemId ? `?itemId=${encodeURIComponent(data.itemId)}` : '';
+      window.location.href = `/list/${encodeURIComponent(data.listId)}${query}`;
     }
   });
+  await PushNotifications.register();
 }
 
 /**
- * Register the native APNs token with Convex.
+ * Register the native device token with Convex.
  * Call after auth is established and convex client is available.
  */
 export async function registerNativePushToken(
@@ -62,7 +54,7 @@ export async function registerNativePushToken(
   await convexMutation({
     userDid,
     token,
-    platform: 'ios',
+    platform: Capacitor.getPlatform() === 'android' ? 'android' : 'ios',
   });
 }
 

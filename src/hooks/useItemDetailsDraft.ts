@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { localDateValue } from '../lib/localDate';
+import { useState } from 'react';
 import type { Doc } from '../../convex/_generated/dataModel';
 function fields(item: Doc<'items'> & { assigneeDids?: string[] }) {
   return {
     name: item.name, description: item.description ?? '', url: item.url ?? '',
-    dueDate: item.dueDate ? new Date(item.dueDate).toISOString().split('T')[0] : '',
+    dueDate: localDateValue(item.dueDate),
     hasRecurrence: !!item.recurrence,
     recurrenceFrequency: item.recurrence?.frequency ?? 'daily',
     recurrenceInterval: item.recurrence?.interval ?? 1,
@@ -16,25 +17,22 @@ export type ItemDetailsDraft = ReturnType<typeof fields>;
  * Keep the source document too so saving a dirty draft checks the version that
  * the user actually edited, rather than silently rebasing onto a newer one. */
 export function useItemDetailsDraft(item: Doc<'items'> & { assigneeDids?: string[]; _localKey?: string }) {
-  const [draft, setDraft] = useState(() => fields(item));
-  const source = useRef(item);
-  const dirty = useRef(false);
-  useEffect(() => {
-    if ((source.current._localKey ?? source.current._id) !== (item._localKey ?? item._id) || !dirty.current) {
-      source.current = item;
-      dirty.current = false;
-      setDraft(fields(item));
-    }
-  }, [item]);
+  const [edit, setEdit] = useState<{ source: typeof item; draft: ItemDetailsDraft } | null>(null);
+  if (edit && (edit.source._localKey ?? edit.source._id) !== (item._localKey ?? item._id)) {
+    setEdit(null);
+  }
+  // Read clean fields directly so a remote date update has no stale render.
+  const draft = edit?.draft ?? fields(item);
   const set = <K extends keyof ItemDetailsDraft>(key: K, value: ItemDetailsDraft[K]) => {
-    dirty.current = true;
-    setDraft(previous => ({ ...previous, [key]: value }));
+    setEdit(previous => ({
+      source: previous?.source ?? item,
+      draft: { ...(previous?.draft ?? fields(item)), [key]: value },
+    }));
   };
   const getUnsent = () => {
-    if (!dirty.current) return {};
-    const original = fields(source.current);
+    if (!edit) return {};
+    const original = fields(edit.source);
     return Object.fromEntries(Object.entries(draft).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(original[key as keyof ItemDetailsDraft])));
   };
-  const reset = () => { dirty.current = false; source.current = item; setDraft(fields(item)); };
-  return { draft, set, source, getUnsent, reset };
+  return { draft, set, source: { current: edit?.source ?? item }, getUnsent, reset: () => setEdit(null) };
 }

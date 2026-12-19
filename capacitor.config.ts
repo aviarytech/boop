@@ -9,11 +9,9 @@ const config: CapacitorConfig = {
     // Use https scheme on both platforms for proper cookie/CORS handling
     androidScheme: 'https',
     iosScheme: 'https',
-    // Allow WebSocket and HTTP connections to backend
-    allowNavigation: [
-      'convex-backend-production-8e02.up.railway.app',
-      'convex.x51.ca',
-    ],
+    // No allowNavigation: a listed host's pages could open inside the app with access to
+    // the native plugins, and nothing navigates the WebView to another host (fetch and
+    // WebSocket traffic do not depend on this list). Other links open in the system browser.
   },
   plugins: {
     CapacitorHttp: {

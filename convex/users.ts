@@ -53,7 +53,10 @@ async function deleteUserBatch(ctx: MutationCtx, user: Doc<"users">): Promise<vo
   // Snapshot once, including when resuming a deletion started by an older build.
   // Retries must never replace the identities whose records need erasure.
   if (user.deletionDids === undefined) {
-    const deletionDids = [...new Set([user.did, user.legacyDid].filter(Boolean) as string[])];
+    // Include a re-mint in progress: rows it already moved sit on its new DID
+    // (or on an abandoned one it resumed), not on user.did (#300 review).
+    const remint = user.pendingRemint;
+    const deletionDids = [...new Set([user.did, user.legacyDid, remint?.newDid, ...(remint?.from ?? [])].filter(Boolean) as string[])];
     await ctx.db.patch(user._id, { deletionDids });
     user = { ...user, deletionDids };
   }
@@ -81,10 +84,15 @@ async function deleteUserStep(ctx: MutationCtx, user: Doc<"users">): Promise<boo
     if (item) {
       if (await drain(ctx.db.query("comments").withIndex("by_item", q => q.eq("itemId", item._id)).take(DELETE_BATCH_SIZE))) return false;
       if (await drain(ctx.db.query("itemAssignees").withIndex("by_item", q => q.eq("itemId", item._id)).take(DELETE_BATCH_SIZE))) return false;
+      if (await drain(ctx.db.query("actionRecords").withIndex("by_item", q => q.eq("itemId", item._id)).take(DELETE_BATCH_SIZE))) return false;
       await ctx.db.delete(item._id);
       return false;
     }
-    for (const table of ["itemAssignees", "tags", "activities", "presence", "publications", "bookmarks", "bitcoinAnchors", "noteBodies", "listEnvelopes"] as const) {
+    // A re-minted list keeps its Originals 5 log beside the current one; clear both.
+    for (const original of await ctx.db.query("originalLogs").withIndex("by_list", q => q.eq("listId", listId)).collect()) {
+      if (await drain(ctx.db.query("originalResources").withIndex("by_did_digest", q => q.eq("did", original.did)).take(DELETE_BATCH_SIZE))) return false;
+    }
+    for (const table of ["commentWebhooks", "itemAssignees", "tags", "activities", "presence", "publications", "bookmarks", "bitcoinAnchors", "noteBodies", "listEnvelopes", "originalLogs", "actionRecords"] as const) {
       if (await drain(ctx.db.query(table).withIndex("by_list", q => q.eq("listId", listId)).take(DELETE_BATCH_SIZE))) return false;
     }
     if (await drain(ctx.db.query("listGrants").withIndex("by_list_recipient", q => q.eq("listId", listId)).take(DELETE_BATCH_SIZE))) return false;
@@ -109,6 +117,8 @@ async function deleteUserStep(ctx: MutationCtx, user: Doc<"users">): Promise<boo
   // Pending email invitations are not account-bound. Profile email is not proof
   // of ownership and must never authorize deletion of someone else’s invitations.
   if (await drain(ctx.db.query("invitationRequests").withIndex("by_owner_request", q => q.eq("ownerId", userId)).take(DELETE_BATCH_SIZE))) return false;
+  if (await drain(ctx.db.query("oneKeepLinks").withIndex("by_user", q => q.eq("userId", userId)).take(DELETE_BATCH_SIZE))) return false;
+  if (await drain(ctx.db.query("agentEnrollmentCodes").withIndex("by_owner_expires", q => q.eq("ownerId", userId)).take(DELETE_BATCH_SIZE))) return false;
   const code = await ctx.db.query("referralCodes").withIndex("by_user", q => q.eq("userId", userId)).first();
   if (code) {
     if (await drain(ctx.db.query("referrals").withIndex("by_code", q => q.eq("referralCodeId", code._id)).take(DELETE_BATCH_SIZE))) return false;
@@ -123,6 +133,7 @@ async function deleteUserStep(ctx: MutationCtx, user: Doc<"users">): Promise<boo
   // Receipts live for the account lifetime so old lost-response retries remain safe.
   if (await drain(ctx.db.query("offlineReceipts").withIndex("by_account_operation", q => q.eq("accountId", userId)).take(DELETE_BATCH_SIZE))) return false;
   if (await drain(ctx.db.query("replaySequences").withIndex("by_account", q => q.eq("accountId", userId)).take(DELETE_BATCH_SIZE))) return false;
+  if (user.turnkeySubOrgId && await drain(ctx.db.query("clientCapabilityReports").withIndex("by_subject_platform", q => q.eq("subject", user.turnkeySubOrgId!)).take(DELETE_BATCH_SIZE))) return false;
   await ctx.db.delete(userId);
   return true;
 }

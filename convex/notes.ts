@@ -1,3 +1,4 @@
+import { requireScope } from "./lib/actor";
 import { hasScope } from "./lib/apiKeyHelpers";
 import { noteConflict } from "./lib/noteConflict";
 import { v } from "convex/values";
@@ -63,16 +64,18 @@ export const { public: getNoteBody, internal: getNoteBodyInternal } = actorQuery
       accessCheckedAt: Date.now(),
       body: row?.body ?? "",
       updatedAt: row?.updatedAt ?? list.createdAt,
-      canEdit: hasScope(ctx.actor.scopes, "items:write") && await canUserEditList(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid),
+      canEdit: hasScope(ctx.actor.scopes, "lists:write") && await canUserEditList(ctx, args.listId, ctx.actor.did, ctx.actor.legacyDid),
     };
   },
 });
 
 export const { public: updateNoteBody, internal: updateNoteBodyInternal } = actorMutation({
   resources: (args) => ({ lists: [args.listId] }),
-  scope: "items:write",
+  scope: "lists:write",
   args: { listId: v.id("lists"), body: v.string(), expectedBody: v.optional(v.string()) },
   handler: async (ctx, args) => {
+    // Comparing expectedBody reveals whether a guess matches the stored note.
+    requireScope(ctx.actor, "lists:read");
     if (args.body.length > MAX_NOTE_LENGTH) {
       throw new Error(`Note cannot exceed ${MAX_NOTE_LENGTH} characters`);
     }

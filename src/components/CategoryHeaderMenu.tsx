@@ -5,6 +5,7 @@
  * so a one-word fix costs one tap and no context switch.
  */
 
+import { Icon, type IconName } from "./ui/Icon";
 import { useEffect, useRef, useState } from "react";
 import type { Category } from "../lib/categories";
 import { OTHER_CATEGORY_ID } from "../lib/categories";
@@ -19,6 +20,10 @@ interface CategoryHeaderMenuProps {
   onMove: (direction: "up" | "down") => void;
   onDelete: () => void;
   haptic: (style?: "light" | "medium" | "heavy") => void;
+  /** "board" words the menu for columns (Move left/right, Delete column…) and hides the item count. */
+  variant?: "list" | "board";
+  /** Lets the owner hide its own title while the name is edited in place. */
+  onEditingChange?: (editing: boolean) => void;
 }
 
 export function CategoryHeaderMenu({
@@ -31,11 +36,19 @@ export function CategoryHeaderMenu({
   onMove,
   onDelete,
   haptic,
+  variant = "list",
+  onEditingChange,
 }: CategoryHeaderMenuProps) {
+  const board = variant === "board";
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<"name" | "emoji" | null>(null);
   const [draft, setDraft] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    onEditingChange?.(editing !== null);
+  }, [editing, onEditingChange]);
 
   // Other exists so items always have a home; it is not user-editable except
   // for its emoji, so it gets no menu at all.
@@ -47,7 +60,11 @@ export function CategoryHeaderMenu({
       if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKey);
@@ -78,36 +95,43 @@ export function CategoryHeaderMenu({
         type="text"
         value={draft}
         autoFocus
-        maxLength={editing === "emoji" ? 2 : 40}
+        maxLength={editing === "emoji" ? 8 : 40}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
+          e.stopPropagation();
           if (e.key === "Enter") commit();
           if (e.key === "Escape") setEditing(null);
         }}
-        aria-label={editing === "name" ? "Category name" : "Category emoji"}
+        aria-label={editing === "name" ? (board ? "Column name" : "Category name") : (board ? "Column emoji" : "Category emoji")}
         className={`${
           editing === "emoji" ? "w-12 text-center text-lg" : "flex-1 text-sm font-semibold"
-        } bg-white dark:bg-gray-800 border border-amber-400 dark:border-amber-600 rounded-lg px-2 py-1 text-gray-800 dark:text-gray-200`}
+        } bg-[var(--boop-card)] border border-amber-400 dark:border-amber-600 rounded-lg px-2 py-1 text-[var(--boop-ink)]`}
       />
     );
   }
 
   return (
-    <div ref={containerRef} className="relative ml-auto flex items-center gap-2">
-      <span className="text-xs text-gray-400 dark:text-gray-500 tabular-nums">
-        {itemCount} {itemCount === 1 ? "item" : "items"}
-      </span>
+    <div ref={containerRef} className={`relative flex items-center gap-2 ${board ? "" : "ml-auto"}`}>
+      {!board && (
+        <span className="text-xs text-[var(--boop-dim)] tabular-nums">
+          {itemCount} {itemCount === 1 ? "item" : "items"}
+        </span>
+      )}
 
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => {
           haptic("light");
           setOpen((v) => !v);
         }}
-        aria-label={`Edit ${category.name} category`}
+        aria-label={board ? `${category.name} column options` : `Edit ${category.name} category`}
+        aria-haspopup="menu"
         aria-expanded={open}
-        className="p-1 -mr-1 rounded-lg text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 hover:bg-amber-100/60 dark:hover:bg-gray-600 transition-colors"
+        className={board
+          ? "board-focus relative inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--boop-muted)] hover:text-[var(--boop-ink)] hover:bg-[var(--boop-card)] transition-colors before:absolute before:-inset-2 before:content-['']"
+          : "p-1 -mr-1 rounded-lg text-[var(--boop-dim)] hover:text-[var(--boop-ink)] hover:bg-[var(--boop-card)] transition-colors"}
       >
         <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
           <circle cx="4" cy="10" r="1.6" />
@@ -119,14 +143,15 @@ export function CategoryHeaderMenu({
       {open && (
         <div
           role="menu"
-          className="absolute right-0 top-full z-20 mt-1 w-48 overflow-hidden rounded-xl bg-white dark:bg-gray-800 shadow-xl ring-1 ring-black/5 dark:ring-white/10"
+          aria-label={board ? `${category.name} column` : undefined}
+          className={`absolute right-0 top-full z-30 mt-1 overflow-hidden rounded-xl bg-[var(--boop-card)] shadow-xl ring-1 ring-[var(--boop-line)] ${board ? "w-56" : "w-48"}`}
         >
-          <MenuItem icon="😀" label="Change emoji" onClick={() => beginEdit("emoji")} />
-          {!isProtected && <MenuItem icon="✏️" label="Rename" onClick={() => beginEdit("name")} />}
+          <MenuItem icon="sparkles" label="Change emoji" onClick={() => beginEdit("emoji")} />
+          {!isProtected && <MenuItem icon="pencil" label="Rename" onClick={() => beginEdit("name")} />}
           {!isProtected && !isFirst && (
             <MenuItem
-              icon="↑"
-              label="Move up"
+              icon={board ? "arrowLeft" : "arrowUp"}
+              label={board ? "Move left" : "Move up"}
               onClick={() => {
                 haptic("light");
                 onMove("up");
@@ -136,8 +161,8 @@ export function CategoryHeaderMenu({
           )}
           {!isProtected && !isLast && (
             <MenuItem
-              icon="↓"
-              label="Move down"
+              icon={board ? "arrowRight" : "arrowDown"}
+              label={board ? "Move right" : "Move down"}
               onClick={() => {
                 haptic("light");
                 onMove("down");
@@ -147,8 +172,8 @@ export function CategoryHeaderMenu({
           )}
           {!isProtected && (
             <MenuItem
-              icon="🗑"
-              label="Delete"
+              icon="trash"
+              label={board ? "Delete column…" : "Delete"}
               destructive
               onClick={() => {
                 haptic("medium");
@@ -169,7 +194,7 @@ function MenuItem({
   onClick,
   destructive,
 }: {
-  icon: string;
+  icon: IconName;
   label: string;
   onClick: () => void;
   destructive?: boolean;
@@ -179,13 +204,13 @@ function MenuItem({
       type="button"
       role="menuitem"
       onClick={onClick}
-      className={`flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors hover:bg-gray-100 dark:hover:bg-gray-700 ${
+      className={`flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors hover:bg-[var(--boop-panel)] ${
         destructive
           ? "text-red-600 dark:text-red-400"
-          : "text-gray-700 dark:text-gray-200"
+          : "text-[var(--boop-ink)]"
       }`}
     >
-      <span className="w-4 text-center">{icon}</span>
+      <Icon name={icon} className={`w-4 h-4 ${destructive ? "" : "text-[var(--boop-muted)]"}`} />
       {label}
     </button>
   );
