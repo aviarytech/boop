@@ -88,7 +88,7 @@ export function ListViewSkeleton() {
  */
 export function HomePageSkeleton() {
   return (
-    <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+    <div role="status" aria-label="Loading lists" className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
       {[1, 2, 3, 4, 5, 6].map((i) => (
         <ListCardSkeleton key={i} />
       ))}

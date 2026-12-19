@@ -67,8 +67,10 @@ export function Home() {
   const [isTemplatePickerOpen, setIsTemplatePickerOpen] = useState(false);
   const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(isOnboardingDone);
-  const [cache, setCache] = useState<{ accountId: string; lists: OfflineList[] }>({ accountId: "", lists: [] });
-  const cachedLists = cache.accountId === accountId ? cache.lists.filter(list => !compaction.revokedListIds?.includes(list._id)) : [];
+  const [cache, setCache] = useState<{ accountId: string; lists: OfflineList[] | null }>();
+  const cachedLists = cache?.accountId === accountId
+    ? cache.lists?.filter(list => !compaction.revokedListIds?.includes(list._id))
+    : undefined;
   const [searchQuery, setSearchQuery] = useState("");
 
   // 2-step onboarding state
@@ -97,9 +99,12 @@ export function Home() {
   }, [serverLists, isOnline, accountId]);
   useEffect(() => {
     let active = true;
-    if (!isOnline && !serverLists) void getAllCachedLists(accountId).then(lists => {
-      if (active) setCache({ accountId, lists });
-    });
+    if (!isOnline && !serverLists) {
+      void getAllCachedLists(accountId).then(
+        lists => { if (active) setCache({ accountId, lists }); },
+        () => { if (active) setCache({ accountId, lists: null }); },
+      );
+    }
     return () => { active = false; };
   }, [isOnline, serverLists, accountId]);
 
@@ -156,7 +161,8 @@ export function Home() {
     | Doc<"lists">[]
     | undefined;
 
-  const usingCache = !isOnline && !serverLists && cachedLists.length > 0;
+  const cacheFailed = !isOnline && !serverLists && cache?.accountId === accountId && cache.lists === null;
+  const usingCache = !isOnline && !serverLists && !!cachedLists?.length;
 
   // One query for every card on the page rather than one per card. Skipped
   // until the lists arrive, and while offline, where the ids may be stale.
@@ -303,6 +309,7 @@ export function Home() {
 
   const isLoading = lists === undefined || categoriesLoading;
   const hasLists = lists && lists.length > 0;
+  const showWelcome = !isLoading && !hasLists;
   const hasFilteredResults = processedLists && processedLists.length > 0;
   const totalNoteCount = noteIds.length;
   const totalListCount = (lists?.length ?? 0) - totalNoteCount;
@@ -324,7 +331,7 @@ export function Home() {
               margin: 0,
             }}
           >
-            {hasLists ? 'Your lists' : <>Welcome in.<br /><span className="text-[var(--boop-muted)]" style={{ fontWeight: 650 }}>Make your first list.</span></>}
+            {showWelcome ? <>Welcome in.<br /><span className="text-[var(--boop-muted)]" style={{ fontWeight: 650 }}>Make your first list.</span></> : 'Your lists'}
           </h1>
           {hasLists && (
             <div
@@ -439,10 +446,12 @@ export function Home() {
       )}
 
       {/* Loading */}
-      {isLoading && <HomePageSkeleton />}
+      {cacheFailed ? (
+        <p role="alert">Couldn’t load saved lists. Reconnect to see your lists.</p>
+      ) : isLoading && <HomePageSkeleton />}
 
       {/* Empty state - no lists */}
-      {!isLoading && !hasLists && (
+      {showWelcome && (
         <div className="animate-slide-up">
           <NoListsEmptyState onCreateList={handleOpenCreate} />
         </div>
@@ -604,7 +613,7 @@ export function Home() {
       )}
 
       {/* Legacy 4-step onboarding — suppressed when new 2-step onboarding is active */}
-      {!onboardingDismissed && !isLoading && !hasLists && !demoStarted && (
+      {!onboardingDismissed && showWelcome && !demoStarted && (
         <OnboardingFlow onComplete={() => setOnboardingDismissed(true)} />
       )}
 

@@ -35,13 +35,31 @@ const { TagSelector } = await import(pathToFileURL(`${process.cwd()}/tmp/tag-sel
 
 afterEach(() => cleanup());
 
+const selector = () => React.createElement(TagSelector, { listId: 'L', itemId: 'I', selectedTagIds: [], userDid: 'did:owner', canEdit: true });
+
+test('pending tags show placeholders until a populated or empty result arrives', () => {
+  fixture.tags = undefined;
+  const view = render(selector());
+  assert.doesNotMatch(view.container.textContent, /No tags yet/);
+  assert.ok(view.getByRole('status', { name: 'Loading tags' }));
+  fixture.tags = [{ _id: 'T1', name: 'Print', color: '#ef4444' }];
+  view.rerender(selector());
+  assert.ok(view.getByRole('button', { name: 'Print' }));
+  assert.equal(view.queryByRole('status', { name: 'Loading tags' }), null);
+  assert.doesNotMatch(view.container.textContent, /No tags yet/);
+  fixture.tags = [];
+  view.rerender(selector());
+  assert.ok(view.getByText(/No tags yet/));
+  assert.ok(view.getByRole('button', { name: 'New tag' }));
+});
+
 function mount(tags = [{ _id: 'T1', listId: 'L', name: 'Print', color: '#ef4444' }]) {
   const calls = [];
   Object.assign(fixture, { tags, feedback: [], toasts: [], call: async (ref, args) => {
     calls.push([ref, args]);
     return ref === 'createTag' ? 'T-new' : undefined;
   } });
-  const view = render(React.createElement(TagSelector, { listId: 'L', itemId: 'I', selectedTagIds: [], userDid: 'did:owner', canEdit: true }));
+  const view = render(selector());
   fireEvent.click(view.getByRole('button', { name: /New tag/ }));
   const input = view.getByRole('textbox', { name: 'New tag name' });
   const create = view.getByRole('button', { name: 'Create' });
