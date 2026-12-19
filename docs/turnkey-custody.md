@@ -182,12 +182,17 @@ the parent picks the credential's target key:
 ## Operator runbook (not yet done)
 
 You need parent-org root credentials. Don't run any of this against production
-without checking each step in a test parent org first.
+without checking each step in a test parent org first. Applying it to the live
+parent org needs Brian's OK first (risk register R-018), because it changes who
+can act on users' keys.
 
 1. **Give boop its own non-root API user.** Create an API-only user in the
    parent org, give its key to Convex (`TURNKEY_API_PUBLIC_KEY`,
    `TURNKEY_API_PRIVATE_KEY`), and confirm it is **not** in the parent's root
    quorum. Root users bypass policies, so steps 2 and 3 mean nothing otherwise.
+   Give it a **new** key: R-001 says the current one was copied into PR
+   previews. Keep the new key out of preview environments, and delete the old
+   API key once production signs in with the new one.
 2. **Apply the policies** in `docs/turnkey/boop-api-user-policies.json`
    (`CREATE_POLICY_V3`, or Dashboard → Policies), with `<BOOP_API_USER_ID>`
    replaced by that user's ID.
@@ -195,10 +200,17 @@ without checking each step in a test parent org first.
    - `INIT_OTP_V3`, `VERIFY_OTP_V2` and `CREATE_SUB_ORGANIZATION_V8` succeed as
      boop's API user (a full sign-up and sign-in in staging).
    - `EMAIL_AUTH_V3`, `INIT_OTP_AUTH_V3`, `INIT_OTP`, `INIT_USER_EMAIL_RECOVERY_V2`
-     targeting a test sub-org fail with a policy denial.
+     targeting a test sub-org fail with a policy denial. Use a test sub-org that
+     **still has `EMAIL_AUTH` and `EMAIL_RECOVERY` enabled** (made without the
+     `disable*` flags). A sub-org with them removed refuses the call anyway, so
+     that refusal proves nothing about the policy. Record the error text: it
+     must name a policy, not a missing feature.
    - `CREATE_POLICY_V3` with these bodies accepts every `activity.resource` and
-     `activity.action` term. **These are the least certain expressions**: if
-     one is rejected, remove that term and note it here.
+     `activity.action` term. The names are Turnkey's documented ones (policy
+     language page, checked 18 Dec 2026). If one is rejected anyway, remove
+     that term, note it here, and keep the `activity.type` list beside it.
+   - Turnkey's docs say a deny policy that errors does not deny. So a deny
+     only counts once one of the calls above has been refused by it.
    - Confirm `CREATE_SUB_ORGANIZATION_V8` is not caught by the resource deny
      (it creates a user and wallet inside the new sub-org).
 4. **Confirm the server no longer signs.** Nothing in Convex calls
@@ -214,7 +226,15 @@ without checking each step in a test parent org first.
   deleted server signer read sub-org wallets this way before failing at
   signing, but this exact call is untested against the live API.
 
-- Every policy expression in `boop-api-user-policies.json`.
+- Every policy expression in `boop-api-user-policies.json`, against the live API.
+  The syntax and the resource and action names match Turnkey's policy language
+  docs (18 Dec 2026), and `scripts/turnkey-custody.test.mjs` checks they are
+  documented names that can't catch the three allowed activities. Turnkey
+  doesn't document which org's policies it evaluates when the parent submits an
+  activity aimed at a sub-org. The refused `EMAIL_AUTH_V3` in step 3 is what
+  shows the parent's policy applies.
+- Whether boop's current API user is in the parent's root quorum. If it is, no
+  policy applies to it until step 1 is done.
 - Whether removing sub-org features through the user's own session succeeds for
   every pre-#286 sub-org (the client records a finding if it does not).
 - Signing with either author key through the session (`SIGN_RAW_PAYLOAD_V2`,

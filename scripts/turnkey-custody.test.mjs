@@ -27,6 +27,27 @@ test('deny policies cover parent-chosen-key auth, plaintext OTP and signing, and
   for (const type of submitted) assert.ok(!denied.includes(type), `${type} is not denied`);
 });
 
+// R-018: activity.type matches one exact version, so the denies also match by resource and action, which catch
+// any later version. Names are Turnkey's documented ones; none may cover what boop's backend submits
+// (INIT_OTP_V3 and VERIFY_OTP_V2 are OTP, CREATE_SUB_ORGANIZATION_V8 is ORGANIZATION).
+const RESOURCES = ['AUTH', 'AUTH_PROXY', 'CONFIG', 'CREDENTIAL', 'ORGANIZATION', 'OTP', 'POLICY', 'PRIVATE_KEY', 'RECOVERY', 'TVC_APP', 'USER', 'WALLET', 'WEBHOOK_ENDPOINT'];
+const ACTIONS = ['CREATE', 'UPDATE', 'DELETE', 'SIGN', 'EXPORT', 'IMPORT', 'VERIFY', 'ENCRYPT'];
+const terms = (condition, field) => [...condition.matchAll(new RegExp(`activity\\.${field} (?:==|in) \\[?([^\\]|]*)`, 'g'))]
+  .flatMap(m => [...m[1].matchAll(/'([A-Z_]+)'/g)].map(t => t[1]));
+
+test('deny policies also match by resource and action, so a newer activity version is still denied', () => {
+  const deny = policies.filter(p => p.effect === 'EFFECT_DENY');
+  const resources = deny.flatMap(p => terms(p.condition, 'resource'));
+  const actions = deny.flatMap(p => terms(p.condition, 'action'));
+  for (const r of ['AUTH', 'RECOVERY', 'CREDENTIAL', 'PRIVATE_KEY', 'POLICY', 'WALLET', 'USER']) assert.ok(resources.includes(r), `${r} is denied`);
+  for (const a of ['SIGN', 'EXPORT', 'IMPORT']) assert.ok(actions.includes(a), `${a} is denied`);
+  for (const r of resources) assert.ok(RESOURCES.includes(r), `${r} is a documented resource`);
+  for (const a of actions) assert.ok(ACTIONS.includes(a), `${a} is a documented action`);
+  // These would block the OTP relay or sub-org creation boop relies on.
+  for (const r of ['OTP', 'ORGANIZATION']) assert.ok(!resources.includes(r), `${r} is not denied`);
+  for (const a of ['CREATE', 'VERIFY']) assert.ok(!actions.includes(a), `${a} is not denied`);
+});
+
 test('every policy is scoped to the boop API user placeholder', () => {
   for (const policy of policies) assert.equal(policy.consensus, "approvers.any(user, user.id == '<BOOP_API_USER_ID>')");
 });
