@@ -2,7 +2,7 @@
  * Public list view page.
  *
  * Phase 4: Displays a published list that anyone can view without authentication.
- * Shows items with attribution and verification status.
+ * Shows current items with recorded attribution and unverified identifier details.
  */
 
 import { usePageTitle } from "../hooks/usePageTitle";
@@ -105,6 +105,15 @@ export function PublicList() {
             />
           </div>
         </div>
+
+        <section aria-label="Publication evidence" className="mb-6 p-4 bg-[var(--boop-panel)] rounded-lg">
+          <h2 className="text-sm font-medium text-[var(--boop-ink)]">Live list · not a sealed snapshot</h2>
+          <p className="text-sm text-[var(--boop-muted)]">
+            This page shows the current list, which can change after publication.
+            It does not verify a sealed snapshot or who added each item.
+            Contributor names are recorded attribution.
+          </p>
+        </section>
 
         {/* Items */}
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow divide-y divide-gray-100 dark:divide-gray-700">
