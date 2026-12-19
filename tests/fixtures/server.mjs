@@ -137,6 +137,11 @@ function query(account, path, args) {
       acknowledgments: account.receipts.filter(r => args.operationIds.includes(r.operationId)).map(r => r.ack),
       sequence: account.sequence,
     };
+    case 'items:getItemForEditor': {
+      const item = account.items.find(i => i._id === args.itemId);
+      return item ? { itemId: item._id, name: item.name, description: item.description ?? '',
+        canEdit: account.options.listRole !== 'viewer', accessCheckedAt: Date.now() } : null;
+    }
     case 'items:getItemForSync': {
       // Production throws resourceUnavailable() for missing and unreadable items alike.
       const item = account.items.find(i => i._id === args.itemId);
@@ -406,7 +411,9 @@ async function apply(account, endpoint, args) {
 
 function transition(ws, newVersion = ws.data.version) {
   const account = ws.data.account;
-  const modifications = [...ws.data.queries].map(([queryId, { path, args }]) => {
+  const ready = [...ws.data.queries].filter(([, { path }]) =>
+    path !== 'items:getItemForEditor' || !account.options.holdNote);
+  const modifications = ready.map(([queryId, { path, args }]) => {
     try {
       return { type: 'QueryUpdated', queryId, value: query(account, path, args), logLines: [] };
     } catch (error) {
@@ -476,6 +483,11 @@ const backend = Bun.serve({
       const item = account.items.find(i => i._id === itemId);
       if (!item) return new Response('Unknown item', { status: 404 });
       Object.assign(item, changes, { updatedAt: Date.now() });
+      for (const socket of sockets) if (socket.data.account === account) transition(socket);
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === '/__e2e/release-note' && account && request.method === 'POST') {
+      account.options.holdNote = false;
       for (const socket of sockets) if (socket.data.account === account) transition(socket);
       return new Response(null, { status: 204 });
     }

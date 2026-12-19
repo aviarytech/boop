@@ -52,7 +52,7 @@ function ItemNoteEditor() {
   // --- Loading
   if (data === undefined) {
     return (
-      <div className="min-h-screen-safe bg-stone-50 dark:bg-gray-950 p-4">
+      <div role="status" aria-label="Loading note" className="h-full overflow-hidden bg-stone-50 dark:bg-gray-950 p-4">
         <div className="animate-pulse h-8 w-40 bg-[var(--boop-panel)] rounded mb-4" />
         <div className="animate-pulse h-64 w-full bg-[var(--boop-panel)] rounded" />
       </div>
@@ -80,10 +80,10 @@ function ItemNoteEditor() {
   const nearLimit = displayBody.length > MAX_NOTE_LENGTH - 500;
   const statusLabel = status === "saving" ? "Saving…" : status === "saved" ? "Saved" : "";
 
-  // --- Editor
+  // The app shell already owns the viewport. Keep the toolbar outside the scrolling note.
   return (
-    <div className="min-h-screen-safe flex flex-col bg-stone-50 dark:bg-gray-950">
-      <header className="flex-shrink-0 sticky top-0 z-10 bg-stone-50/90 dark:bg-gray-950/90 backdrop-blur-md border-b border-[var(--boop-line)] safe-area-inset-top">
+    <div className="h-full flex flex-col bg-stone-50 dark:bg-gray-950">
+      <header className="flex-shrink-0 border-b border-[var(--boop-line)]">
         <div className="px-4 py-3 flex items-center gap-3">
           <button
             onClick={goBack}
@@ -114,12 +114,12 @@ function ItemNoteEditor() {
           )}
         </div>
       </header>
-      {editingUnavailable
-        ? <UnsentNoteDrafts documentKey={draftKey} onDiscard={discardStoredDraft} />
-        : <RecoveredNoteDrafts drafts={otherDrafts} disabled={dirty} onRecover={recoverDraft} />}
-      {!editingUnavailable && status === "conflict" && <NoteConflict serverBody={data.description} onUseServer={useServer} onSaveDraft={saveDraft} />}
+      <div className="flex-1 flex flex-col overflow-y-auto px-4 py-3">
+        {editingUnavailable
+          ? <UnsentNoteDrafts documentKey={draftKey} onDiscard={discardStoredDraft} />
+          : <RecoveredNoteDrafts drafts={otherDrafts} disabled={dirty} onRecover={recoverDraft} />}
+        {!editingUnavailable && status === "conflict" && <NoteConflict serverBody={data.description} onUseServer={useServer} onSaveDraft={saveDraft} />}
 
-      <main className="flex-1 flex flex-col px-4 py-3 safe-area-inset-bottom">
         {mode === "edit" && !editingUnavailable ? (
           <textarea
             value={value}
@@ -127,10 +127,10 @@ function ItemNoteEditor() {
             onChange={(e) => onChange(e.target.value)}
             autoFocus
             placeholder="Start writing…  (markdown supported)"
-            className="flex-1 w-full resize-none bg-transparent text-base leading-relaxed text-[var(--boop-ink)] placeholder-stone-400 focus:outline-none font-mono"
+            className="flex-1 min-h-24 w-full resize-none bg-transparent text-base leading-relaxed text-[var(--boop-ink)] placeholder-stone-400 focus:outline-none font-mono"
           />
         ) : (
-          <div className="flex-1 w-full prose prose-stone dark:prose-invert max-w-none overflow-auto">
+          <div className="flex-1 min-h-24 w-full prose prose-stone dark:prose-invert max-w-none overflow-auto">
             {displayBody.trim() ? (
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{displayBody}</ReactMarkdown>
             ) : (
@@ -143,7 +143,7 @@ function ItemNoteEditor() {
             {displayBody.length} / {MAX_NOTE_LENGTH}
           </p>
         )}
-      </main>
+      </div>
     </div>
   );
 }
