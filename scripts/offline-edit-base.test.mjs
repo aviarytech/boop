@@ -116,3 +116,33 @@ test('a draft chained behind a pending own edit is part of that edit when it is 
   // draft's rename is never reapplied over the collaborator's without review.
   assert.deepEqual(store.discardCascade(await all(f), uncheck.operationId).map(m => m.operationId), [uncheck.operationId, draft.operationId]);
 });
+
+test('saving details after a separate notes or tag write cannot conflict on an empty patch', async () => {
+  const f = await replayFixture(modules);
+  await f.call('items', 'updateItem', { itemId: 'I1', description: 'Already saved' });
+  const beforeTag = structuredClone(f.rows.items);
+  f.rows.items[0].tags = ['T1'];
+  const saved = structuredClone(f.rows.items);
+  await queue(f, 'updateItem', { itemId: 'I1' }, beforeTag);
+  await queue(f, 'updateItem', {
+    itemId: 'I1', description: 'Already saved', userDid: f.owner.user.did,
+    legacyDid: undefined, clearUrl: false,
+  }, beforeTag);
+  await new SyncManager().sync(f.client, f.session);
+  assert.deepEqual(await all(f), []);
+  assert.deepEqual(f.rows.items, saved);
+  assert.deepEqual(f.rows.offlineReceipts, []);
+});
+
+test('real updates survive pruning unchanged fields, including clears and falsy values', async () => {
+  const f = await replayFixture(modules);
+  Object.assign(f.rows.items[0], { url: 'https://example.test', description: 'Old', order: 1 });
+  await queue(f, 'updateItem', { itemId: 'I1', name: 'Milk', description: '', clearUrl: true, order: 0 });
+  const [edit] = await all(f);
+  assert.deepEqual(edit.payload, { itemId: 'I1', description: '', clearUrl: true, order: 0 });
+  await new SyncManager().sync(f.client, f.session);
+  assert.deepEqual(await pending(f), []);
+  assert.equal(f.rows.items[0].url, undefined);
+  assert.equal(f.rows.items[0].description, '');
+  assert.equal(f.rows.items[0].order, 0);
+});

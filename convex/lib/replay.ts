@@ -4,11 +4,15 @@ import { v, ConvexError } from 'convex/values';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import type { Id } from '../_generated/dataModel';
 import type { ResolvedActor } from './actor';
+import { withoutTagChanges } from '../../shared/boardCard';
 import { canonical, revision, replayTargets, type ReplayAck } from '../../shared/replay';
 
 export const replayMetadata = v.object({
   operationId: v.string(), accountId: v.string(),
-  expected: v.array(v.object({ id: v.string(), revision: v.string(), predecessor: v.optional(v.string()) })),
+  expected: v.array(v.object({
+    id: v.string(), revision: v.string(), predecessor: v.optional(v.string()),
+    revisionWithoutTags: v.optional(v.string()),
+  })),
 });
 type Metadata = typeof replayMetadata.type;
 const conflict = (message: string) => new ConvexError({ code: 'REPLAY_CONFLICT', message });
@@ -58,7 +62,12 @@ export async function replayOperation(
     // alter assignmentsVersion (and the projection), so both forms conflict.
     const projectedMatches = !rawMatches && 'listId' in doc && 'checked' in doc
       && await revision(await withAssignments(ctx, doc)) === wanted;
-    if (!rawMatches && !projectedMatches) throw conflict('This item changed on the server. Your edit is saved for review.');
+    if (rawMatches || projectedMatches) continue;
+    // updateItem cannot write tags. Allow its pending tag write to land
+    // first, but never relax the revision required by a prior receipt.
+    if (operation === 'updateItem' && !expected.predecessor && expected.revisionWithoutTags
+      && await revision(withoutTagChanges(doc)) === expected.revisionWithoutTags) continue;
+    throw conflict('This item changed on the server. Your edit is saved for review.');
   }
   const result = await execute() ?? null;
   const revisions: Record<string, string> = {};

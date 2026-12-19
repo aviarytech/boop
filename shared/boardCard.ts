@@ -17,6 +17,13 @@ export function preserveColumnTime(item: ColumnTiming & { parentId?: string }) {
   return !item.parentId && item.columnEnteredAt === undefined ? columnTiming(item) : {};
 }
 
+// Direct tag writes can arrive before a queued details edit on reconnect.
+// Compare everything except tags and updatedAt, including the column time
+// that the first write materializes on older cards.
+export function withoutTagChanges(item: ColumnTiming & { parentId?: string }) {
+  return { ...item, ...preserveColumnTime(item), tags: undefined, updatedAt: undefined };
+}
+
 export interface WorkProgress {
   workStartedAt?: number;
   step?: number;
