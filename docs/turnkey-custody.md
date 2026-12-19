@@ -155,7 +155,7 @@ For each window it gives:
   build is not ready, because the phone would refuse its DID.
 - **installs**: the same per account and platform, with a line per platform,
   to see whether web or a store release is the one lagging.
-- **native sessions that never expire**: accounts holding one, and how many
+- **live phone sessions**: accounts holding one, and how many
   have no iOS/Android build that has reported the capability. Builds from
   before this report say nothing while they stay signed in, so they are
   missing from the windows; this count is the upper bound on them. It falls

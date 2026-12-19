@@ -9,7 +9,7 @@ import { actorMutation, actorQuery } from "./lib/authenticated";
 import { ConvexError, v } from "convex/values";
 import { requireSession } from "./lib/session";
 import { resourceUnavailable } from "./lib/authError";
-import { query, internalMutation, type MutationCtx } from "./_generated/server";
+import { internalMutation, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id, TableNames } from "./_generated/dataModel";
 
@@ -138,22 +138,32 @@ async function deleteUserStep(ctx: MutationCtx, user: Doc<"users">): Promise<boo
   return true;
 }
 
+import { MAX_ATTRIBUTION_DIDS } from "../shared/attribution";
+export { MAX_ATTRIBUTION_DIDS };
+
 /**
  * Look up display names for a list of DIDs.
  * Returns public attribution names only; never derive names from private email.
+ * Signed-in callers only, and an indexed lookup per DID: it used to be open
+ * and scanned the users table once per DID (risk register R-019).
  */
-export const getUsersByDids = query({
+export const { public: getUsersByDids, internal: getUsersByDidsInternal } = actorQuery({
+  resources: () => ({}),
+  scope: "items:read",
   args: {
     dids: v.array(v.string()),
   },
   handler: async (ctx, args) => {
+    const dids = [...new Set(args.dids)];
+    if (dids.length > MAX_ATTRIBUTION_DIDS) {
+      throw new Error(`Ask for at most ${MAX_ATTRIBUTION_DIDS} people at a time`);
+    }
     const result: Record<string, { displayName: string | null }> = {};
 
-    for (const did of args.dids) {
-      // Look up user by their DID
+    for (const did of dids) {
       const user = await ctx.db
         .query("users")
-        .filter((q) => q.eq(q.field("did"), did))
+        .withIndex("by_did", (q) => q.eq("did", did))
         .first();
 
       if (user) {
@@ -162,7 +172,7 @@ export const getUsersByDids = query({
         };
       } else {
         // Extract a short name from DID for display
-        const shortName = did.includes(':') 
+        const shortName = did.includes(':')
           ? did.split(':').pop()?.slice(0, 8) ?? 'Unknown'
           : did.slice(0, 8);
         result[did] = {

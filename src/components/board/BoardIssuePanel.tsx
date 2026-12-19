@@ -6,6 +6,7 @@ import { isWaitingColumn } from "../../../shared/boardCard";
 import { useOffline } from "../../hooks/useOffline";
 import type { OptimisticItem } from "../../hooks/useOptimisticItems";
 import { useMutation, useQuery } from "../../lib/authenticatedConvex";
+import { MAX_ATTRIBUTION_DIDS } from "../../../shared/attribution";
 import type { Category } from "../../lib/categories";
 import { Comments } from "../Comments";
 import { TagSelector } from "../TagSelector";
@@ -63,7 +64,8 @@ export default function BoardIssuePanel({
     did, ownerDid, item.createdByDid, ...items.flatMap(assigneesOf), ...bots.map(bot => bot.assigneeDid),
     ...(item.checkedByDid ? [item.checkedByDid] : []),
   ])];
-  const users = useQuery(api.users.getUsersByDids, { dids: participants.filter(id => !botLabel(id)) });
+  // You, the owner and this card's people come first, so they keep their names past the cap.
+  const users = useQuery(api.users.getUsersByDids, { dids: participants.filter(id => !botLabel(id)).slice(0, MAX_ATTRIBUTION_DIDS) });
   const display = (id: string) => botLabel(id) || users?.[id]?.displayName || (id === did ? "You" : id.slice(-8));
   const columns = useMemo(() => groupBoard(items, categories), [items, categories]);
   const column = columns.find(c => c.items.includes(item))?.category;

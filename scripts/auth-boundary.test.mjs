@@ -8,7 +8,7 @@ import { ConvexError, convexToJson, jsonToConvex } from 'convex/values';
 import { createHash } from 'node:crypto';
 
 process.env.JWT_SECRET = 'boundary-test-secret-not-a-deployed-credential';
-const names = ['apiKeys','apiKeysHttp','notes','items','lists','originalsHost','publication','attachments','activity','assignees','presence','comments','tags','itemCategories','auth','authSessions','actorSession','didResources','itemsHttp','listsHttp','agentReadHttp','users','bitcoinAnchors','siteActions','siteInternals','sites','siteAssets','billing','referrals','feedback','notificationActions','categories','templates','notifications','lib/httpResponses','http','rateLimits','clientCapabilities'];
+const names = ['apiKeys','apiKeysHttp','notes','items','lists','originalsHost','publication','attachments','activity','assignees','presence','comments','tags','itemCategories','auth','authSessions','actorSession','didResources','itemsHttp','listsHttp','agentReadHttp','users','bitcoinAnchors','siteActions','siteInternals','sites','siteAssets','billing','referrals','feedback','notificationActions','categories','templates','notifications','lib/httpResponses','http','rateLimits','clientCapabilities','waitlist','lib/sessionTokens'];
 await build({ entryPoints: names.map(n => `convex/${n}.ts`), outdir: 'tmp/auth-boundary-test', define: { 'process.env.NODE_ENV': '"production"' }, bundle: true, platform: 'node', format: 'esm', outExtension: { '.js': '.mjs' }, external: ['convex/*','@originals/*','@turnkey/*','didwebvh-ts','@noble/*'] });
 const modules = Object.fromEntries(await Promise.all(names.map(async n => [n, await import(pathToFileURL(`${process.cwd()}/tmp/auth-boundary-test/${n}.mjs`))])));
 const call = (module, name, ctx, args) => modules[module][name]._handler(ctx, args);
@@ -39,7 +39,7 @@ function fixture({ published = false, migrated = false, keyScopes = ['lists:read
       let predicates = [];
       const q = {
         // Convex index order puts a missing field before every number.
-        withIndex: (_index, fn) => { const b = { eq: (key,value) => { predicates.push(row => row[key] === value); return b; }, gte: (key,value) => { predicates.push(row => row[key] !== undefined && row[key] >= value); return b; }, lte: (key,value) => { predicates.push(row => row[key] === undefined || row[key] <= value); return b; } }; fn?.(b); return q; },
+        withIndex: (_index, fn) => { const b = { eq: (key,value) => { predicates.push(row => row[key] === value); return b; }, gte: (key,value) => { predicates.push(row => row[key] !== undefined && row[key] >= value); return b; }, gt: (key,value) => { predicates.push(row => row[key] !== undefined && row[key] > value); return b; }, lte: (key,value) => { predicates.push(row => row[key] === undefined || row[key] <= value); return b; } }; fn?.(b); return q; },
         order: () => q,
         filter: fn => { const b = { field: key => row => row[key], eq: (left,right) => row => (typeof left === 'function' ? left(row) : left) === right, or: (...ps) => row => ps.some(p => p(row)), and: (...ps) => row => ps.every(p => p(row)) }; predicates.push(fn(b)); return q; },
         collect: async () => (rows[table] ?? []).filter(row => predicates.every(p => p(row))),
@@ -469,27 +469,153 @@ test('identity assertion RPC errors retain their authentication status over HTTP
   assert.equal(ctx.rows.items[0].checked,false);
 });
 
-test('persistent mobile sessions survive time and expiry callbacks but remain revoked after logout', async () => {
-  const authToken = await new SignJWT({email:'owner@example.test',sessionType:'mobile_persistent'})
-    .setProtectedHeader({alg:'HS256'}).setSubject('owner').setIssuedAt().setJti('mobile-device')
-    .setIssuer('originals-auth').setAudience('originals-api')
-    .sign(new TextEncoder().encode(process.env.JWT_SECRET));
-  const ctx = fixture();
-  ctx.scheduler.runAt = async () => { assert.fail('Persistent sessions must not schedule expiry'); };
-  await call('actorSession','establish',ctx,{authToken});
-  const record = ctx.rows.accessSessions.find(s => s.tokenHash === createHash('sha256').update(authToken).digest('hex'));
-  assert.equal(record.expiresAt, undefined);
+const DAY = 86400000;
+const signMobile = ({ jti = 'mobile-device', sessionType = 'mobile', iat, exp } = {}) => {
+  const jwt = new SignJWT({email:'owner@example.test',sessionType})
+    .setProtectedHeader({alg:'HS256'}).setSubject('owner').setIssuedAt(iat).setJti(jti)
+    .setIssuer('originals-auth').setAudience('originals-api');
+  if (exp !== undefined) jwt.setExpirationTime(exp);
+  return jwt.sign(new TextEncoder().encode(process.env.JWT_SECRET));
+};
+const sessionRow = (ctx, authToken) => ctx.rows.accessSessions.find(s => s.tokenHash === createHash('sha256').update(authToken).digest('hex'));
+async function atTime(offsetMs, fn) {
   const originalNow = Date.now;
-  Date.now = () => originalNow() + 10 * 365 * 86400000;
-  try {
+  Date.now = () => originalNow() + offsetMs;
+  try { return await fn(); } finally { Date.now = originalNow; }
+}
+
+test('new phone sessions are signed with a one-year expiry', async () => {
+  const { signSessionToken, MOBILE_SESSION_SECONDS } = modules['lib/sessionTokens'];
+  const [phone, web] = await Promise.all([signSessionToken('owner', 'owner@example.test', true), signSessionToken('owner', 'owner@example.test')]);
+  const claims = t => JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString());
+  assert.equal(claims(phone).sessionType, 'mobile');
+  assert.equal(claims(phone).exp - claims(phone).iat, MOBILE_SESSION_SECONDS);
+  assert.equal(claims(web).sessionType, undefined);
+  assert.equal(claims(web).exp - claims(web).iat, 30 * 86400);
+});
+
+test('a phone session unused for 90 days is signed out and cannot be established again', async () => {
+  const authToken = await signMobile({ exp: '365d' });
+  const ctx = fixture();
+  const scheduled = [];
+  ctx.scheduler.runAt = async (at, ref, args) => { scheduled.push([at, getFunctionName(ref), args]); };
+  await call('actorSession','establish',ctx,{authToken});
+  const record = sessionRow(ctx, authToken);
+  assert.ok(record.idleExpiresAt > Date.now() + 89 * DAY && record.idleExpiresAt <= Date.now() + 90 * DAY);
+  assert.deepEqual(scheduled.map(([, name]) => name).sort(), ['actorSession:endIdle', 'actorSession:expire']);
+  assert.equal((await call('lists','getUserLists',ctx,{authToken})).length, 1);
+  await atTime(91 * DAY, async () => {
+    // Refused at once, before the scheduled sign-out has run.
+    await assert.rejects(() => call('lists','getUserLists',ctx,{authToken}), /Authentication/);
+    await call('actorSession','endIdle',ctx,{id:record._id});
+    assert.ok(record.revokedAt !== undefined);
     await call('actorSession','expire',ctx,{id:record._id});
+    assert.ok(ctx.rows.accessSessions.includes(record), 'The revoked row stays until the token expires');
+    await assert.rejects(() => call('actorSession','establish',ctx,{authToken}), /token/);
+  });
+});
+
+test('opening the app pushes the idle deadline back, at most once a day', async () => {
+  const authToken = await signMobile({ exp: '365d' });
+  const ctx = fixture();
+  const scheduled = [];
+  ctx.scheduler.runAt = async (_at, ref) => { scheduled.push(getFunctionName(ref)); };
+  await call('actorSession','establish',ctx,{authToken});
+  const record = sessionRow(ctx, authToken);
+  const first = record.idleExpiresAt;
+  await atTime(3600000, () => call('actorSession','establish',ctx,{authToken}));
+  assert.equal(record.idleExpiresAt, first, 'No rewrite within a day');
+  await atTime(60 * DAY, () => call('actorSession','establish',ctx,{authToken}));
+  assert.ok(record.idleExpiresAt >= first + 59 * DAY);
+  // A moved deadline schedules nothing new: reads and the cleanup sweep enforce it.
+  assert.deepEqual(scheduled.sort(), ['actorSession:endIdle', 'actorSession:expire']);
+  await atTime(100 * DAY, async () => {
+    // The endIdle scheduled for the first deadline is now a no-op.
+    await call('actorSession','endIdle',ctx,{id:record._id});
+    assert.equal(record.revokedAt, undefined);
     assert.equal((await call('lists','getUserLists',ctx,{authToken})).length, 1);
-    await call('actorSession','revoke',ctx,{authToken});
-    await call('actorSession','expire',ctx,{id:record._id});
+  });
+});
+
+test('phone sessions end at their token expiry however often they are used', async () => {
+  const authToken = await signMobile({ exp: '365d' });
+  const ctx = fixture();
+  ctx.scheduler.runAt = async () => {};
+  await call('actorSession','establish',ctx,{authToken});
+  const record = sessionRow(ctx, authToken);
+  for (let day = 80; day < 365; day += 80) await atTime(day * DAY, () => call('actorSession','establish',ctx,{authToken}));
+  assert.ok(record.idleExpiresAt <= record.expiresAt, 'The idle deadline never outlives the token');
+  await atTime(366 * DAY, async () => {
     await assert.rejects(() => call('lists','getUserLists',ctx,{authToken}), /Authentication/);
     await assert.rejects(() => call('actorSession','establish',ctx,{authToken}), /token/);
-    assert.ok(ctx.rows.accessSessions.includes(record), 'Revocation must be retained permanently');
-  } finally { Date.now = originalNow; }
+  });
+});
+
+test('legacy phone sessions signed without exp expire a year after issue', async () => {
+  const authToken = await signMobile({ sessionType: 'mobile_persistent' });
+  const ctx = fixture();
+  ctx.scheduler.runAt = async () => {};
+  await call('actorSession','establish',ctx,{authToken});
+  const record = sessionRow(ctx, authToken);
+  const { iat } = JSON.parse(Buffer.from(authToken.split('.')[1], 'base64url').toString());
+  assert.equal(record.expiresAt, (iat + 365 * 86400) * 1000);
+  assert.ok(record.idleExpiresAt !== undefined);
+  // One issued over a year ago is refused outright.
+  const old = await signMobile({ sessionType: 'mobile_persistent', jti: 'old-device', iat: Math.floor(Date.now() / 1000) - 366 * 86400 });
+  await assert.rejects(() => call('actorSession','establish',ctx,{authToken:old}), /token/);
+  // And only the legacy phone type may omit exp.
+  const webNoExp = await signMobile({ sessionType: 'web', jti: 'web-no-exp' });
+  await assert.rejects(() => call('actorSession','establish',ctx,{authToken:webNoExp}), /token/);
+});
+
+test('a legacy row without limits gets them on the next app open or from the backfill', async () => {
+  const [opened, untouched, revoked] = await Promise.all(['opened', 'untouched', 'revoked'].map(jti => signMobile({ sessionType: 'mobile_persistent', jti })));
+  const ctx = fixture();
+  ctx.scheduler.runAt = async () => {};
+  const hash = t => createHash('sha256').update(t).digest('hex');
+  ctx.rows.accessSessions.push(
+    { _id: 'L-opened', tokenHash: hash(opened), subject: 'owner' },
+    { _id: 'L-untouched', tokenHash: hash(untouched), subject: 'owner' },
+    { _id: 'L-revoked', tokenHash: hash(revoked), subject: 'owner', revokedAt: Date.now() },
+  );
+  await call('actorSession','establish',ctx,{authToken:opened});
+  const row = id => ctx.rows.accessSessions.find(s => s._id === id);
+  assert.ok(row('L-opened').expiresAt !== undefined && row('L-opened').idleExpiresAt !== undefined);
+  assert.equal(await call('actorSession','backfillMobileSessionLimits',ctx,{}), 2);
+  assert.equal(await call('actorSession','backfillMobileSessionLimits',ctx,{}), 0);
+  assert.ok(row('L-untouched').expiresAt >= Date.now() + 364 * DAY && row('L-untouched').idleExpiresAt !== undefined);
+  assert.ok(row('L-revoked').expiresAt !== undefined && row('L-revoked').idleExpiresAt === undefined);
+  await assert.rejects(() => call('actorSession','establish',ctx,{authToken:revoked}), /token/);
+  assert.equal((await call('lists','getUserLists',ctx,{authToken:untouched})).length, 1);
+});
+
+test('session cleanup signs out idle phone sessions whose callback was missed', async () => {
+  const authToken = await signMobile({ exp: '365d' });
+  const ctx = fixture();
+  ctx.scheduler.runAt = async () => {};
+  await call('actorSession','establish',ctx,{authToken});
+  const record = sessionRow(ctx, authToken);
+  await atTime(91 * DAY, () => call('actorSession','cleanupExpiredSessions',ctx,{}));
+  assert.ok(record.revokedAt !== undefined);
+  assert.ok(ctx.rows.accessSessions.includes(record));
+  // Signed-out rows keep their old deadline for up to a year: the sweep's index
+  // range must exclude them rather than read and discard them every minute.
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync('convex/actorSession.ts', 'utf8');
+  const sweep = source.slice(source.indexOf('export const cleanupExpiredSessions'), source.indexOf('export const backfillMobileSessionLimits'));
+  assert.match(sweep, /withIndex\("by_live_idle_expires_at", q => q\.eq\("revokedAt", undefined\)/);
+  assert.doesNotMatch(sweep.slice(sweep.indexOf('by_live_idle_expires_at')), /\.filter\(/);
+  assert.match(readFileSync('convex/schema.ts', 'utf8'), /index\("by_live_idle_expires_at", \["revokedAt", "idleExpiresAt"\]\)/);
+});
+
+test('logout still ends a phone session at once', async () => {
+  const authToken = await signMobile({ exp: '365d' });
+  const ctx = fixture();
+  ctx.scheduler.runAt = async () => {};
+  await call('actorSession','establish',ctx,{authToken});
+  await call('actorSession','revoke',ctx,{authToken});
+  await assert.rejects(() => call('lists','getUserLists',ctx,{authToken}), /Authentication/);
+  await assert.rejects(() => call('actorSession','establish',ctx,{authToken}), /token/);
 });
 
 test('session cleanup keeps persistent mobile sessions and their revocations', async () => {
@@ -510,12 +636,12 @@ test('session cleanup keeps persistent mobile sessions and their revocations', a
   await assert.rejects(()=>call('actorSession','establish',ctx,{authToken:revokedToken}),/token/);
 });
 
-test('public DID attribution exposes only display names to anonymous and unrelated callers', async () => {
+test('DID attribution exposes only display names to unrelated signed-in callers', async () => {
   for (const identity of [null, { subject: 'stranger' }]) {
     const ctx = fixture();
     ctx.auth = { getUserIdentity: async () => identity };
     ctx.rows.users[0].displayName = 'Public attribution';
-    const result = await call('users', 'getUsersByDids', ctx, {
+    const result = await call('users', 'getUsersByDids', ctx, { authToken: strangerToken,
       dids: ['did:owner', 'did:stranger', 'did:unknown-person'],
     });
     assert.deepEqual(result, {
@@ -527,14 +653,32 @@ test('public DID attribution exposes only display names to anonymous and unrelat
   }
 });
 
-test('historical email-derived names are masked publicly but preserved for authenticated self', async () => {
+test('DID attribution refuses anonymous callers, bounds its input and uses the DID index', async () => {
+  const ctx = fixture();
+  await assert.rejects(() => call('users','getUsersByDids',ctx,{ dids: ['did:owner'] }), /auth/i);
+  await assert.rejects(() => call('users','getUsersByDids',ctx,{ authToken: 'forged', dids: ['did:owner'] }), /token|auth/i);
+  const tooMany = Array.from({ length: 201 }, (_, i) => `did:person-${i}`);
+  await assert.rejects(() => call('users','getUsersByDids',ctx,{ authToken: strangerToken, dids: tooMany }), /at most 200/);
+  // Repeats count once.
+  const repeated = await call('users','getUsersByDids',ctx,{ authToken: strangerToken, dids: Array(500).fill('did:owner') });
+  assert.deepEqual(Object.keys(repeated), ['did:owner']);
+  // An items:read API key may look names up too.
+  assert.ok('did:owner' in await call('users','getUsersByDids',ctx,{ apiKey: 'valid-key', dids: ['did:owner'] }));
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync('convex/users.ts', 'utf8');
+  const body = source.slice(source.indexOf('getUsersByDids'), source.indexOf('Get aggregate statistics'));
+  assert.match(body, /withIndex\("by_did"/);
+  assert.doesNotMatch(body, /\.filter\(/, 'No table scan per DID');
+});
+
+test('historical email-derived names are masked for others but preserved for authenticated self', async () => {
   const ctx = fixture();
   ctx.rows.users[0].displayName = 'owner';
   ctx.rows.users[1].displayName = 'Public author';
   const before = structuredClone(ctx.rows.users);
   for (const identity of [null, { subject: 'stranger' }]) {
     ctx.auth = { getUserIdentity: async () => identity };
-    assert.deepEqual(await call('users', 'getUsersByDids', ctx, { dids: ['did:owner', 'did:stranger'] }), {
+    assert.deepEqual(await call('users', 'getUsersByDids', ctx, { authToken: strangerToken, dids: ['did:owner', 'did:stranger'] }), {
       'did:owner': { displayName: null },
       'did:stranger': { displayName: 'Public author' },
     });
@@ -577,7 +721,7 @@ test('OTP HTTP signup stores neutral attribution and returning login preserves s
     assert.equal(body.user.displayName, user.displayName);
     // New accounts receive their DID after OTP login; exercise lookup on that row.
     if (!user.did) await ctx.db.patch(user._id, { did: 'did:new-account' });
-    assert.deepEqual(await call('users', 'getUsersByDids', ctx, { dids: [user.did] }), {
+    assert.deepEqual(await call('users', 'getUsersByDids', ctx, { authToken: strangerToken, dids: [user.did] }), {
       [user.did]: { displayName: existingName === 'owner' ? null : user.displayName },
     });
   }
@@ -608,7 +752,7 @@ test('all anonymous attribution masks historical owner and current/legacy creato
     assert.deepEqual(result.items.map(item => item.createdByName), deliberateNames
       ? ['List curator', 'Contributor', 'Migrated contributor', 'Unknown']
       : ['Unknown', 'Unknown', 'Unknown', 'Unknown']);
-    const profiles = await call('users', 'getUsersByDids', ctx, { dids: ['did:owner', 'did:stranger', 'did:migrated'] });
+    const profiles = await call('users', 'getUsersByDids', ctx, { authToken: strangerToken, dids: ['did:owner', 'did:stranger', 'did:migrated'] });
     assert.deepEqual(Object.values(profiles).map(user => user.displayName), deliberateNames
       ? ['List curator', 'Contributor', 'Migrated contributor'] : [null, null, null]);
     for (const prefix of ['private.owner', 'private.creator', 'private.migrated']) {
@@ -770,4 +914,29 @@ test('/auth/verify refuses a plaintext OTP code without calling Turnkey', async 
   }));
   assert.equal(response.status, 426);
   assert.match((await response.json()).error, /update/);
+});
+
+test('the waitlist spends a shared budget before touching the table and bounds what it stores', async () => {
+  // Internal since R-019: no anonymous caller reaches it.
+  assert.equal(modules.waitlist.joinWaitlist.isInternal, true);
+  assert.equal(modules.waitlist.joinWaitlist.isPublic, undefined);
+  const ctx = fixture();
+  ctx.rows.waitlist = []; ctx.rows.rateLimits = [];
+  const join = args => call('waitlist','joinWaitlist',ctx,args);
+  await assert.rejects(() => join({ email: `${'a'.repeat(250)}@example.test` }), /Invalid email/);
+  await assert.rejects(() => join({ email: 'no-at-sign.example' }), /Invalid email/);
+  await assert.rejects(() => join({ email: 'ok@example.test', source: 'x'.repeat(65) }), /Invalid source/);
+  for (const hidden of ['a\u0000b@c.d', 'x\u200b@y.z', 'x@y\u007f.z', 'x\ufeff@y.z', 'x@y\u2060.z', 'x\u0085@y.z']) {
+    await assert.rejects(() => join({ email: hidden }), /Invalid email/);
+  }
+  assert.equal(ctx.rows.rateLimits.length, 0, 'Malformed input spends nothing');
+  const { RATE_LIMITS } = modules.rateLimits;
+  for (let i = 0; i < RATE_LIMITS.waitlistJoin.maxAttempts; i++) assert.deepEqual(await join({ email: `p${i}@example.test` }), { alreadyJoined: false });
+  await assert.rejects(() => join({ email: 'one-more@example.test' }), error => error.data?.code === 'RATE_LIMITED');
+  // Repeats of a known address spend the budget too, so the dedupe can't be probed freely.
+  await assert.rejects(() => join({ email: 'p0@example.test' }), error => error.data?.code === 'RATE_LIMITED');
+  assert.equal(ctx.rows.waitlist.length, RATE_LIMITS.waitlistJoin.maxAttempts);
+  await atTime(RATE_LIMITS.waitlistJoin.windowMs + 1, async () => {
+    assert.deepEqual(await join({ email: 'P0@Example.test ' }), { alreadyJoined: true });
+  });
 });
