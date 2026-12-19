@@ -26,7 +26,7 @@ export function formatAdoption(result) {
     }
   }
   const { accounts, withoutCapability } = result.persistentSessions;
-  lines.push('', `Native sessions that never expire: ${accounts} accounts, ${withoutCapability} with no native build reporting the capability`);
+  lines.push('', `Live phone sessions: ${accounts} accounts, ${withoutCapability} with no native build reporting the capability`);
   lines.push('  (a build from before reporting stays silent until it signs in again, so the windows above miss it)');
   if (result.truncated) lines.push('', 'WARNING: more rows than one query reads; these numbers are a partial count.');
   return lines.join('\n');

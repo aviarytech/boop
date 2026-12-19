@@ -59,8 +59,8 @@ const tally = (total: number, withCapability: number): Tally =>
  * - `installs`: one per account and platform seen in the window.
  * - `accounts`: `withCapability` counts an account only when every platform it
  *   used in the window declares it. This is the number to hold a DID change to.
- * - `persistentSessions`: accounts holding a native session that never
- *   expires, and how many of them have no native report with the capability.
+ * - `persistentSessions`: accounts holding a live phone session, and how
+ *   many of them have no native report with the capability.
  *   A build from before reporting says nothing unless it signs in again, so
  *   these are the installs the windows can't see.
  *
@@ -72,9 +72,14 @@ export const adoption = internalQuery({
     const capability = args.capability ?? DID_CAPABILITY_RELATIONSHIPS;
     const now = Date.now();
     const reports = await ctx.db.query("clientCapabilityReports").withIndex("by_last_seen").order("desc").take(SCAN_LIMIT + 1);
-    // Revoked persistent rows are never deleted, so drop them before the limit counts them.
-    const sessions = await ctx.db.query("accessSessions").withIndex("by_expires_at", q => q.eq("expiresAt", undefined))
+    // Live phone sessions: rows from before they expired (until backfilled), and
+    // live rows with an idle deadline still ahead.
+    const legacySessions = await ctx.db.query("accessSessions").withIndex("by_expires_at", q => q.eq("expiresAt", undefined))
       .filter(q => q.eq(q.field("revokedAt"), undefined)).take(SCAN_LIMIT + 1);
+    const phoneSessions = await ctx.db.query("accessSessions")
+      .withIndex("by_live_idle_expires_at", q => q.eq("revokedAt", undefined).gt("idleExpiresAt", now))
+      .take(SCAN_LIMIT + 1);
+    const sessions = [...legacySessions, ...phoneSessions];
     const truncated = reports.length > SCAN_LIMIT || sessions.length > SCAN_LIMIT;
     const has = (row: { capabilities: string[] }) => row.capabilities.includes(capability);
 

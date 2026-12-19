@@ -1,0 +1,817 @@
+{
+ "$comment": "Turnkey activity types with their documented kind, resource and action, copied from https://docs.turnkey.com/concepts/policies/language (sections Activity resources and actions, Activity types by resource and action, Activity kinds) on 18 Dec 2026. resource/action is null where the docs list a kind but no resource row; an older version takes the resource and action of the newest version of its kind. Used only by scripts/turnkey-custody.test.mjs. Four types the page names only outside those tables (CREATE_READ_ONLY_SESSION, RECOVER_USER, EXPORT_SECRETS, ETH_UNDELEGATE_7702) are added with null resource and action; MFA_POLICY and SESSION_PROFILE activities also have no documented resource row.",
+ "resources": [
+  "AUTH",
+  "AUTH_PROXY",
+  "CONFIG",
+  "CREDENTIAL",
+  "FIAT_TRANSACTION",
+  "INVITATION",
+  "MFA_POLICY",
+  "ON_RAMP_CREDENTIALS",
+  "ORGANIZATION",
+  "OTP",
+  "PAYMENT_METHOD",
+  "POLICY",
+  "PRIVATE_KEY",
+  "RECOVERY",
+  "SESSION_PROFILE",
+  "SMART_CONTRACT_INTERFACE",
+  "SPONSORSHIP",
+  "SUBSCRIPTION",
+  "TVC_APP",
+  "TVC_DEPLOYMENT",
+  "TVC_OPERATOR",
+  "TVC_QUORUM_KEY",
+  "USER",
+  "WALLET",
+  "WEBHOOK_ENDPOINT"
+ ],
+ "actions": [
+  "CREATE",
+  "UPDATE",
+  "DELETE",
+  "SIGN",
+  "EXPORT",
+  "IMPORT",
+  "VERIFY",
+  "ENCRYPT"
+ ],
+ "activities": {
+  "ACTIVITY_TYPE_ACTIVATE_BILLING_TIER": {
+   "kind": "ACTIVATE_BILLING_TIER",
+   "resource": "SUBSCRIPTION",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CLAIM_EARN_FEES": {
+   "kind": "CLAIM_EARN_FEES",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_CREATE_API_KEYS": {
+   "kind": "CREATE_API_KEYS",
+   "resource": "CREDENTIAL",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_API_KEYS_V2": {
+   "kind": "CREATE_API_KEYS",
+   "resource": "CREDENTIAL",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_API_ONLY_USERS": {
+   "kind": "CREATE_API_ONLY_USERS",
+   "resource": "USER",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_AUTHENTICATORS": {
+   "kind": "CREATE_AUTHENTICATORS",
+   "resource": "CREDENTIAL",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_AUTHENTICATORS_V2": {
+   "kind": "CREATE_AUTHENTICATORS",
+   "resource": "CREDENTIAL",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_FIAT_ON_RAMP_CREDENTIAL": {
+   "kind": "CREATE_FIAT_ON_RAMP_CREDENTIAL",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_CREATE_INVITATIONS": {
+   "kind": "CREATE_INVITATIONS",
+   "resource": "INVITATION",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_MFA_POLICY": {
+   "kind": "CREATE_MFA_POLICY",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_CREATE_OAUTH2_CREDENTIAL": {
+   "kind": "CREATE_OAUTH2_CREDENTIAL",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_OAUTH_PROVIDERS": {
+   "kind": "CREATE_OAUTH_PROVIDERS",
+   "resource": "CREDENTIAL",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_OAUTH_PROVIDERS_V2": {
+   "kind": "CREATE_OAUTH_PROVIDERS",
+   "resource": "CREDENTIAL",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_POLICIES": {
+   "kind": "CREATE_POLICIES",
+   "resource": "POLICY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_POLICY": {
+   "kind": "CREATE_POLICY",
+   "resource": "POLICY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_POLICY_V2": {
+   "kind": "CREATE_POLICY",
+   "resource": "POLICY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_POLICY_V3": {
+   "kind": "CREATE_POLICY",
+   "resource": "POLICY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_PRIVATE_KEYS": {
+   "kind": "CREATE_PRIVATE_KEYS",
+   "resource": "PRIVATE_KEY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_PRIVATE_KEYS_V2": {
+   "kind": "CREATE_PRIVATE_KEYS",
+   "resource": "PRIVATE_KEY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_PRIVATE_KEY_TAG": {
+   "kind": "CREATE_PRIVATE_KEY_TAG",
+   "resource": "PRIVATE_KEY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_READ_ONLY_SESSION": {
+   "kind": "CREATE_READ_ONLY_SESSION",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_CREATE_READ_WRITE_SESSION": {
+   "kind": "CREATE_READ_WRITE_SESSION",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_READ_WRITE_SESSION_V2": {
+   "kind": "CREATE_READ_WRITE_SESSION",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_SESSION_PROFILE": {
+   "kind": "CREATE_SESSION_PROFILE",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_CREATE_SMART_CONTRACT_INTERFACE": {
+   "kind": "CREATE_SMART_CONTRACT_INTERFACE",
+   "resource": "SMART_CONTRACT_INTERFACE",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION": {
+   "kind": "CREATE_SUB_ORGANIZATION",
+   "resource": "ORGANIZATION",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V2": {
+   "kind": "CREATE_SUB_ORGANIZATION",
+   "resource": "ORGANIZATION",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V3": {
+   "kind": "CREATE_SUB_ORGANIZATION",
+   "resource": "ORGANIZATION",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V4": {
+   "kind": "CREATE_SUB_ORGANIZATION",
+   "resource": "ORGANIZATION",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V5": {
+   "kind": "CREATE_SUB_ORGANIZATION",
+   "resource": "ORGANIZATION",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V6": {
+   "kind": "CREATE_SUB_ORGANIZATION",
+   "resource": "ORGANIZATION",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V7": {
+   "kind": "CREATE_SUB_ORGANIZATION",
+   "resource": "ORGANIZATION",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_SUB_ORGANIZATION_V8": {
+   "kind": "CREATE_SUB_ORGANIZATION",
+   "resource": "ORGANIZATION",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_SWAP_QUOTE": {
+   "kind": "CREATE_SWAP_QUOTE",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_CREATE_SWAP_QUOTE_V2": {
+   "kind": "CREATE_SWAP_QUOTE",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_CREATE_SWAP_QUOTE_V3": {
+   "kind": "CREATE_SWAP_QUOTE",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_CREATE_TVC_APP": {
+   "kind": "CREATE_TVC_APP",
+   "resource": "TVC_APP",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_TVC_DEPLOYMENT": {
+   "kind": "CREATE_TVC_DEPLOYMENT",
+   "resource": "TVC_DEPLOYMENT",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_TVC_MANIFEST_APPROVALS": {
+   "kind": "CREATE_TVC_MANIFEST_APPROVALS",
+   "resource": "TVC_DEPLOYMENT",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_CREATE_TVC_OPERATOR": {
+   "kind": "CREATE_TVC_OPERATOR",
+   "resource": "TVC_OPERATOR",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_TVC_QUORUM_KEY": {
+   "kind": "CREATE_TVC_QUORUM_KEY",
+   "resource": "TVC_QUORUM_KEY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_USERS": {
+   "kind": "CREATE_USERS",
+   "resource": "USER",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_USERS_V2": {
+   "kind": "CREATE_USERS",
+   "resource": "USER",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_USERS_V3": {
+   "kind": "CREATE_USERS",
+   "resource": "USER",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_USERS_V4": {
+   "kind": "CREATE_USERS",
+   "resource": "USER",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_USER_TAG": {
+   "kind": "CREATE_USER_TAG",
+   "resource": "USER",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_WALLET": {
+   "kind": "CREATE_WALLET",
+   "resource": "WALLET",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_WALLET_ACCOUNTS": {
+   "kind": "CREATE_WALLET_ACCOUNTS",
+   "resource": "WALLET",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_CREATE_WEBHOOK_ENDPOINT": {
+   "kind": "CREATE_WEBHOOK_ENDPOINT",
+   "resource": "WEBHOOK_ENDPOINT",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_DELETE_API_KEYS": {
+   "kind": "DELETE_API_KEYS",
+   "resource": "CREDENTIAL",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_AUTHENTICATORS": {
+   "kind": "DELETE_AUTHENTICATORS",
+   "resource": "CREDENTIAL",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_FIAT_ON_RAMP_CREDENTIAL": {
+   "kind": "DELETE_FIAT_ON_RAMP_CREDENTIAL",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_DELETE_INVITATION": {
+   "kind": "DELETE_INVITATION",
+   "resource": "INVITATION",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_MFA_POLICY": {
+   "kind": "DELETE_MFA_POLICY",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_DELETE_OAUTH2_CREDENTIAL": {
+   "kind": "DELETE_OAUTH2_CREDENTIAL",
+   "resource": "AUTH",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_OAUTH_PROVIDERS": {
+   "kind": "DELETE_OAUTH_PROVIDERS",
+   "resource": "CREDENTIAL",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_ORGANIZATION": {
+   "kind": "DELETE_ORGANIZATION",
+   "resource": "ORGANIZATION",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_PAYMENT_METHOD": {
+   "kind": "DELETE_PAYMENT_METHOD",
+   "resource": "PAYMENT_METHOD",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_POLICIES": {
+   "kind": "DELETE_POLICIES",
+   "resource": "POLICY",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_POLICY": {
+   "kind": "DELETE_POLICY",
+   "resource": "POLICY",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_PRIVATE_KEYS": {
+   "kind": "DELETE_PRIVATE_KEYS",
+   "resource": "PRIVATE_KEY",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_PRIVATE_KEY_TAGS": {
+   "kind": "DELETE_PRIVATE_KEY_TAGS",
+   "resource": "PRIVATE_KEY",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_SMART_CONTRACT_INTERFACE": {
+   "kind": "DELETE_SMART_CONTRACT_INTERFACE",
+   "resource": "SMART_CONTRACT_INTERFACE",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_SUB_ORGANIZATION": {
+   "kind": "DELETE_SUB_ORGANIZATION",
+   "resource": "ORGANIZATION",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_TVC_APP_AND_DEPLOYMENTS": {
+   "kind": "DELETE_TVC_APP_AND_DEPLOYMENTS",
+   "resource": "TVC_APP",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_TVC_DEPLOYMENT": {
+   "kind": "DELETE_TVC_DEPLOYMENT",
+   "resource": "TVC_DEPLOYMENT",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_USERS": {
+   "kind": "DELETE_USERS",
+   "resource": "USER",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_USER_TAGS": {
+   "kind": "DELETE_USER_TAGS",
+   "resource": "USER",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_WALLETS": {
+   "kind": "DELETE_WALLETS",
+   "resource": "WALLET",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_WALLET_ACCOUNTS": {
+   "kind": "DELETE_WALLET_ACCOUNTS",
+   "resource": "WALLET",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DELETE_WEBHOOK_ENDPOINT": {
+   "kind": "DELETE_WEBHOOK_ENDPOINT",
+   "resource": "WEBHOOK_ENDPOINT",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DISABLE_AUTH_PROXY": {
+   "kind": "DISABLE_AUTH_PROXY",
+   "resource": "AUTH_PROXY",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_DISABLE_PRIVATE_KEY": {
+   "kind": "DISABLE_PRIVATE_KEY",
+   "resource": "PRIVATE_KEY",
+   "action": "DELETE"
+  },
+  "ACTIVITY_TYPE_EARN_CLAIM_REWARDS": {
+   "kind": "EARN_CLAIM_REWARDS",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EARN_DEPLOY_WRAPPER": {
+   "kind": "EARN_DEPLOY_WRAPPER",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EARN_DEPOSIT": {
+   "kind": "EARN_DEPOSIT",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EARN_SET_WRAPPER_STATE": {
+   "kind": "EARN_SET_WRAPPER_STATE",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EARN_WITHDRAW": {
+   "kind": "EARN_WITHDRAW",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EMAIL_AUTH": {
+   "kind": "EMAIL_AUTH",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_EMAIL_AUTH_V2": {
+   "kind": "EMAIL_AUTH",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_EMAIL_AUTH_V3": {
+   "kind": "EMAIL_AUTH",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_ENABLE_AUTH_PROXY": {
+   "kind": "ENABLE_AUTH_PROXY",
+   "resource": "AUTH_PROXY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_ETH_SEND_TRANSACTION": {
+   "kind": "ETH_SEND_TRANSACTION",
+   "resource": "PRIVATE_KEY",
+   "action": "SIGN"
+  },
+  "ACTIVITY_TYPE_ETH_SEND_TRANSACTION_V2": {
+   "kind": "ETH_SEND_TRANSACTION",
+   "resource": "PRIVATE_KEY",
+   "action": "SIGN"
+  },
+  "ACTIVITY_TYPE_ETH_UNDELEGATE_7702": {
+   "kind": "ETH_UNDELEGATE_7702",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EXECUTE_SWAP": {
+   "kind": "EXECUTE_SWAP",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EXECUTE_SWAP_V2": {
+   "kind": "EXECUTE_SWAP",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EXECUTE_SWAP_V3": {
+   "kind": "EXECUTE_SWAP",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EXECUTE_SWAP_V4": {
+   "kind": "EXECUTE_SWAP",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EXPORT_PRIVATE_KEY": {
+   "kind": "EXPORT_PRIVATE_KEY",
+   "resource": "PRIVATE_KEY",
+   "action": "EXPORT"
+  },
+  "ACTIVITY_TYPE_EXPORT_SECRETS": {
+   "kind": "EXPORT_SECRETS",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_EXPORT_WALLET": {
+   "kind": "EXPORT_WALLET",
+   "resource": "WALLET",
+   "action": "EXPORT"
+  },
+  "ACTIVITY_TYPE_EXPORT_WALLET_ACCOUNT": {
+   "kind": "EXPORT_WALLET_ACCOUNT",
+   "resource": "WALLET",
+   "action": "EXPORT"
+  },
+  "ACTIVITY_TYPE_IMPORT_PRIVATE_KEY": {
+   "kind": "IMPORT_PRIVATE_KEY",
+   "resource": "PRIVATE_KEY",
+   "action": "IMPORT"
+  },
+  "ACTIVITY_TYPE_IMPORT_WALLET": {
+   "kind": "IMPORT_WALLET",
+   "resource": "WALLET",
+   "action": "IMPORT"
+  },
+  "ACTIVITY_TYPE_INIT_FIAT_ON_RAMP": {
+   "kind": "INIT_FIAT_ON_RAMP",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_INIT_IMPORT_PRIVATE_KEY": {
+   "kind": "INIT_IMPORT_PRIVATE_KEY",
+   "resource": "PRIVATE_KEY",
+   "action": "IMPORT"
+  },
+  "ACTIVITY_TYPE_INIT_IMPORT_WALLET": {
+   "kind": "INIT_IMPORT_WALLET",
+   "resource": "WALLET",
+   "action": "IMPORT"
+  },
+  "ACTIVITY_TYPE_INIT_OAUTH2_AUTHENTICATE": {
+   "kind": "INIT_OAUTH2_AUTHENTICATE",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_INIT_OTP": {
+   "kind": "INIT_OTP",
+   "resource": "OTP",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_INIT_OTP_AUTH": {
+   "kind": "INIT_OTP_AUTH",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_INIT_OTP_AUTH_V2": {
+   "kind": "INIT_OTP_AUTH",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_INIT_OTP_AUTH_V3": {
+   "kind": "INIT_OTP_AUTH",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_INIT_OTP_V2": {
+   "kind": "INIT_OTP",
+   "resource": "OTP",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_INIT_OTP_V3": {
+   "kind": "INIT_OTP",
+   "resource": "OTP",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_INIT_USER_EMAIL_RECOVERY": {
+   "kind": "INIT_USER_EMAIL_RECOVERY",
+   "resource": "RECOVERY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_INIT_USER_EMAIL_RECOVERY_V2": {
+   "kind": "INIT_USER_EMAIL_RECOVERY",
+   "resource": "RECOVERY",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_OAUTH": {
+   "kind": "OAUTH",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_OAUTH2_AUTHENTICATE": {
+   "kind": "OAUTH2_AUTHENTICATE",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_OAUTH2_AUTHENTICATE_V2": {
+   "kind": "OAUTH2_AUTHENTICATE",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_OAUTH_LOGIN": {
+   "kind": "OAUTH_LOGIN",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_OTP_AUTH": {
+   "kind": "OTP_AUTH",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_OTP_LOGIN": {
+   "kind": "OTP_LOGIN",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_OTP_LOGIN_V2": {
+   "kind": "OTP_LOGIN",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_POST_TVC_QUORUM_KEY_SHARE": {
+   "kind": "POST_TVC_QUORUM_KEY_SHARE",
+   "resource": "TVC_DEPLOYMENT",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_RECOVER_USER": {
+   "kind": "RECOVER_USER",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_REMOVE_ORGANIZATION_FEATURE": {
+   "kind": "REMOVE_ORGANIZATION_FEATURE",
+   "resource": "ORGANIZATION",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_RESTORE_TVC_DEPLOYMENT": {
+   "kind": "RESTORE_TVC_DEPLOYMENT",
+   "resource": "TVC_DEPLOYMENT",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_RE_ENCRYPT_TVC_QUORUM_KEY_SHARE": {
+   "kind": "RE_ENCRYPT_TVC_QUORUM_KEY_SHARE",
+   "resource": "TVC_QUORUM_KEY",
+   "action": "ENCRYPT"
+  },
+  "ACTIVITY_TYPE_SET_ORGANIZATION_FEATURE": {
+   "kind": "SET_ORGANIZATION_FEATURE",
+   "resource": "ORGANIZATION",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_SET_PAYMENT_METHOD": {
+   "kind": "SET_PAYMENT_METHOD",
+   "resource": "PAYMENT_METHOD",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_SET_PAYMENT_METHOD_V2": {
+   "kind": "SET_PAYMENT_METHOD",
+   "resource": "PAYMENT_METHOD",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD": {
+   "kind": "SIGN_RAW_PAYLOAD",
+   "resource": "PRIVATE_KEY",
+   "action": "SIGN"
+  },
+  "ACTIVITY_TYPE_SIGN_RAW_PAYLOADS": {
+   "kind": "SIGN_RAW_PAYLOADS",
+   "resource": "PRIVATE_KEY",
+   "action": "SIGN"
+  },
+  "ACTIVITY_TYPE_SIGN_RAW_PAYLOAD_V2": {
+   "kind": "SIGN_RAW_PAYLOAD",
+   "resource": "PRIVATE_KEY",
+   "action": "SIGN"
+  },
+  "ACTIVITY_TYPE_SIGN_TRANSACTION": {
+   "kind": "SIGN_TRANSACTION",
+   "resource": "PRIVATE_KEY",
+   "action": "SIGN"
+  },
+  "ACTIVITY_TYPE_SIGN_TRANSACTION_V2": {
+   "kind": "SIGN_TRANSACTION",
+   "resource": "PRIVATE_KEY",
+   "action": "SIGN"
+  },
+  "ACTIVITY_TYPE_SOL_SEND_TRANSACTION": {
+   "kind": "SOL_SEND_TRANSACTION",
+   "resource": "PRIVATE_KEY",
+   "action": "SIGN"
+  },
+  "ACTIVITY_TYPE_SPARK_CLAIM_TRANSFER": {
+   "kind": "SPARK_CLAIM_TRANSFER",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_SPARK_PREPARE_LIGHTNING_RECEIVE": {
+   "kind": "SPARK_PREPARE_LIGHTNING_RECEIVE",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_SPARK_PREPARE_TRANSFER": {
+   "kind": "SPARK_PREPARE_TRANSFER",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_SPARK_SIGN_FROST": {
+   "kind": "SPARK_SIGN_FROST",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_STAMP_LOGIN": {
+   "kind": "STAMP_LOGIN",
+   "resource": "AUTH",
+   "action": "CREATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_ALLOWED_ORIGINS": {
+   "kind": "UPDATE_ALLOWED_ORIGINS",
+   "resource": "CONFIG",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_AUTH_PROXY_CONFIG": {
+   "kind": "UPDATE_AUTH_PROXY_CONFIG",
+   "resource": "AUTH_PROXY",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_FIAT_ON_RAMP_CREDENTIAL": {
+   "kind": "UPDATE_FIAT_ON_RAMP_CREDENTIAL",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_UPDATE_MFA_POLICY": {
+   "kind": "UPDATE_MFA_POLICY",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_UPDATE_OAUTH2_CREDENTIAL": {
+   "kind": "UPDATE_OAUTH2_CREDENTIAL",
+   "resource": "AUTH",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_ORGANIZATION_NAME": {
+   "kind": "UPDATE_ORGANIZATION_NAME",
+   "resource": "ORGANIZATION",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_POLICY": {
+   "kind": "UPDATE_POLICY",
+   "resource": "POLICY",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_POLICY_V2": {
+   "kind": "UPDATE_POLICY",
+   "resource": "POLICY",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_PRIVATE_KEY_TAG": {
+   "kind": "UPDATE_PRIVATE_KEY_TAG",
+   "resource": "PRIVATE_KEY",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_ROOT_QUORUM": {
+   "kind": "UPDATE_ROOT_QUORUM",
+   "resource": "ORGANIZATION",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_TVC_APP_LIVE_DEPLOYMENT": {
+   "kind": "UPDATE_TVC_APP_LIVE_DEPLOYMENT",
+   "resource": "TVC_APP",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_USER": {
+   "kind": "UPDATE_USER",
+   "resource": "USER",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_USER_EMAIL": {
+   "kind": "UPDATE_USER_EMAIL",
+   "resource": "USER",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_USER_NAME": {
+   "kind": "UPDATE_USER_NAME",
+   "resource": "USER",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_USER_PHONE_NUMBER": {
+   "kind": "UPDATE_USER_PHONE_NUMBER",
+   "resource": "USER",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_USER_TAG": {
+   "kind": "UPDATE_USER_TAG",
+   "resource": "USER",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_WALLET": {
+   "kind": "UPDATE_WALLET",
+   "resource": "WALLET",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPDATE_WEBHOOK_ENDPOINT": {
+   "kind": "UPDATE_WEBHOOK_ENDPOINT",
+   "resource": "WEBHOOK_ENDPOINT",
+   "action": "UPDATE"
+  },
+  "ACTIVITY_TYPE_UPSERT_GAS_USAGE_CONFIG": {
+   "kind": "UPSERT_GAS_USAGE_CONFIG",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_UPSERT_SWAP_CONFIG": {
+   "kind": "UPSERT_SWAP_CONFIG",
+   "resource": null,
+   "action": null
+  },
+  "ACTIVITY_TYPE_VERIFY_OTP": {
+   "kind": "VERIFY_OTP",
+   "resource": "OTP",
+   "action": "VERIFY"
+  },
+  "ACTIVITY_TYPE_VERIFY_OTP_V2": {
+   "kind": "VERIFY_OTP",
+   "resource": "OTP",
+   "action": "VERIFY"
+  }
+ }
+}

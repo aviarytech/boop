@@ -28,6 +28,7 @@ interface ListItemProps {
   isDragging?: boolean;
   isDragOver?: boolean;
   isFocused?: boolean;
+  reserveDragSpace?: boolean;
   onDragStart?: () => void;
   onDragOver?: (e: React.DragEvent) => void;
   onDragEnd?: () => void;
@@ -50,6 +51,7 @@ export const ListItem = memo(function ListItem({
   isDragging = false,
   isDragOver = false,
   isFocused = false,
+  reserveDragSpace,
   onDragStart,
   onDragOver,
   onDragEnd,
@@ -153,17 +155,20 @@ export const ListItem = memo(function ListItem({
     }
   };
 
+  const canDrag = canUserEdit && !isSelectMode && !!onDragStart;
+  const showDragHandle = canDrag || (canUserEdit && !isSelectMode && !!onTouchStart);
+
   return (
     <div
       ref={itemRef}
-      draggable={canUserEdit && !isSelectMode}
+      draggable={canDrag}
       onDragStart={(e) => {
-        if (!canUserEdit || isSelectMode) return;
+        if (!canDrag) return;
         e.dataTransfer.effectAllowed = "move";
-        onDragStart?.();
+        onDragStart();
       }}
-      onDragOver={canUserEdit && !isSelectMode ? onDragOver : undefined}
-      onDragEnd={canUserEdit && !isSelectMode ? onDragEnd : undefined}
+      onDragOver={canDrag ? onDragOver : undefined}
+      onDragEnd={canDrag ? onDragEnd : undefined}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerLeave}
@@ -224,8 +229,10 @@ export const ListItem = memo(function ListItem({
         </div>
       )}
 
-      {/* Drag handle - only show if user can edit and not in select mode */}
-      {canUserEdit && !isSelectMode && (
+      {reserveDragSpace && canUserEdit && !isSelectMode && !showDragHandle && (
+        <span aria-hidden="true" className="flex-shrink-0 w-6 sm:w-8 -ml-2" />
+      )}
+      {showDragHandle && (
         <button
           data-llm-label="off"
           className="flex-shrink-0 w-6 sm:w-8 h-8 flex items-center justify-center text-[color-mix(in_oklch,var(--boop-ink)_25%,transparent)] cursor-grab active:cursor-grabbing hover:text-[var(--boop-dim)] transition-colors touch-none select-none -ml-2"

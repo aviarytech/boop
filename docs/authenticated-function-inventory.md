@@ -11,11 +11,11 @@ real registrations and fails when:
   writes, or reads beyond the credential tables (`/d/*` may also read public resolution
   tables).
 
-Snapshot: 176 public registrations (159 actor-wrapped, 6 self-authenticating,
-7 rejecting compatibility names, 4 intentionally public). HTTP routes are listed
+Snapshot: 175 public registrations (160 actor-wrapped, 6 self-authenticating,
+7 rejecting compatibility names, 2 intentionally public). HTTP routes are listed
 separately below.
 
-## 1. Actor-wrapped (159)
+## 1. Actor-wrapped (160)
 
 Defined with `actorQuery` / `actorMutation` / `actorAction` (`convex/lib/authenticated.ts`).
 The wrapper resolves the actor from `authToken` (a signed JWT whose hash has a live
@@ -36,7 +36,7 @@ against the actor inside the handler.
 `items` (including `*Replay`), `listGrants`, `lists` (including `*Replay`), `notes`,
 `notificationActions.sendPushNotification`, `notifications`, `originals`, `presence`,
 `publication` (except `getPublicList`), `referrals`, `siteActions`, `siteAssets`, `sites`,
-`tags`, `templates` (except `getPublicTemplates`), `users` (except `getUsersByDids`).
+`tags`, `templates` (except `getPublicTemplates`), `users`.
 
 ## 2. Self-authenticating (6)
 
@@ -53,14 +53,19 @@ against the actor inside the handler.
 `rateLimits.checkAndIncrement|checkStatus|cleanupExpired` throw for every caller; the
 HTTP login flow uses their internal registrations (#241, #251).
 
-## 4. Intentionally public (4)
+## 4. Intentionally public (2)
 
 | Function | What an anonymous caller gets |
 |---|---|
 | `publication.getPublicList` | Lists with an active publication only; attribution names masked (#251). |
 | `templates.getPublicTemplates` | Templates their owners marked public. |
-| `users.getUsersByDids` | Public display names for attribution; never emails (#251). |
-| `waitlist.joinWaitlist` | Inserts the submitted email; no account or identity. |
+
+## Made internal for R-019
+
+| Was public | Now | Why |
+|---|---|---|
+| `users.getUsersByDids` | actor-wrapped (`items:read`) | Anonymous callers could list users by DID and scan the users table once per DID. Now indexed, deduped, at most 200 DIDs. |
+| `waitlist.joinWaitlist` | internal only | Anonymous and unlimited; the app stopped calling it in March 2026 (ec3b5ac) and no other Aviary repo does. It keeps its input checks and shared budget (`RATE_LIMITS.waitlistJoin`, 20 a minute). |
 
 ## Made internal or removed in this change
 

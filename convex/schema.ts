@@ -69,13 +69,17 @@ export default defineSchema({
   accessSessions: defineTable({
     tokenHash: v.string(),
     subject: v.string(),
-    expiresAt: v.optional(v.number()), // Absent for persistent mobile sessions
+    expiresAt: v.optional(v.number()), // The token's own expiry. Absent only on rows from before phone sessions had one
+    // Phone sessions only: signed out if unused until then. Each app open moves it.
+    idleExpiresAt: v.optional(v.number()),
     revokedAt: v.optional(v.number()),
     // Set when the session came from Sign in with 1Keep: unlinking that 1Keep revokes it.
     oneKeepLinkId: v.optional(v.id("oneKeepLinks")),
   })
     .index("by_hash", ["tokenHash"])
     .index("by_expires_at", ["expiresAt"])
+    // Live rows first: signed-out rows keep their old deadline until the token expires.
+    .index("by_live_idle_expires_at", ["revokedAt", "idleExpiresAt"])
     .index("by_onekeep_link", ["oneKeepLinkId"]),
   // What each account's builds last said they support (plans/002 D13, #286 P2b).
   // Report-only: read by clientCapabilities.adoption, never by an access check.

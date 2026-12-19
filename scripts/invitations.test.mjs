@@ -347,7 +347,7 @@ test("public name setup validates privacy, updates only the signed-in account, a
   assert.equal(typeof user.displayNameChosenAt, "number");
   assert.equal(ctx.rows.users.find(u => u._id === "U-outsider").displayName, "outsider Friend");
   assert.deepEqual(await modules.users.getMyPublicDisplayName._handler(ctx, owner), { displayName: "Álex Rivera" });
-  assert.deepEqual(await modules.users.getUsersByDids._handler(ctx, { dids: ["did:owner"] }), { "did:owner": { displayName: "Álex Rivera" } });
+  assert.deepEqual(await modules.users.getUsersByDids._handler(ctx, { ...owner, dids: ["did:owner"] }), { "did:owner": { displayName: "Álex Rivera" } });
   const invite = await create(ctx), auth = await login(ctx);
   assert.equal((await call("getInvitation", ctx, { ...invite, ...auth })).inviter, "Álex Rivera");
   assert.deepEqual(await call("deliveryPayload", ctx, invite), { email: "recipient@example.test", inviter: "Álex Rivera" });

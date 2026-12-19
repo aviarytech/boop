@@ -9,7 +9,7 @@ export interface ScenarioOptions {
   /** Role reported by the access query, for testing view-only controls. */
   listRole?: 'owner' | 'editor' | 'viewer';
   /** Each item's tags, by name from `tags`. */
-  items?: { name: string; description?: string; url?: string; checked?: boolean; groceryAisle?: string; order?: number; tags?: string[]; updatedAt?: number; columnEnteredAt?: number; needsBrianTo?: string }[];
+  items?: { name: string; description?: string; url?: string; priority?: 'high' | 'medium' | 'low'; checked?: boolean; groceryAisle?: string; order?: number; tags?: string[]; updatedAt?: number; columnEnteredAt?: number; needsBrianTo?: string }[];
   comments?: { itemId: string; text: string; agentName?: string }[];
   /** Extra localStorage entries seeded before the app loads. */
   storage?: Record<string, string>;
@@ -24,6 +24,7 @@ export interface ScenarioOptions {
   loseTemplateResponseOnce?: boolean;
   /** Holds each itemCategories:setUpBoard call until releaseBoardSetup; it then runs against the state at release. */
   holdBoardSetup?: boolean;
+  holdNote?: boolean;
   pendingReferralCode?: string;
   authenticated?: boolean;
   onboarding?: boolean;
@@ -75,6 +76,7 @@ export interface Scenario {
   resumeTemplateResponses(): Promise<void>;
   /** Lets held setUpBoard calls run (see holdBoardSetup) and resolves once one has arrived. */
   releaseBoardSetup(): Promise<void>;
+  releaseNote(): Promise<void>;
   /** Returns and clears the readable refusals so far; any left unclaimed fail the test. */
   takeRefusals(): Promise<string[]>;
   /** Simulates a backend outage for this account; optionally commit and then lose replay responses. */
@@ -139,6 +141,10 @@ export const test = webTest.extend<{ scenario: Scenario }>({
         httpCalls, state, apiKeyCalls,
         issuedApiKeys: () => apiKeys.map(k => k.key),
         apiKeyTiming,
+        async releaseNote() {
+          const response = await fetch(new URL('/__e2e/release-note', base), { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+          if (!response.ok) throw new Error('Could not release note');
+        },
         async releaseBoardSetup() {
           // The page may still be sending the call; wait for it to arrive rather than release nothing.
           for (const deadline = Date.now() + 5_000; ;) {

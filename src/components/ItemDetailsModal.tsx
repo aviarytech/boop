@@ -1,3 +1,5 @@
+import { canonical } from "../../shared/replay";
+import { preserveColumnTime } from "../../shared/boardCard";
 import { botLabel } from "../../shared/boardBots";
 import { localMidnight } from "../lib/localDate";
 import { retainItemDraft } from "../lib/offline";
@@ -10,6 +12,7 @@ import { randomId } from "../lib/randomId";
 
 import { useItemDetailsDraft } from "../hooks/useItemDetailsDraft";
 import { useState, useEffect, useMemo, useRef } from "react";
+import { useConvexConnectionState } from "convex/react";
 import { useQuery } from "../lib/authenticatedConvex";
 import { useNavigate } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
@@ -47,6 +50,21 @@ const PRIORITY_COLORS = {
   low: "bg-amber-100 dark:bg-amber-900/30 text-amber-800 dark:text-amber-400 border-amber-300 dark:border-amber-700",
 };
 
+// Tag changes and the notes editor save independently of this form. Use
+// the live revision only when those writes explain the entire difference.
+// Keep the original for concurrent edits, optimistic chains and ID changes.
+function saveSource(source: ItemDetailsModalProps["item"], live: typeof source, editingNotes: boolean) {
+  if (source === live || source._id.startsWith("temp-")) return source;
+  const expected = {
+    ...source,
+    ...(live.columnEnteredAt !== undefined ? preserveColumnTime(source) : {}),
+    updatedAt: live.updatedAt,
+    tags: live.tags,
+    ...(!editingNotes ? { description: live.description } : {}),
+  };
+  return canonical(expected) === canonical(live) ? live : source;
+}
+
 export function ItemDetailsModal({
   item,
   userDid,
@@ -55,7 +73,8 @@ export function ItemDetailsModal({
   onClose,
 }: ItemDetailsModalProps) {
   const { haptic } = useSettings();
-  const { queueMutation, accountId } = useOffline();
+  const { queueMutation, accountId, isOnline } = useOffline();
+  const { isWebSocketConnected } = useConvexConnectionState();
   const navigate = useNavigate();
   // Queued creates have no server document yet, even during reconnect.
   const hasServerItem = !item._id.startsWith("temp-");
@@ -73,6 +92,11 @@ export function ItemDetailsModal({
   const close = () => { abandon.current = undefined; onClose(); };
   const { name, description, url, dueDate, hasRecurrence, recurrenceFrequency,
     recurrenceInterval, recurrenceEndDate, priority, selectedCategory, assigneeDids } = draft;
+  // Convex holds tag writes until reconnect. Never make a local save wait
+  // for that promise. Multiple tag writes can be pending after a disconnect.
+  const [pendingTags, setPendingTags] = useState(0);
+  const connected = isOnline && isWebSocketConnected;
+  const waitingForTag = pendingTags > 0 && connected;
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -133,13 +157,18 @@ export function ItemDetailsModal({
 
 
   const handleSave = async () => {
-    if (!canEdit) return;
-    
+    if (!canEdit || isSaving || waitingForTag) return;
+    // Notes and tags save separately. Closing a clean form needs no replay.
+    const changed = getUnsent();
+    if (!Object.keys(changed).length) {
+      close();
+      return;
+    }
+
     haptic("medium");
     setIsSaving(true);
 
     try {
-      const changed = getUnsent();
       const payload: Record<string, unknown> = { itemId: item._id };
       if ('name' in changed) payload.name = name;
       if ('description' in changed) payload.description = description;
@@ -158,9 +187,12 @@ export function ItemDetailsModal({
       await queueMutation({
         type: "updateItem",
         payload,
+        // A tag can also be added after reopening this card offline. Pin
+        // the comparison now so a later click never rewrites a queued edit.
+        allowTagChanges: !connected,
         timestamp: Date.now(),
         retryCount: 0,
-      }, [draftSource.current]);
+      }, [saveSource(draftSource.current, item, "description" in changed)]);
       
       haptic("success");
       close();
@@ -199,7 +231,7 @@ export function ItemDetailsModal({
       </button>
       <button
         onClick={handleSave}
-        disabled={isSaving || !name.trim()}
+        disabled={isSaving || waitingForTag || !name.trim()}
         className="px-4 py-2 text-sm bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-medium transition-colors disabled:opacity-50"
       >
         {isSaving ? "Saving..." : "Save"}
@@ -483,9 +515,10 @@ export function ItemDetailsModal({
             listId={item.listId}
             itemId={item._id}
             selectedTagIds={item.tags ?? []}
+            onSaving={pending => setPendingTags(count => count + (pending ? 1 : -1))}
             userDid={userDid}
             legacyDid={legacyDid}
-            canEdit={canEdit}
+            canEdit={canEdit && !isSaving && !waitingForTag}
           />
         </div>
 

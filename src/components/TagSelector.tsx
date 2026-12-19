@@ -29,6 +29,7 @@ interface TagSelectorProps {
   userDid: string;
   legacyDid?: string;
   canEdit: boolean;
+  onSaving?: (pending: boolean) => void;
 }
 
 export function TagSelector({
@@ -36,6 +37,7 @@ export function TagSelector({
   itemId,
   selectedTagIds,
   canEdit,
+  onSaving,
 }: TagSelectorProps) {
   const { haptic } = useSettings();
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -62,6 +64,7 @@ export function TagSelector({
     }
     haptic("medium");
     
+    onSaving?.(true);
     try {
       const newTagId = await createTag({
         listId,
@@ -86,6 +89,8 @@ export function TagSelector({
       const limit = tagErrorMessage(err);
       if (limit) showGlobalToast(limit, "error");
       haptic("error");
+    } finally {
+      onSaving?.(false);
     }
   };
 
@@ -95,6 +100,7 @@ export function TagSelector({
     
     const isSelected = selectedTagIds.includes(tagId);
     
+    onSaving?.(true);
     try {
       if (isSelected) {
         await removeTagFromItem({
@@ -115,6 +121,8 @@ export function TagSelector({
       const limit = tagErrorMessage(err);
       if (limit) showGlobalToast(limit, "error");
       haptic("error");
+    } finally {
+      onSaving?.(false);
     }
   };
 

@@ -250,7 +250,7 @@ async function rejects(promise, description) {
 await rm(outdir, { recursive: true, force: true });
 
 
-const {signSessionToken, WEB_SESSION_SECONDS} = await bundle('convex/lib/sessionTokens.ts', 'sessionTokens');
+const {signSessionToken, WEB_SESSION_SECONDS, MOBILE_SESSION_SECONDS} = await bundle('convex/lib/sessionTokens.ts', 'sessionTokens');
 {
   const webToken = await signSessionToken(SUB_ORG, 'user@example.com');
   const web = jose.decodeJwt(webToken);
@@ -258,9 +258,13 @@ const {signSessionToken, WEB_SESSION_SECONDS} = await bundle('convex/lib/session
   assert.equal((await jwt.verifyAuthToken(webToken)).expiresAt, web.exp * 1000);
   const mobileToken = await signSessionToken(SUB_ORG, 'user@example.com', true);
   const mobile = jose.decodeJwt(mobileToken);
-  assert.equal(mobile.exp, undefined);
-  assert.equal(mobile.sessionType, 'mobile_persistent');
-  assert.equal((await jwt.verifyAuthToken(mobileToken)).expiresAt, undefined);
+  // Phone sessions now carry a signed one-year lifetime instead of none.
+  assert.equal(mobile.exp - mobile.iat, MOBILE_SESSION_SECONDS);
+  assert.equal(mobile.sessionType, 'mobile');
+  const verifiedMobile = await jwt.verifyAuthToken(mobileToken);
+  assert.equal(verifiedMobile.expiresAt, mobile.exp * 1000);
+  assert.equal(verifiedMobile.mobile, true);
+  assert.equal((await jwt.verifyAuthToken(webToken)).mobile, false);
   assert.notEqual(mobileToken, await signSessionToken(SUB_ORG, 'user@example.com', true));
   // Removing or altering the signed lifetime policy invalidates the signature.
   const parts = webToken.split('.');
@@ -272,6 +276,8 @@ const {signSessionToken, WEB_SESSION_SECONDS} = await bundle('convex/lib/session
     {sessionType:'web',jti:'test',iat:1},
     {sessionType:'mobile_persistent',iat:1},
     {sessionType:'mobile_persistent',jti:'test'},
+    {sessionType:'mobile',jti:'test',iat:Math.floor(Date.now()/1000)},
+    {sessionType:'mobile_persistent',jti:'test',iat:Math.floor(Date.now()/1000) - MOBILE_SESSION_SECONDS - 1},
   ]) {
     const invalid = await new jose.SignJWT({sub:SUB_ORG,email:'user@example.com',...claims})
       .setProtectedHeader({alg:'HS256'}).setIssuer('originals-auth').setAudience('originals-api').sign(secret);

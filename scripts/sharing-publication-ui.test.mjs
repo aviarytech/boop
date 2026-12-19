@@ -48,6 +48,7 @@ for (const Component of [ShareModal, PublishModal]) {
   test(`${Component.name}: publication explicitly grants reading only; unpublish changes publication alone`, async () => {
     state.publication = { status: "active", webvhDid: "did:owner/resources/list-L" };
     mount(Component);
+    assert.match(screen.getByText(/The public link shows the current list/).textContent, /does not show or verify a sealed snapshot/);
     assert.equal(screen.queryByRole("link", { name: "Manage public publication" }), null);
     assert.match(screen.getByText(/Anyone with the link can read this list/).textContent, /accepted editors/);
     assert.match(screen.getByText(/Removing a named grant|Named access is separate/).textContent, /does not stop public reading/);
@@ -56,6 +57,7 @@ for (const Component of [ShareModal, PublishModal]) {
   });
   test(`${Component.name}: publishing is an explicit separate mutation`, async () => {
     mount(Component);
+    assert.match(screen.getByText(/The public link shows the current list/).textContent, /does not show or verify a sealed snapshot/);
     fireEvent.click(screen.getByRole("button", { name: "Publish publicly" }));
     await waitFor(() => assert.equal(state.calls.length, 1));
     assert.equal(state.calls[0][0], "publication:publishList");

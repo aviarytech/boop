@@ -12,15 +12,20 @@ const { createElement: h } = await import('react');
 const { MemoryRouter } = await import('react-router-dom');
 const { render, fireEvent, waitFor, cleanup, act } = await import('@testing-library/react');
 const modules = await loadReplayModules('item-details-replay');
-await build({ entryPoints: ['convex/assignees.ts'], outfile: 'tmp/item-details-assignees.mjs', bundle: true, platform: 'node', format: 'esm', external: ['convex/*'] });
-modules.assignees = await import(pathToFileURL(`${process.cwd()}/tmp/item-details-assignees.mjs`));
+for (const name of ['assignees', 'tags']) {
+  const outfile = `tmp/item-details-${name}.mjs`;
+  await build({ entryPoints: [`convex/${name}.ts`], outfile, bundle: true, platform: 'node', format: 'esm', external: ['convex/*'] });
+  modules[name] = await import(pathToFileURL(`${process.cwd()}/${outfile}`));
+}
 
 // Render the real modal, portal, and all server-only child components. Only
 // transport/context boundaries are replaced; reject invalid IDs even when the
 // backend is reachable but the create has not yet been acknowledged.
 await build({ stdin: { contents: 'export { ItemDetailsModal } from "./src/components/ItemDetailsModal"; export { NestedListItem } from "./src/components/NestedListItem"; export { useOptimisticItems } from "./src/hooks/useOptimisticItems"; export { matchesItemId } from "./src/lib/optimisticItems";', resolveDir: process.cwd() }, outfile: 'tmp/item-details-offline.mjs', bundle: true, jsx: 'automatic', platform: 'node', format: 'esm', packages: 'external', define: { 'import.meta.env.MODE': '"test"' }, plugins: [{ name: 'detail-contexts', setup(b) {
+  b.onResolve({ filter: /^convex\/react$/ }, args => args.importer.endsWith('/ItemDetailsModal.tsx') ? { path: args.path, namespace: 'detail-fixture' } : undefined);
   b.onResolve({ filter: /\/(authenticatedConvex|useOffline|useSettings|useAuth|useCurrentUser|originals|observability)$/ }, args => ({ path: args.path, namespace: 'detail-fixture' }));
   b.onLoad({ filter: /.*/, namespace: 'detail-fixture' }, ({ path }) => ({ contents:
+    path === 'convex/react' ? 'export const useConvexConnectionState=()=>({isWebSocketConnected:globalThis.__detailFixture.connected ?? true});' :
     path.endsWith('/authenticatedConvex') ? `export const useQuery=(ref,args)=>globalThis.__detailFixture.query(ref,args); export const useMutation=ref=>args=>globalThis.__detailFixture.mutate(ref,args); export const useAction=useMutation; export const sessionArgs=(ref,args)=>args;` :
     path.endsWith('/useOffline') ? 'export const useOffline=()=>globalThis.__detailFixture.offline;' :
     path.endsWith('/useAuth') ? 'export const useAuth=()=>({token:null});' :
@@ -347,3 +352,122 @@ test('real name-only modal save exports only authored fields after revocation, i
     assert.ok(!JSON.stringify(exported).includes('daily'));
   } finally { view.unmount(); cleanup(); }
 });
+
+test('Save closes a reverted details form without sending a second edit for separately saved notes or tags', async () => {
+  const f = await replayFixture(modules);
+  const item = { ...f.rows.items[0], description: 'Saved notes' };
+  const queued = [];
+  globalThis.__detailFixture = { did: f.owner.user.did,
+    offline: { isOnline: true, queueMutation: async m => queued.push(m) },
+    query: (ref, args) => args === 'skip' ? undefined : getFunctionName(ref) === 'lists:getList' ? f.rows.lists[0] : getFunctionName(ref) === 'users:getUsersByDids' ? {} : [],
+    mutate() { throw Error('Unexpected write'); },
+  };
+  let closed = false;
+  const tree = item => h(MemoryRouter, null, h(ItemDetailsModal, { item, userDid: f.owner.user.did, canEdit: true, onClose() { closed = true; } }));
+  const view = render(tree(item));
+  try {
+    const title = view.getByDisplayValue(item.name);
+    fireEvent.change(title, { target: { value: 'Temporary title' } });
+    fireEvent.change(title, { target: { value: item.name } });
+    view.rerender(tree({ ...item, tags: ['T1'] }));
+    fireEvent.click(view.getByRole('button', { name: 'Save' }));
+    await waitFor(() => assert.ok(closed));
+    assert.deepEqual(queued, []);
+  } finally { view.unmount(); cleanup(); }
+});
+
+for (const change of ['tags', 'notes', 'competing rename']) {
+  test('a dirty title survives a separate write to ' + change + ' without overwriting another title', async () => {
+    const f = await replayFixture(modules), store = modules.offline, account = f.session.accountId;
+    globalThis.__detailFixture = { did: f.owner.user.did,
+      offline: { accountId: account, isOnline: true, queueMutation: (m, snapshots) => store.queueMutation(account, m, snapshots) },
+      query: (ref, args) => args === 'skip' ? undefined : getFunctionName(ref) === 'lists:getList' ? f.rows.lists[0] : getFunctionName(ref) === 'users:getUsersByDids' ? {} : [],
+      mutate() { throw Error('Use queue'); },
+    };
+    const tree = () => h(MemoryRouter, null, h(ItemDetailsModal, {
+      item: structuredClone(f.rows.items[0]), userDid: f.owner.user.did, canEdit: true, onClose() {},
+    }));
+    const view = render(tree());
+    try {
+      fireEvent.change(view.getByDisplayValue('Milk'), { target: { value: 'Renamed' } });
+      if (change === 'notes') await f.call('items', 'updateItem', { itemId: 'I1', description: 'Already saved' });
+      else Object.assign(f.rows.items[0], { tags: ['T1'], updatedAt: Date.now() });
+      const conflict = change === 'competing rename';
+      if (conflict) await f.call('items', 'updateItem', { itemId: 'I1', name: 'Their title' }, f.collaborator);
+      view.rerender(tree());
+      fireEvent.click(view.getByRole('button', { name: 'Save' }));
+      await waitFor(async () => assert.equal((await store.getQueuedMutations(account)).length, 1));
+      await new modules.sync.SyncManager().sync(f.client, f.session);
+      assert.equal(f.rows.items[0].name, conflict ? 'Their title' : 'Renamed');
+      assert.deepEqual((await store.getQueuedMutations(account)).map(m => m.state), conflict ? ['conflict'] : []);
+      if (change === 'notes') assert.equal(f.rows.items[0].description, 'Already saved');
+      else assert.deepEqual(f.rows.items[0].tags, ['T1']);
+    } finally { view.unmount(); cleanup(); }
+  });
+}
+
+for (const scenario of ['offline', 'tag after reopening', 'disconnect during write', 'socket lost', 'competing rename']) {
+  test('offline title and tag edits survive reconnect: ' + scenario, async () => {
+    const f = await replayFixture(modules), store = modules.offline, accountId = f.session.accountId;
+    const reopen = scenario === 'tag after reopening';
+    let item = structuredClone(f.rows.items[0]);
+    f.rows.tags = [{ _id: 'T1', listId: 'L1', name: 'Shopping', color: '#ef4444' }];
+    const calls = [];
+    let releaseTag;
+    const pending = new Promise(resolve => { releaseTag = resolve; });
+    const state = globalThis.__detailFixture = {
+      did: f.owner.user.did,
+      offline: { accountId, isOnline: !reopen && scenario !== 'offline', queueMutation: (m, snapshots) => store.queueMutation(accountId, m, snapshots) },
+      query(ref, args) {
+        if (args === 'skip') return undefined;
+        const name = getFunctionName(ref);
+        if (name === 'lists:getList') return f.rows.lists[0];
+        if (name === 'users:getUsersByDids') return {};
+        if (name === 'tags:getListTags') return f.rows.tags;
+        return [];
+      },
+      mutate(ref, args) { calls.push([getFunctionName(ref), args]); return pending; },
+    };
+    let closed = false;
+    const tree = () => h(MemoryRouter, null, h(ItemDetailsModal, {
+      item, userDid: f.owner.user.did, canEdit: true, onClose() { closed = true; view.rerender(null); },
+    }));
+    const view = render(tree());
+    try {
+      fireEvent.change(view.getByDisplayValue('Milk'), { target: { value: 'Renamed' } });
+      const button = name => view.getByRole('button', { name });
+      if (reopen) {
+        fireEvent.click(button('Save'));
+        await waitFor(() => assert.ok(closed));
+        closed = false;
+        const operations = await store.getQueuedMutations(accountId);
+        item = modules.optimistic.projectItems(structuredClone(f.rows.items), operations, 'L1')[0];
+        view.rerender(tree());
+        assert.ok(view.getByDisplayValue('Renamed'));
+      }
+      fireEvent.click(button('Shopping'));
+      assert.deepEqual(calls, [['tags:addTagToItem', { itemId: 'I1', tagId: 'T1' }]]);
+      if (state.offline.isOnline) {
+        assert.equal(button('Save').disabled, true);
+        assert.equal(button('Shopping').disabled, true);
+        if (scenario === 'socket lost') state.connected = false;
+        else state.offline.isOnline = false;
+        view.rerender(tree());
+      }
+      assert.equal(button('Save').disabled, false);
+      assert.equal(button('Shopping').disabled, false);
+      fireEvent.click(button('Save'));
+      await waitFor(() => assert.ok(closed));
+      const queued = await store.getQueuedMutations(accountId);
+      assert.deepEqual(queued.map(m => m.payload), [{ itemId: 'I1', name: 'Renamed' }]);
+      // The direct tag mutation can reach the server first on reconnect.
+      await f.call('tags', 'addTagToItem', calls[0][1]);
+      const conflict = scenario === 'competing rename';
+      if (conflict) await f.call('items', 'updateItem', { itemId: 'I1', name: 'Theirs' }, f.collaborator);
+      await new modules.sync.SyncManager().sync(f.client, f.session);
+      assert.deepEqual(f.rows.items[0].tags, ['T1']);
+      assert.equal(f.rows.items[0].name, conflict ? 'Theirs' : 'Renamed');
+      assert.deepEqual((await store.getQueuedMutations(accountId)).map(m => m.state), conflict ? ['conflict'] : []);
+    } finally { view.unmount(); releaseTag(); cleanup(); }
+  });
+}

@@ -170,7 +170,7 @@ try {
   check("native: Alice signs in with 1Keep", signed.status === 200 && signedBody.status === "signed-in" && signedBody.user?.turnkeySubOrgId === alice.org, JSON.stringify(signedBody).slice(0, 200));
   check("the new session works", (await query("oneKeep:linkStatus", { authToken: signedBody.token })).value?.linked === true);
   const claims = JSON.parse(Buffer.from(signedBody.token.split(".")[1], "base64url").toString());
-  check("a native session is the persistent mobile kind", claims.sessionType === "mobile_persistent" && claims.exp === undefined);
+  check("a native session is the phone kind, with a one-year expiry", claims.sessionType === "mobile" && claims.exp - claims.iat === 365 * 24 * 60 * 60);
 
   // ---- an unlinked 1Keep finds no account, whatever its email --------------
   const stranger = await newKey();

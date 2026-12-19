@@ -155,5 +155,6 @@ export const authenticatedOperations = new Set([
   api.users.deleteUserData,
   api.users.getMyPublicDisplayName,
   api.users.getUserStats,
+  api.users.getUsersByDids,
   api.users.setPublicDisplayName,
 ].map(getFunctionName));

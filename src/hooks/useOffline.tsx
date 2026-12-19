@@ -32,7 +32,7 @@ export function useOffline() {
   const queueMutation = useCallback(async (input: Parameters<typeof enqueue>[1], snapshots?: OfflineItem[]) => {
     if (!mounted.current || !token || current.current.accountId !== accountId || current.current.token !== token) throw new Error('Sign in to save this edit');
     const id = await enqueue(accountId, input, snapshots);
-    void sync();
+    if (id !== undefined) void sync();
     return id;
   }, [accountId, token, sync]);
   const manualSync = useCallback(async () => { await retryOperations(accountId); await sync(); }, [accountId, sync]);
