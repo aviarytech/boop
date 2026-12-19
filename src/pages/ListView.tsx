@@ -1287,7 +1287,7 @@ export function ListView() {
       {/* Add Item Input - sticky at bottom of viewport */}
       {canUserEdit && viewMode === "list" && (
         <div className="sticky bottom-0 z-10 pt-2 pb-3 mt-4 bg-gradient-to-t from-[var(--boop-bg)] via-[var(--boop-bg)] to-transparent animate-slide-up">
-          <AddItemInput ref={addItemInputRef} onAddItem={addItem} />
+          <AddItemInput listId={listId} ref={addItemInputRef} onAddItem={addItem} />
         </div>
       )}
 

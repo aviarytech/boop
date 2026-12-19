@@ -94,7 +94,7 @@ test('empty input or missing identity never submits; success preserves the next 
 });
 
 test('source integration scopes draft by account/list and exposes explicitly ephemeral retries', () => {
-  assert.match(source, /key=\{JSON\.stringify\(\[did, props\.assetDid\]\)\}/);
+  assert.match(source, /key=\{JSON\.stringify\(\[did, props\.listId\]\)\}/);
   assert.match(source, /return \(\) => \{ mountedRef\.current = false; \}/);
   assert.match(source, /role="status" aria-live="polite"/);
   assert.match(source, /Keep this page open to retry them/);

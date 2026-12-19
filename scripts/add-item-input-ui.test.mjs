@@ -31,7 +31,7 @@ function deferred() {
 function mount() {
   const calls = [], requests = [];
   const ref = React.createRef();
-  const props = { assetDid: 'asset:A', ref, onAddItem: args => {
+  const props = { listId: 'list-A', ref, onAddItem: args => {
     calls.push(args); const request = deferred(); requests.push(request); return request.promise;
   } };
   const element = () => React.createElement(React.StrictMode, null, React.createElement(AddItemInput, props));
@@ -66,10 +66,21 @@ test('rendered retry preserves B and its subsequent edits until A is accepted', 
 });
 
 for (const scope of ['list', 'account']) {
+  test(`changing ${scope} clears existing retries with the previous draft`, async () => {
+    const f = mount(); f.type('A'); f.submit(); f.type('B');
+    await act(async () => f.requests[0].reject(new Error('local queue unavailable')));
+    assert.ok(f.view.getByRole('button', { name: 'Retry adding A' }));
+    if (scope === 'list') f.props.listId = 'list-B'; else fixture.did = 'did:other';
+    f.rerender();
+    assert.equal(f.input().value, '');
+    assert.equal(f.view.queryByRole('status'), null);
+    assert.equal(f.view.queryByRole('button', { name: 'Retry adding A' }), null);
+  });
+
   for (const fails of [false, true]) test(`${scope} remount isolates drafts/ref and late ${fails ? 'failure' : 'success'}`, async () => {
     const f = mount(); f.type('A'); f.submit(); f.type('Old draft');
     const oldInput = f.input();
-    if (scope === 'list') f.props.assetDid = 'asset:B'; else fixture.did = 'did:other';
+    if (scope === 'list') f.props.listId = 'list-B'; else fixture.did = 'did:other';
     f.rerender();
     assert.notEqual(f.input(), oldInput);
     assert.equal(f.ref.current, f.input());

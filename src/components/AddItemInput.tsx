@@ -8,6 +8,7 @@ import { useCurrentUser } from "../hooks/useCurrentUser";
 import { useSettings } from "../hooks/useSettings";
 
 interface AddItemInputProps {
+  listId: string;
   onAddItem: (args: {
     name: string;
     createdByDid: string;
@@ -19,7 +20,7 @@ interface AddItemInputProps {
 // Drafts and failed submissions must never carry into another list or account.
 export const AddItemInput = forwardRef<HTMLInputElement, AddItemInputProps>(function AddItemInput(props, ref) {
   const { did } = useCurrentUser();
-  return <AddItemInputDraft key={JSON.stringify([did, props.assetDid])} {...props} ref={ref} />;
+  return <AddItemInputDraft key={JSON.stringify([did, props.listId])} {...props} ref={ref} />;
 });
 
 type ItemSubmission = {
