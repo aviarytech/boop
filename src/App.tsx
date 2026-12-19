@@ -20,6 +20,7 @@ import { useSwipeBack } from './hooks/useSwipeBack'
 import { useNativeLinks } from './hooks/useNativeLinks'
 import { initPushNotifications } from './lib/pushNotifications'
 import { incrementMetric } from './lib/observability'
+import { LlmModeBanner } from './components/AppearanceControl'
 
 // Lazy-loaded routes for better code splitting
 const SharedWithMe = lazy(() => import('./pages/SharedWithMe').then(m => ({ default: m.SharedWithMe })))
@@ -56,7 +57,7 @@ const NoteView = lazy(() => import('./pages/NoteView').then(m => ({ default: m.N
  * Features dark mode support and improved styling.
  */
 function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
-  const { haptic, darkMode, toggleDarkMode } = useSettings();
+  const { haptic, darkMode, toggleDarkMode, llmMode } = useSettings();
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   // A link such as /d?settings=api-keys opens Settings at that section.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -133,7 +134,8 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
               </svg>
             </button>
 
-            {/* Dark mode quick toggle */}
+            {/* Dark mode quick toggle (hidden in LLM mode; the banner below has the exit) */}
+            {!llmMode && (
             <button
               onClick={() => {
                 haptic('light');
@@ -152,10 +154,12 @@ function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
                 </svg>
               )}
             </button>
+            )}
 
             <ProfileBadge />
           </div>
         </div>
+        <LlmModeBanner />
       </header>
 
       {/* Main content */}

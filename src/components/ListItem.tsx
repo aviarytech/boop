@@ -173,6 +173,8 @@ export const ListItem = memo(function ListItem({
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerLeave}
       onClick={isSelectMode ? onToggleSelect : undefined}
+      data-boop-item=""
+      data-state={item.checked ? "done" : "open"}
       className={`flex items-center gap-2 px-4 py-2.5 min-h-[60px] transition-all touch-manipulation ${
         isDragging 
           ? "opacity-50 bg-[var(--boop-panel)] scale-[1.02]" 
@@ -232,6 +234,7 @@ export const ListItem = memo(function ListItem({
       )}
       {showDragHandle && (
         <button
+          data-llm-label="off"
           className="flex-shrink-0 w-6 sm:w-8 h-8 flex items-center justify-center text-[color-mix(in_oklch,var(--boop-ink)_25%,transparent)] cursor-grab active:cursor-grabbing hover:text-[var(--boop-dim)] transition-colors touch-none select-none -ml-2"
           aria-label="Drag to reorder"
           onTouchStart={(e) => {
@@ -318,7 +321,14 @@ export const ListItem = memo(function ListItem({
           isSelectMode ? "" : "hover:bg-[color-mix(in_oklch,var(--boop-panel)_50%,transparent)] cursor-pointer"
         }`}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="item-heading flex items-center gap-1.5">
+          {/* LLM mode: state and priority as words, not only colour or shape */}
+          <span className="llm-only llm-tag" data-tone={item.checked ? "done" : "open"}>
+            {item.checked ? "Done" : "Open"}
+          </span>
+          {item.priority && !item.checked && (
+            <span className="llm-only llm-tag" aria-hidden="true">{`Priority: ${item.priority}`}</span>
+          )}
           {/* Priority indicator */}
           {item.priority && !item.checked && (
             <span 
@@ -407,7 +417,8 @@ export const ListItem = memo(function ListItem({
         </div>
       </div>
 
-      {item.checked && <ItemStamp item={item} />}
+      {/* Decorative stamp; LLM mode hides it ("Checked by" text carries the same facts). */}
+      {item.checked && <span className="contents llm-hide"><ItemStamp item={item} /></span>}
 
       {/* Share button - only show if not in select mode */}
       {!isSelectMode && (
@@ -418,6 +429,7 @@ export const ListItem = memo(function ListItem({
           }}
           className="hidden sm:flex flex-shrink-0 w-8 h-8 items-center justify-center text-[var(--boop-dim)] hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/20 rounded-lg transition-all active:scale-90"
           aria-label="Share item"
+          data-llm-label="Share"
         >
           <svg
             className="w-4 h-4"
@@ -445,6 +457,7 @@ export const ListItem = memo(function ListItem({
           disabled={isUpdating}
           className="flex-shrink-0 w-8 h-8 flex items-center justify-center text-[var(--boop-dim)] hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg disabled:opacity-50 transition-all active:scale-90 -mr-2"
           aria-label={`Remove ${item.name}`}
+          data-llm-label="Remove"
         >
           <svg
             className="w-4 h-4"

@@ -14,6 +14,7 @@ import { ApiKeysSection } from './ApiKeysSection';
 import type { SettingsSection } from '../lib/settingsSections';
 import { AGENT_ENROLLMENT_CODES_ENABLED, ONEKEEP_SIGNIN_ENABLED } from '../lib/featureFlags';
 import { OneKeepLink } from './OneKeepLink';
+import { LlmModeSetting } from './AppearanceControl';
 import { supportsHaptics } from '../lib/haptics';
 import { supportsPushNotifications } from '../lib/notifications';
 import { biometrics } from '../lib/biometrics';
@@ -86,7 +87,7 @@ function UnsavedKeyPrompt({ onStay, onLeave }: { onStay: () => void; onLeave: ()
 }
 
 export function Settings({ onClose, initialSection = null }: SettingsProps) {
-  const { darkMode, toggleDarkMode, hapticsEnabled, setHapticsEnabled, biometricLockEnabled, setBiometricLockEnabled, haptic } = useSettings();
+  const { darkMode, toggleDarkMode, llmMode, hapticsEnabled, setHapticsEnabled, biometricLockEnabled, setBiometricLockEnabled, haptic } = useSettings();
   const { user, logout } = useAuth();
   const { addToast } = useToast();
   const {
@@ -397,6 +398,7 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
                 <p className="font-medium text-[var(--boop-ink)]">Dark Mode</p>
                 <p className="text-sm text-[var(--boop-muted)]">
                   {darkMode ? 'Currently in dark mode' : 'Currently in light mode'}
+                  {llmMode && ' (paused while LLM mode is on)'}
                 </p>
               </div>
             </div>
@@ -416,6 +418,8 @@ export function Settings({ onClose, initialSection = null }: SettingsProps) {
               />
             </button>
           </div>
+
+          <LlmModeSetting />
         </section>
 
         {/* Accessibility Section */}

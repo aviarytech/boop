@@ -107,6 +107,8 @@ export function NestedListItem({
         {hasSubItems && depth < maxDepth && (
           <button
             onClick={toggleExpand}
+            aria-expanded={isExpanded}
+            data-llm-label={isExpanded ? "Fold" : "Show"}
             className="flex-shrink-0 w-6 flex items-center justify-center text-[var(--boop-dim)] hover:text-[var(--boop-muted)] transition-colors z-10"
             aria-label={isExpanded ? "Collapse subtasks" : "Expand subtasks"}
           >
