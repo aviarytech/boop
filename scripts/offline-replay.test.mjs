@@ -437,3 +437,20 @@ test('isolated replay counters preserve legacy floors and duplicate sequences wi
   assert.equal(f.rows.replaySequences.find(r => r.accountId === f.owner.user._id).sequence, 48);
   assert.deepEqual(f.rows.users, before);
 });
+
+test('a tag change still conflicts without opt-in, on other operations and after a predecessor', async () => {
+  const f = await replayFixture(modules);
+  await f.call('items', 'updateItemReplay', { itemId: 'I1', priority: 'high', replay: await meta(f, 'first') });
+  const replay = await meta(f, 'second');
+  const revisionWithoutTags = await revision({ ...f.rows.items[0], tags: undefined, updatedAt: undefined });
+  Object.assign(f.rows.items[0], { tags: ['T1'], updatedAt: Date.now() });
+  const edit = { itemId: 'I1', name: 'Renamed', replay };
+  const conflict = error => error.data?.code === 'REPLAY_CONFLICT';
+  await assert.rejects(f.call('items', 'updateItemReplay', edit), conflict);
+  replay.expected[0].revisionWithoutTags = revisionWithoutTags;
+  await assert.rejects(f.call('items', 'removeItemReplay', { itemId: 'I1', replay }), conflict);
+  replay.expected[0].predecessor = 'first';
+  await assert.rejects(f.call('items', 'updateItemReplay', edit), conflict);
+  assert.equal(f.rows.items[0].name, 'Milk');
+  assert.equal(f.rows.offlineReceipts.length, 1);
+});

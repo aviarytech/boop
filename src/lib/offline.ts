@@ -1,6 +1,7 @@
 import { randomId } from "./randomId";
 import { openDB, type DBSchema } from 'idb';
 import type { Doc } from '../../convex/_generated/dataModel';
+import { withoutTagChanges } from '../../shared/boardCard';
 import { canonical, revision, replayTargets, type ExpectedRevision, type ReplayAck } from '../../shared/replay';
 export type OfflineItem = Doc<'items'> & { assigneeDids?: string[]; _localKey?: string };
 export type OfflineList = Doc<'lists'>;
@@ -124,8 +125,8 @@ export function queueMutation(...args: Parameters<typeof enqueueMutation>): Prom
   enqueueTails.set(accountId, next);
   return next;
 }
-async function enqueueMutation(accountId: string, input: {
-  type: MutationType; payload: unknown; timestamp?: number; retryCount?: number;
+async function enqueueMutation(accountId: string, { pendingTagWrite, ...input }: {
+  type: MutationType; payload: unknown; timestamp?: number; retryCount?: number; pendingTagWrite?: boolean;
 }, snapshots: OfflineItem[] = []): Promise<number | undefined> {
   const db = await getOfflineDB(accountId);
   const payload = { ...input.payload as Record<string, unknown> };
@@ -139,6 +140,7 @@ async function enqueueMutation(accountId: string, input: {
   // Hash outside the transaction: awaiting crypto within an IDB transaction
   // closes it. Queue predecessor selection + insertion remain one transaction.
   const revisions = new Map<string, string>();
+  let revisionWithoutTags: string | undefined;
   const sourceOperations = new Map<string, string>();
   const listIds = new Set<string>(typeof payload.listId === "string" ? [payload.listId] : []);
   for (const id of targets) {
@@ -150,6 +152,7 @@ async function enqueueMutation(accountId: string, input: {
     const source = snapshots.find(i => resolveOperationId(i._id, identities, aliases) === resolvedId || (i._id.startsWith('temp-') && cached?._localKey === i._id.slice(5)));
     const doc = source ?? cached ?? await db.get('lists', resolvedId);
     if (input.type === 'updateItem' && source) {
+      if (pendingTagWrite) revisionWithoutTags = await revision(cleanDocument(withoutTagChanges(source)));
       for (const key of ['name', 'description', 'dueDate', 'url', 'recurrence', 'priority', 'groceryAisle', 'order', 'assigneeDids']) {
         if (canonical(payload[key]) === canonical((source as unknown as Record<string, unknown>)[key])) delete payload[key];
       }
@@ -187,7 +190,10 @@ async function enqueueMutation(accountId: string, input: {
     });
     let predecessorId = sourceOperations.get(id) ?? predecessor?.operationId;
     if (sourceOperations.has(id)) predecessorId = newestOwnDescendant(prior, predecessorId!, resolvedId);
-    return { id, revision: revisions.get(id)!, ...(predecessorId ? { predecessor: predecessorId } : {}) };
+    const expected: ExpectedRevision = { id, revision: revisions.get(id)! };
+    if (predecessorId) expected.predecessor = predecessorId;
+    else if (revisionWithoutTags) expected.revisionWithoutTags = revisionWithoutTags;
+    return expected;
   });
   const dependencies = [...expected.flatMap(e => e.predecessor ? [e.predecessor] : []), ...operationReferences({ payload, expected }).filter(id => id.startsWith('temp-')).map(id => id.slice(5))];
   for (const dependency of new Set(dependencies)) {

@@ -12,6 +12,7 @@ import { randomId } from "../lib/randomId";
 
 import { useItemDetailsDraft } from "../hooks/useItemDetailsDraft";
 import { useState, useEffect, useMemo, useRef } from "react";
+import { useConvexConnectionState } from "convex/react";
 import { useQuery } from "../lib/authenticatedConvex";
 import { useNavigate } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
@@ -72,7 +73,8 @@ export function ItemDetailsModal({
   onClose,
 }: ItemDetailsModalProps) {
   const { haptic } = useSettings();
-  const { queueMutation, accountId } = useOffline();
+  const { queueMutation, accountId, isOnline } = useOffline();
+  const { isWebSocketConnected } = useConvexConnectionState();
   const navigate = useNavigate();
   // Queued creates have no server document yet, even during reconnect.
   const hasServerItem = !item._id.startsWith("temp-");
@@ -90,7 +92,10 @@ export function ItemDetailsModal({
   const close = () => { abandon.current = undefined; onClose(); };
   const { name, description, url, dueDate, hasRecurrence, recurrenceFrequency,
     recurrenceInterval, recurrenceEndDate, priority, selectedCategory, assigneeDids } = draft;
-  const [savingTag, setSavingTag] = useState(false);
+  // Convex holds tag writes until reconnect. Never make a local save wait
+  // for that promise. Multiple tag writes can be pending after a disconnect.
+  const [pendingTags, setPendingTags] = useState(0);
+  const waitingForTag = pendingTags > 0 && isOnline && isWebSocketConnected;
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -151,7 +156,7 @@ export function ItemDetailsModal({
 
 
   const handleSave = async () => {
-    if (!canEdit || isSaving || savingTag) return;
+    if (!canEdit || isSaving || waitingForTag) return;
     // Notes and tags save separately. Closing a clean form needs no replay.
     const changed = getUnsent();
     if (!Object.keys(changed).length) {
@@ -181,6 +186,7 @@ export function ItemDetailsModal({
       await queueMutation({
         type: "updateItem",
         payload,
+        pendingTagWrite: pendingTags > 0,
         timestamp: Date.now(),
         retryCount: 0,
       }, [saveSource(draftSource.current, item, "description" in changed)]);
@@ -222,7 +228,7 @@ export function ItemDetailsModal({
       </button>
       <button
         onClick={handleSave}
-        disabled={isSaving || savingTag || !name.trim()}
+        disabled={isSaving || waitingForTag || !name.trim()}
         className="px-4 py-2 text-sm bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-medium transition-colors disabled:opacity-50"
       >
         {isSaving ? "Saving..." : "Save"}
@@ -506,10 +512,10 @@ export function ItemDetailsModal({
             listId={item.listId}
             itemId={item._id}
             selectedTagIds={item.tags ?? []}
-            onSaving={setSavingTag}
+            onSaving={pending => setPendingTags(count => count + (pending ? 1 : -1))}
             userDid={userDid}
             legacyDid={legacyDid}
-            canEdit={canEdit && !isSaving && !savingTag}
+            canEdit={canEdit && !isSaving && !waitingForTag}
           />
         </div>
 
